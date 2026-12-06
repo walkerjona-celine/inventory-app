@@ -69,6 +69,7 @@ async function viewHome() {
     <button class="big alt" data-h="#/summary">Count summary</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
+    <button class="big alt" data-h="#/password">Change password</button>
     <p style="margin-top:30px"><button class="chip" id="out">Sign out</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
@@ -279,6 +280,31 @@ async function viewPlaces() {
   };
 }
 
+
+// ---------- change password ----------
+function viewPassword() {
+  setHead('Change password');
+  $app.innerHTML = `<h2>Change password</h2>
+    <p class="muted">This changes the password for the person signed in now. Use at least 8 characters.</p>
+    <p><label for="new-password">New password</label><input type="password" id="new-password" autocomplete="new-password"></p>
+    <p><label for="confirm-password">Type it again</label><input type="password" id="confirm-password" autocomplete="new-password"></p>
+    <button class="big" id="save-password">Save password</button>
+    <p id="pw-msg"></p>`;
+  document.getElementById('save-password').onclick = async () => {
+    const a = document.getElementById('new-password').value;
+    const b = document.getElementById('confirm-password').value;
+    const msg = document.getElementById('pw-msg');
+    msg.className = ''; msg.textContent = '';
+    if (a.length < 8) { msg.className = 'err'; msg.textContent = 'Use at least 8 characters.'; return; }
+    if (a !== b) { msg.className = 'err'; msg.textContent = 'Those two passwords did not match. Type them again.'; return; }
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) { msg.className = 'err'; msg.textContent = error.message || 'The password could not be saved.'; return; }
+    document.getElementById('new-password').value = '';
+    document.getElementById('confirm-password').value = '';
+    msg.textContent = 'Password saved';
+  };
+}
+
 // ---------- router ----------
 async function route() {
   if (!S.user) return viewLogin();
@@ -290,6 +316,7 @@ async function route() {
     else if (page === 'summary') await viewSummary(a);
     else if (page === 'past') await viewPast();
     else if (page === 'places') await viewPlaces();
+    else if (page === 'password') viewPassword();
     else await viewHome();
   } catch (e) { fail(e); $app.innerHTML = `<p class="err">Could not load this page.</p><button class="big" onclick="location.reload()">Try again</button>`; }
 }

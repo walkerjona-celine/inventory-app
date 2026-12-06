@@ -35,3 +35,4 @@ input[type=password], input[type=date], input[type=text] { width: 100%; min-heig
 .danger { background: #fff; color: #c62828; border: 2px solid #c62828; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 90px; background: #222; color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 17px; z-index: 10; max-width: 90%; }
 .err { color: #c62828; font-weight: 600; }
+label { display: block; font-weight: 600; margin: 10px 0 6px; }
