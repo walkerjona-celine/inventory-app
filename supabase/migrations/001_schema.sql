@@ -1,5 +1,4 @@
 -- Inventory app, stage 1 schema
-create extension if not exists pgcrypto;
 
 -- audit helper: stamps updated_at / updated_by on every change
 create or replace function public.stamp_audit() returns trigger
