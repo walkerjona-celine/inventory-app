@@ -7,3 +7,5 @@ Static site (GitHub Pages) + Supabase (Postgres, auth, row-level security). No b
 - `supabase/migrations/` – schema, people, save functions. Business data is not kept in this public repo: `scripts/build_seed_sql.py` builds `supabase/seed/seed.sql` (git-ignored) from private CSVs.
 - `scripts/apply.sh [--seed]` – apply SQL over HTTPS with a Supabase access token. `supabase/setup_all.sql` – same thing as one file for the SQL Editor.
 - Expected = last full count + every movement dated on/after that count date (counts are taken in the morning).
+
+On every front-end deploy, bump these three together so phones pick up the new copy: `APP_VERSION` in `app.js`, `"v"` in `version.json`, and the `?v=` query on the CSS/JS tags in `index.html`. The app fetches `version.json` (no cache) on load and when it comes back to the foreground, and reloads once if the version changed.

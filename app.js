@@ -1,4 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
+const APP_VERSION = '20261206d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -473,3 +474,19 @@ async function start() {
 window.addEventListener('hashchange', route);
 sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); } });
 start();
+
+// Reload a stale Home Screen / cached copy when a new deploy is out.
+// Future deploys must bump APP_VERSION, version.json, and the ?v= in index.html together.
+async function checkAppVersion() {
+  try {
+    const r = await fetch('version.json?t=' + Date.now() + '-' + Math.random(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const newV = (await r.json()).v;
+    if (!newV || newV === APP_VERSION) return;
+    if (sessionStorage.getItem('reloadedForVersion') === newV) return;
+    sessionStorage.setItem('reloadedForVersion', newV);
+    location.replace(location.pathname + '?v=' + encodeURIComponent(newV) + location.hash);
+  } catch (e) { /* ignore; keep the loaded copy */ }
+}
+checkAppVersion();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAppVersion(); });
