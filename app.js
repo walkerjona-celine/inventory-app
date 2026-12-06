@@ -8,6 +8,8 @@ const S = { user: null, name: '', products: [], allProducts: [], locations: [], 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const f2 = n => (n === null || n === undefined || n === '') ? '' : r2(n).toFixed(2);
+const money = n => '$' + r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const shortDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const sgn = n => (n > 0 ? '+' : '') + f2(n);
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const nice = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -69,6 +71,7 @@ async function viewHome() {
     <button class="big alt" data-h="#/restock">Restock (stock coming in)</button>
     <button class="big alt" data-h="#/summary">Count summary</button>
     <button class="big alt" data-h="#/estimates">Daily estimates</button>
+    <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
     <button class="big alt" data-h="#/password">Change password</button>
@@ -302,6 +305,75 @@ async function viewEstimates(date) {
   $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/estimates/' + b.dataset.d));
 }
 
+
+// ---------- current value ----------
+const FAMILIES = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
+async function loadCategoryCosts() {
+  const fallback = { ...(C.categoryCosts || {}) };
+  try {
+    const rows = await q(sb.from('category_costs').select('family, cost_per_box'));
+    const out = { ...fallback };
+    rows.forEach(r => { out[r.family] = r.cost_per_box == null ? null : Number(r.cost_per_box); });
+    return out;
+  } catch (e) {
+    if (/category_costs|schema cache|does not exist|PGRST/i.test(e.message || '')) return fallback;
+    console.warn('category_costs', e);
+    return fallback;
+  }
+}
+async function viewValue() {
+  setHead('Current value');
+  const costs = await loadCategoryCosts();
+  const byFam = {};
+  FAMILIES.forEach(f => { byFam[f] = 0; });
+  let basis = '', date = '';
+  const latestEst = (await q(sb.from('daily_estimates').select('est_date').order('est_date', { ascending: false }).limit(1)))[0];
+  if (latestEst) {
+    date = latestEst.est_date;
+    const lines = await q(sb.from('daily_estimates').select('product_id, estimate_boxes').eq('est_date', date));
+    lines.forEach(r => {
+      const f = (productById(r.product_id) || {}).family;
+      if (!f) return;
+      if (!(f in byFam)) byFam[f] = 0;
+      byFam[f] = r2(byFam[f] + Number(r.estimate_boxes));
+    });
+    basis = 'Estimate for ' + shortDate(date);
+  } else {
+    const comp = await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1));
+    if (!comp.length) { $app.innerHTML = '<p class="card">No complete count yet, so there is nothing to value.</p>'; return; }
+    date = comp[0].count_date;
+    const lines = await q(sb.from('count_line_boxes').select('family, decimal_boxes').eq('count_date', date));
+    lines.forEach(r => {
+      if (!(r.family in byFam)) byFam[r.family] = 0;
+      byFam[r.family] = r2(byFam[r.family] + Number(r.decimal_boxes));
+    });
+    basis = 'From ' + shortDate(date) + ' count';
+  }
+  const families = FAMILIES.concat(Object.keys(byFam).filter(f => !FAMILIES.includes(f)));
+  let totalVal = 0, totalBoxes = 0, unpriced = [];
+  const rows = families.map(f => {
+    const boxes = r2(byFam[f] || 0);
+    totalBoxes = r2(totalBoxes + boxes);
+    const cost = (f in costs) ? costs[f] : null;
+    const hasPrice = cost != null && cost !== '';
+    const val = hasPrice ? r2(boxes * cost) : null;
+    if (hasPrice) totalVal = r2(totalVal + val);
+    else unpriced.push(f);
+    return `<tr><td class="name">${esc(f)}</td><td class="num">${f2(boxes)}</td><td class="num">${hasPrice ? money(cost) : 'no price yet'}</td><td class="num">${hasPrice ? money(val) : '—'}</td></tr>`;
+  }).join('');
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">${esc(basis)}</div>
+      <div style="font-size:30px;font-weight:700">${money(totalVal)}</div>
+      <div class="muted">Total value of product on hand</div>
+    </div>
+    <table class="grid plain"><thead><tr><th>Category</th><th>Boxes</th><th>Cost per box</th><th>Value</th></tr></thead><tbody>
+    ${rows}
+    <tr class="total"><td>Total</td><td class="num">${f2(totalBoxes)}</td><td></td><td class="num">${money(totalVal)}</td></tr>
+    </tbody></table>
+    ${unpriced.length ? `<p class="muted">${esc(unpriced.join(', '))} ${unpriced.length === 1 ? 'has' : 'have'} no price yet, so ${unpriced.length === 1 ? 'it is' : 'they are'} left out of the total.</p>` : ''}`;
+}
+
 // ---------- past entries ----------
 async function viewPast() {
   setHead('Past entries');
@@ -384,6 +456,7 @@ async function route() {
     else if (page === 'restock') await viewRestock(a, b);
     else if (page === 'summary') await viewSummary(a);
     else if (page === 'estimates') await viewEstimates(a);
+    else if (page === 'value') await viewValue();
     else if (page === 'past') await viewPast();
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
