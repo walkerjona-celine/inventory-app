@@ -16,7 +16,7 @@ h3 { margin: 18px 0 6px; font-size: 18px; color: #1f3a5f; }
 .chip.on { background: #1f3a5f; color: #fff; }
 input[type=password], input[type=date], input[type=text] { width: 100%; min-height: 52px; font-size: 20px; padding: 10px 12px; border: 2px solid #b8c2cc; border-radius: 10px; background: #fff; }
 .grid { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
-.grid th { position: sticky; top: 56px; background: #e8edf3; font-size: 14px; padding: 8px 6px; text-align: right; z-index: 2; }
+.grid th { position: static; background: #e8edf3; font-size: 14px; padding: 8px 6px; text-align: right; z-index: 2; }
 .grid th:first-child { text-align: left; }
 .grid td { border-top: 1px solid #e3e7eb; padding: 6px; }
 .grid td.name { font-weight: 600; font-size: 18px; }
