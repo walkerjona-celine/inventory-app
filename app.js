@@ -232,7 +232,7 @@ async function viewSummary(date) {
       : `<div class="row"><span class="muted">No earlier full count to compare with.</span></div>`}
     </div>
     <h3>By product</h3>
-    <div style="overflow-x:auto"><table class="grid"><thead><tr><th>Product</th>${locsHere.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Counted</th>${prev ? '<th>Expected</th><th>Diff</th>' : ''}</tr></thead><tbody>
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th>${locsHere.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Counted</th>${prev ? '<th>Expected</th><th>Diff</th>' : ''}</tr></thead><tbody>
     ${famGroups(S.allProducts).map(g => `<tr class="fam"><td colspan="${locsHere.length + (prev ? 4 : 2)}">${esc(g.fam)}</td></tr>` + g.items.map(p => {
       const c = counted[p.id] || {}; const sum = Object.values(c).reduce((a, b) => a + b, 0);
       const ex = prev ? (prevBy[p.id] || 0) + (mv[p.id] || 0) : null; const d = prev ? r2(sum - ex) : null;
