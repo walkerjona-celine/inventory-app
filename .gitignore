@@ -3,3 +3,5 @@ secrets/
 .env
 supabase/seed/
 supabase/setup_all.sql
+__pycache__/
+*.pyc
