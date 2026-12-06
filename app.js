@@ -2,7 +2,7 @@
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
-const S = { user: null, name: '', products: [], locations: [], people: {} };
+const S = { user: null, name: '', products: [], allProducts: [], locations: [], people: {} };
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -25,14 +25,15 @@ function numVal(el) { const v = (el.value || '').trim().replace(',', '.'); if (v
 // ---------- data ----------
 async function loadRef() {
   const [p, l, ppl] = await Promise.all([
-    q(sb.from('products').select('*').eq('active', true).order('sort_order')),
+    q(sb.from('products').select('*').order('sort_order')),
     q(sb.from('locations').select('*').order('sort_order')),
     q(sb.from('people').select('*')),
   ]);
-  S.products = p; S.locations = l; S.people = {};
+  S.allProducts = p; S.products = p.filter(x => x.active); S.locations = l; S.people = {};
   ppl.forEach(x => S.people[x.user_id] = x.display_name);
   S.name = S.people[S.user.id] || S.user.user_metadata?.display_name || S.user.email.split('@')[0];
 }
+const productById = id => S.allProducts.find(x => x.id == id) || S.products.find(x => x.id == id) || {};
 const activeLocs = () => S.locations.filter(l => l.active);
 
 // ---------- login ----------
@@ -97,7 +98,11 @@ function readGrid() {
 }
 function gridTotal() {
   const { lines } = readGrid(); let t = 0;
-  for (const l of lines) { const p = S.products.find(x => x.id === l.product_id); if (!isNaN(l.boxes)) t += l.boxes; if (!isNaN(l.loose_cartons)) t += l.loose_cartons / p.cartons_per_box; }
+  for (const l of lines) {
+    const p = productById(l.product_id);
+    if (!isNaN(l.boxes)) t += l.boxes;
+    if (!isNaN(l.loose_cartons)) t += l.loose_cartons / (p.cartons_per_box || 50);
+  }
   return r2(t);
 }
 function wireGrid(onChange) {
@@ -120,13 +125,19 @@ async function viewCount(locId, date) {
   setHead('Count ' + loc.display_name);
   const existing = (await q(sb.from('counts').select('id, counted_by, counted_at, updated_by, updated_at, count_lines(product_id, boxes, loose_cartons)').eq('count_date', date).eq('location_id', loc.id)))[0];
   const vals = {}; (existing?.count_lines || []).forEach(l => vals[l.product_id] = { b: l.boxes, c: l.loose_cartons });
+  const held = (existing?.count_lines || []).filter(l => !S.products.some(p => p.id == l.product_id) && (+l.boxes || +l.loose_cartons))
+    .map(l => ({ product_id: l.product_id, boxes: +l.boxes || 0, loose_cartons: +l.loose_cartons || 0 }));
+  let heldBoxes = 0;
+  for (const l of held) { const p = productById(l.product_id); heldBoxes += l.boxes + l.loose_cartons / (p.cartons_per_box || 50); }
+  heldBoxes = r2(heldBoxes);
   $app.innerHTML = `<h2>${esc(loc.display_name)} count</h2>
     <p class="muted">Count date</p>${dateChips(date)}
     ${existing ? `<p class="card">This count was already saved${existing.counted_by ? ' by ' + esc(existing.counted_by) : ''}. You are fixing it; saving replaces it.${existing.updated_by ? ` <span class="muted">Last change by ${esc(who(existing.updated_by))}, ${new Date(existing.updated_at).toLocaleString('en-CA')}.</span>` : ''}</p>` : `<p class="muted">Type whole boxes and any loose cartons. Leave blank for none.</p>`}
+    ${heldBoxes ? `<p class="muted">This saved count also includes ${f2(heldBoxes)} boxes of products no longer on the list. Those amounts are kept as they were.</p>` : ''}
     ${gridHtml(vals)}
     ${existing ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this count</button></p>` : ''}
     <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save count</button></div>`;
-  const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(gridTotal())}</b> boxes at ${esc(loc.display_name)}`;
+  const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(r2(gridTotal() + heldBoxes))}</b> boxes at ${esc(loc.display_name)}`;
   wireGrid(upd); upd();
   const changeDate = d => go(`#/count/${loc.id}/${d}`);
   $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => changeDate(b.dataset.d));
@@ -135,8 +146,8 @@ async function viewCount(locId, date) {
     const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
     try {
       document.getElementById('save').disabled = true;
-      await q(sb.rpc('save_count', { p_date: date, p_location: loc.id, p_lines: lines, p_counted_by: S.name }));
-      toast('Saved ' + loc.display_name + ' count: ' + f2(gridTotal()) + ' boxes'); go('#/summary/' + date);
+      await q(sb.rpc('save_count', { p_date: date, p_location: loc.id, p_lines: lines.concat(held), p_counted_by: S.name }));
+      toast('Saved ' + loc.display_name + ' count: ' + f2(r2(gridTotal() + heldBoxes)) + ' boxes'); go('#/summary/' + date);
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
   const del = document.getElementById('del');
@@ -221,7 +232,7 @@ async function viewSummary(date) {
     </div>
     <h3>By product</h3>
     <div style="overflow-x:auto"><table class="grid"><thead><tr><th>Product</th>${locsHere.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Counted</th>${prev ? '<th>Expected</th><th>Diff</th>' : ''}</tr></thead><tbody>
-    ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="${locsHere.length + (prev ? 4 : 2)}">${esc(g.fam)}</td></tr>` + g.items.map(p => {
+    ${famGroups(S.allProducts).map(g => `<tr class="fam"><td colspan="${locsHere.length + (prev ? 4 : 2)}">${esc(g.fam)}</td></tr>` + g.items.map(p => {
       const c = counted[p.id] || {}; const sum = Object.values(c).reduce((a, b) => a + b, 0);
       const ex = prev ? (prevBy[p.id] || 0) + (mv[p.id] || 0) : null; const d = prev ? r2(sum - ex) : null;
       if (!sum && !(prev && r2(ex))) return '';
