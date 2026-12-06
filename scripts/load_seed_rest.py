@@ -10,7 +10,7 @@ PK = re.search(r'sb_publishable_[A-Za-z0-9_-]+', sec).group(0)
 SK = re.search(r'sb_secret_[A-Za-z0-9_-]+', sec).group(0)
 KEY, KEY_KIND = SK, 'service_role'
 # Probe: the stage-1 schema granted authenticated but not service_role.
-# If the secret key cannot read, sign in as Tim and load as a signed-in user.
+# If the secret key cannot read, sign in as Lee and load as a signed-in user.
 def _get(path, key):
     req = urllib.request.Request(URL + '/rest/v1/' + path, headers={'apikey': key, 'Authorization': 'Bearer ' + key})
     try:
@@ -20,13 +20,13 @@ def _get(path, key):
         return e.code
 if _get('products?select=id&limit=1', SK) >= 400:
     lg = open(os.path.join(NOTES, 'secrets/logins.txt')).read()
-    email, pw = re.search(r'^(tim@inventory\.local)\S*\s.*?password: (\S+)', lg, re.M).groups()
+    email, pw = re.search(r'^(lee@inventory.local)\S*\s.*?password: (\S+)', lg, re.M).groups()
     req = urllib.request.Request(URL + '/auth/v1/token?grant_type=password', method='POST',
         headers={'apikey': PK, 'Content-Type': 'application/json'},
         data=json.dumps({'email': email, 'password': pw}).encode())
     with urllib.request.urlopen(req) as r:
         KEY = json.loads(r.read())['access_token']
-    KEY_KIND = 'authenticated (Tim)'
+    KEY_KIND = 'authenticated (Lee)'
 print(f'loading as {KEY_KIND}')
 
 def api(method, path, body=None, prefer=None):
