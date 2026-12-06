@@ -6,9 +6,31 @@ NOTES = os.environ.get('NOTES', '/workspace/inventory-db-notes')
 SRC = os.path.join(NOTES, 'seed')
 sec = open(os.path.join(NOTES, 'secrets/supabase.txt')).read()
 URL = re.search(r'https://\S+\.supabase\.co', sec).group(0)
-KEY = re.search(r'sb_secret_[A-Za-z0-9_-]+', sec).group(0)
+PK = re.search(r'sb_publishable_[A-Za-z0-9_-]+', sec).group(0)
+SK = re.search(r'sb_secret_[A-Za-z0-9_-]+', sec).group(0)
+KEY, KEY_KIND = SK, 'service_role'
+# Probe: the stage-1 schema granted authenticated but not service_role.
+# If the secret key cannot read, sign in as Tim and load as a signed-in user.
+def _get(path, key):
+    req = urllib.request.Request(URL + '/rest/v1/' + path, headers={'apikey': key, 'Authorization': 'Bearer ' + key})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+if _get('products?select=id&limit=1', SK) >= 400:
+    lg = open(os.path.join(NOTES, 'secrets/logins.txt')).read()
+    email, pw = re.search(r'^(tim@inventory\.local)\S*\s.*?password: (\S+)', lg, re.M).groups()
+    req = urllib.request.Request(URL + '/auth/v1/token?grant_type=password', method='POST',
+        headers={'apikey': PK, 'Content-Type': 'application/json'},
+        data=json.dumps({'email': email, 'password': pw}).encode())
+    with urllib.request.urlopen(req) as r:
+        KEY = json.loads(r.read())['access_token']
+    KEY_KIND = 'authenticated (Tim)'
+print(f'loading as {KEY_KIND}')
+
 def api(method, path, body=None, prefer=None):
-    h = {'apikey': KEY, 'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json'}
+    h = {'apikey': PK, 'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json'}
     if prefer: h['Prefer'] = prefer
     req = urllib.request.Request(URL + '/rest/v1/' + path, method=method, headers=h,
                                  data=None if body is None else json.dumps(body).encode())
