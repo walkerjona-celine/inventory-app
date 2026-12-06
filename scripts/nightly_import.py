@@ -83,10 +83,17 @@ def load_outs(date, path):
     if o.get('date') and o['date'] != date: raise Refuse(f"outs file is for {o['date']}, not {date}")
     return o
 
+# Old names still seen in older posts/sheets -> current product code (Walker, Dec 6 2026 count).
+# GF/Goose Full and GL/Goose Light were retired: GF became GR (Goose Red), GL was another name for GB (Goose Blue).
+PRODUCT_ALIASES = {'GF': 'GR', 'Goose Full': 'GR', 'Goose Red': 'GR', 'GL': 'GB', 'Goose Light': 'GB', 'Goose Blue': 'GB',
+                   'Dumont Originals': 'DM_ORIGINAL', 'Dumont Original': 'DM_ORIGINAL', 'dM Originals': 'DM_ORIGINAL'}
+
 def resolve(products):
     by = {}
     for p in products:
         by[norm(p['code'])] = p; by[norm(p['display_name'])] = p
+    for old, new in PRODUCT_ALIASES.items():
+        if norm(new) in by and norm(old) not in by: by[norm(old)] = by[norm(new)]
     return by
 
 def plan_rows(date, o, products, customers):
