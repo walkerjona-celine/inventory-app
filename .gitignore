@@ -1,0 +1,5 @@
+*.pat
+secrets/
+.env
+supabase/seed/
+supabase/setup_all.sql
