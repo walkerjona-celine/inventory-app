@@ -68,6 +68,7 @@ async function viewHome() {
     <h2>Other</h2>
     <button class="big alt" data-h="#/restock">Restock (stock coming in)</button>
     <button class="big alt" data-h="#/summary">Count summary</button>
+    <button class="big alt" data-h="#/estimates">Daily estimates</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
     <button class="big alt" data-h="#/password">Change password</button>
@@ -244,6 +245,63 @@ async function viewSummary(date) {
   $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/summary/' + b.dataset.d));
 }
 
+// ---------- daily estimates (read-only) ----------
+async function viewEstimates(date) {
+  setHead('Daily estimates');
+  let rows, comp;
+  try {
+    [rows, comp] = await Promise.all([
+      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date, moved_since_count').order('est_date')),
+      q(sb.from('complete_count_dates').select('count_date')),
+    ]);
+  } catch (e) {
+    if (/daily_estimates|schema cache|does not exist/i.test(e.message || '')) { $app.innerHTML = '<p class="card">Daily estimates are not switched on yet.</p>'; return; }
+    throw e;
+  }
+  // an estimate row older than the latest full count belongs to a finished cycle: not shown
+  const latestCount = comp.map(c => c.count_date).sort().pop() || '';
+  rows = rows.filter(r => r.est_date >= latestCount);
+  const dates = [...new Set(rows.map(r => r.est_date))].sort().reverse();
+  if (!dates.length) { $app.innerHTML = `<p class="card">No daily estimates yet. The first one is saved after the night's close, starting from the latest full count${latestCount ? ' (' + nice(latestCount) + ')' : ''}.</p>`; return; }
+  date = date && dates.includes(date) ? date : dates[0];
+  const by = d => { const m = {}; rows.filter(r => r.est_date === d).forEach(r => m[r.product_id] = r); return m; };
+  const cur = by(date), prevDate = dates.filter(d => d < date)[0] || null, prev = prevDate ? by(prevDate) : null;
+  const isCount = rows.some(r => r.est_date === date && r.counted_boxes !== null);
+  const val = r => r ? +(isCount ? r.counted_boxes : r.estimate_boxes) : 0;
+  const eod = r => r ? +r.estimate_boxes : 0;
+  const basis = (Object.values(cur)[0] || {}).basis_count_date;
+  const show = p => p.active || r2(val(cur[p.id])) || r2(eod(cur[p.id]));
+  const groups = famGroups(S.allProducts.filter(show));
+  let total = 0, totalEod = 0, totalChg = 0;
+  const body = groups.map(g => {
+    const sum = r2(g.items.reduce((a, p) => a + val(cur[p.id]), 0));
+    const sumEod = r2(g.items.reduce((a, p) => a + eod(cur[p.id]), 0));
+    const sumChg = prev ? r2(g.items.reduce((a, p) => a + eod(cur[p.id]) - eod(prev[p.id]), 0)) : 0;
+    total += sum; totalEod += sumEod; totalChg += sumChg;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td><td class="num">${isCount ? f2(sumEod) : (prev ? sgn(sumChg) : '')}</td></tr>` +
+      g.items.map(p => {
+        const c = cur[p.id], chg = prev ? r2(eod(c) - eod(prev[p.id])) : null;
+        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num"><b>${f2(val(c))}</b></td>` +
+          (isCount ? `<td class="num">${f2(eod(c))}</td>` : `<td class="num ${chg < 0 ? 'neg' : chg > 0 ? 'pos' : ''}">${chg === null ? '' : (chg ? sgn(chg) : '0.00')}</td>`) + '</tr>';
+      }).join('');
+  }).join('');
+  total = r2(total); totalEod = r2(totalEod); totalChg = r2(totalChg);
+  $app.innerHTML = `
+    <div class="chips">${dates.slice(0, 8).map(d => `<button class="chip ${d === date ? 'on' : ''}" data-d="${d}">${nice(d).replace(/, \d{4}$/, '')}</button>`).join('')}</div>
+    <h2>${nice(date)}</h2>
+    <div class="card">
+      <div class="muted">${isCount ? 'Physical count (all places)' : 'Estimated on hand at the end of the day'}</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      <div class="muted">${isCount ? `Count day. After that day's sales and moves the estimate is ${f2(totalEod)}.` : `From the ${nice(basis)} count plus everything moved since.`}</div>
+    </div>
+    <table class="grid plain"><thead><tr><th>Product</th><th>${isCount ? 'Counted' : 'Estimate'}</th><th>${isCount ? 'End of day' : 'Change'}</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(total)}</td><td class="num">${isCount ? f2(totalEod) : (prev ? sgn(totalChg) : '')}</td></tr>
+    </tbody></table>
+    <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Overall only, not by place. A new full count clears the earlier days and starts again from the count. Change is against ${prevDate ? nice(prevDate) : 'the previous day (none yet)'}. Read-only.</p>`;
+  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/estimates/' + b.dataset.d));
+}
+
 // ---------- past entries ----------
 async function viewPast() {
   setHead('Past entries');
@@ -325,6 +383,7 @@ async function route() {
     if (page === 'count') await viewCount(a, b);
     else if (page === 'restock') await viewRestock(a, b);
     else if (page === 'summary') await viewSummary(a);
+    else if (page === 'estimates') await viewEstimates(a);
     else if (page === 'past') await viewPast();
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
