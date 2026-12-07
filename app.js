@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261206e';
+const APP_VERSION = '20261206f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -84,6 +84,7 @@ function viewLogin() {
 
 // ---------- home ----------
 async function viewHome() {
+  lastHomeRefresh = Date.now();
   setHead('Inventory', false);
   let now = null; try { now = (await q(sb.from('current_expected').select('*')))[0]; } catch (e) { fail(e); }
   const todayDate = today();
@@ -578,5 +579,22 @@ async function checkAppVersion() {
     location.replace(location.pathname + '?v=' + encodeURIComponent(newV) + location.hash);
   } catch (e) { /* ignore; keep the loaded copy */ }
 }
+function isHomeHash() {
+  const h = location.hash;
+  return !h || h === '#' || h === '#/';
+}
+let lastHomeRefresh = 0;
+async function refreshHomeIfForeground() {
+  if (!S.user) return;
+  if (!isHomeHash()) return;
+  const now = Date.now();
+  if (now - lastHomeRefresh < 500) return;
+  try { await viewHome(); } catch (e) { fail(e); }
+}
+function onComeToFront() {
+  checkAppVersion();
+  refreshHomeIfForeground();
+}
 checkAppVersion();
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAppVersion(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onComeToFront(); });
+window.addEventListener('pageshow', onComeToFront);
