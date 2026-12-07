@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207c';
+const APP_VERSION = '20261207d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -518,19 +518,14 @@ async function viewValue() {
 
 
 // ---------- boxes moved between complete counts (read-only) ----------
-// Actual recorded outs, not daily estimates and not restocks.
-// Counts are taken in the morning, so a movement dated on a count date belongs to the cycle that starts that day.
-// Boxes moved = retail out + wholesale out + promo/samples out + trade out - trade in
-// (same net as the ledger: the Dec 3 exchange is CL -1, CF +1, NL R +1).
-const MOVED_OUT_TYPES = new Set(['retail_out', 'wholesale_out', 'promo_out', 'trade_out']);
-
-function movedDelta(m) {
-  const qty = Number(m.quantity_boxes) || 0;
-  if (MOVED_OUT_TYPES.has(m.move_type)) return qty;
-  if (m.move_type === 'trade_in') return -qty;
-  return 0;
-}
-
+// Walker, Dec 7 2026: finished-cycle daily estimates and daily retail/wholesale
+// moves will eventually be deleted. Only counts and reloads are kept.
+// Boxes moved for a finished cycle = opening complete count + reloads in that cycle
+//   − closing complete count.
+// Current open cycle = opening complete count + reloads since that count
+//   − today's current figure, the same number the Current count page shows.
+// Counts are mornings, so a reload dated on a count date is after that count
+// and belongs to the cycle that starts that day.
 function buildCycles(completeDates) {
   const dates = [...new Set(completeDates)].sort();
   const cycles = [];
@@ -548,57 +543,103 @@ function cycleLabel(c) {
   return start + ' \u2013 ' + monDay(c.end) + ' count';
 }
 
-function cycleHasDate(c, date) {
-  if (date < c.start) return false;
-  if (c.end && date >= c.end) return false;
+function inCycleWindow(cycle, date) {
+  if (date < cycle.start) return false;
+  if (cycle.end && date >= cycle.end) return false;
   return true;
 }
 
-async function loadMovedData() {
-  const [comp, moves] = await Promise.all([
-    q(sb.from('complete_count_dates').select('count_date')),
-    q(sb.from('movements').select('move_date, product_id, move_type, quantity_boxes')),
-  ]);
-  return { comp: comp.map(c => c.count_date), moves };
+function addQty(map, id, n) {
+  map[id] = (map[id] || 0) + Number(n || 0);
 }
 
-function movedByProduct(moves, cycle) {
-  const qty = {};
-  let rows = 0;
-  for (const m of moves) {
-    if (!cycleHasDate(cycle, m.move_date)) continue;
-    const d = movedDelta(m);
-    if (!d) continue;
-    rows += 1;
-    qty[m.product_id] = (qty[m.product_id] || 0) + d;
+async function loadMovedData() {
+  const [comp, lines, reloads] = await Promise.all([
+    q(sb.from('complete_count_dates').select('count_date')),
+    q(sb.from('count_line_boxes').select('count_date, product_id, decimal_boxes')),
+    q(sb.from('movements').select('move_date, product_id, quantity_boxes').eq('move_type', 'restock_in')),
+  ]);
+  let estimates = [];
+  try {
+    estimates = await q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date').order('est_date'));
+  } catch (e) {
+    if (!/daily_estimates|schema cache|does not exist/i.test(e.message || '')) throw e;
   }
-  return { qty, rows };
+  const counted = {};
+  lines.forEach(r => {
+    counted[r.count_date] = counted[r.count_date] || {};
+    addQty(counted[r.count_date], r.product_id, r.decimal_boxes);
+  });
+  return { comp: comp.map(c => c.count_date), counted, reloads, estimates };
+}
+
+// Same current figure as #/current: latest daily estimate on/after the latest complete count,
+// otherwise the latest complete count itself.
+function currentFigure(estimates, counted, latestCount) {
+  const qty = {};
+  const cycle = estimates.filter(r => r.est_date >= latestCount);
+  const dates = [...new Set(cycle.map(r => r.est_date))].sort().reverse();
+  if (dates.length) {
+    const date = dates[0];
+    cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
+    return { qty, fromEstimate: true, estDate: date };
+  }
+  const lines = counted[latestCount] || {};
+  Object.keys(lines).forEach(id => { qty[id] = Number(lines[id]); });
+  return { qty, fromEstimate: false, estDate: null };
+}
+
+function movedByProduct(data, cycle, current) {
+  const opening = data.counted[cycle.start] || {};
+  const closing = cycle.open ? current.qty : (data.counted[cycle.end] || {});
+  const reloads = {};
+  data.reloads.forEach(m => {
+    if (!inCycleWindow(cycle, m.move_date)) return;
+    addQty(reloads, m.product_id, m.quantity_boxes);
+  });
+  const ids = new Set([...Object.keys(opening), ...Object.keys(closing), ...Object.keys(reloads)]);
+  const qty = {};
+  ids.forEach(id => {
+    qty[id] = Number(opening[id] || 0) + Number(reloads[id] || 0) - Number(closing[id] || 0);
+  });
+  const reloadTotal = r2(Object.values(reloads).reduce((a, n) => a + Number(n), 0));
+  return { qty, reloadTotal };
 }
 
 async function viewMoved(start) {
   setHead('Boxes moved');
-  const { comp, moves } = await loadMovedData();
-  const cycles = buildCycles(comp);
+  const data = await loadMovedData();
+  const cycles = buildCycles(data.comp);
   if (!cycles.length) {
     $app.innerHTML = '<p class="card">No complete count yet, so there is no cycle to show.</p>';
     return;
   }
+  const latestCount = cycles[0].start;
+  const current = currentFigure(data.estimates, data.counted, latestCount);
+  const sumQty = qty => r2(Object.keys(qty).reduce((a, id) => {
+    const p = S.allProducts.find(x => String(x.id) === String(id));
+    if (p && !p.active && !r2(qty[id])) return a;
+    return a + Number(qty[id] || 0);
+  }, 0));
+
   if (!start) {
     const buttons = cycles.map(c => {
-      const { qty, rows } = movedByProduct(moves, c);
-      const total = r2(Object.values(qty).reduce((a, n) => a + n, 0));
-      const gap = rows === 0 ? '<small>No recorded outs in the app for this cycle</small>' : `<small>${f2(total)} boxes moved</small>`;
-      return `<button class="big alt" data-h="#/moved/${c.start}">${esc(cycleLabel(c))}${gap}</button>`;
+      const { qty } = movedByProduct(data, c, current);
+      const total = sumQty(qty);
+      const small = c.open
+        ? `<small>${f2(total)} boxes moved so far</small>`
+        : `<small>${f2(total)} boxes moved</small>`;
+      return `<button class="big alt" data-h="#/moved/${c.start}">${esc(cycleLabel(c))}${small}</button>`;
     }).join('');
     $app.innerHTML = `<h2>Boxes moved</h2>
-      <p class="muted">Actual boxes moved between complete counts. Not the daily estimates, and not restocks. Tap a cycle.</p>
+      <p class="muted">Opening complete count + reloads \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
       ${buttons}`;
     $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
     return;
   }
   const cycle = cycles.find(c => c.start === start);
   if (!cycle) return go('#/moved');
-  const { qty, rows } = movedByProduct(moves, cycle);
+  const { qty } = movedByProduct(data, cycle, current);
   const show = p => p.active || r2(qty[p.id] || 0);
   const groups = famGroups(S.allProducts.filter(show));
   let total = 0;
@@ -609,18 +650,20 @@ async function viewMoved(start) {
       g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
   }).join('');
   total = r2(total);
+  const how = cycle.open
+    ? 'So far: opening complete count + reloads \u2212 the Current count figure.'
+    : 'Opening complete count + reloads \u2212 closing complete count.';
   $app.innerHTML = `
     <div class="card">
-      <div class="muted">${esc(cycleLabel(cycle))}</div>
+      <div class="muted">${esc(cycleLabel(cycle))}${cycle.open ? ' &middot; so far' : ''}</div>
       <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
-      <div class="muted">Total boxes moved${cycle.open ? ', from the count to now' : ''}</div>
+      <div class="muted">${how}</div>
     </div>
-    ${rows === 0 ? '<p class="card">No recorded outs are saved in the app for this cycle, so every product shows 0.00.</p>' : ''}
-    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes moved</th></tr></thead><tbody>
+    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes moved${cycle.open ? ' so far' : ''}</th></tr></thead><tbody>
     ${body}
     <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
     </tbody></table>
-    <p class="muted">Recorded Night End outs: retail, wholesale, promos and samples. An exchange counts the product that went out, minus product that came back. Restocks are not included. Read-only.</p>
+    <p class="muted">Uses saved counts and reloads, not daily retail or wholesale move records. Read-only.</p>
     <p><button class="big alt" data-h="#/moved">All cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
