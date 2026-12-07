@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207';
+const APP_VERSION = '20261207a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -101,6 +101,7 @@ async function viewHome() {
     <h2>Other</h2>
     <button class="big alt" data-h="#/restock">Restock (stock coming in)</button>
     <button class="big alt" data-h="#/summary">Count summary</button>
+    <button class="big alt" data-h="#/current">Current count</button>
     <button class="big alt" data-h="#/estimates">Daily estimates</button>
     <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
@@ -386,6 +387,66 @@ async function viewEstimates(date) {
 }
 
 
+// ---------- current count (read-only) ----------
+const dayNoYear = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const monDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+async function viewCurrent() {
+  setHead('Current count');
+  let rows = [], comp = [];
+  let estimatesOk = true;
+  try {
+    [rows, comp] = await Promise.all([
+      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date').order('est_date')),
+      q(sb.from('complete_count_dates').select('count_date')),
+    ]);
+  } catch (e) {
+    if (/daily_estimates|schema cache|does not exist/i.test(e.message || '')) {
+      estimatesOk = false;
+      try { comp = await q(sb.from('complete_count_dates').select('count_date')); } catch (e2) { throw e2; }
+    } else throw e;
+  }
+  const latestCount = comp.map(c => c.count_date).sort().pop() || '';
+  const cycle = estimatesOk ? rows.filter(r => r.est_date >= latestCount) : [];
+  const dates = [...new Set(cycle.map(r => r.est_date))].sort().reverse();
+  const qty = {};
+  let basisLine = '';
+  if (dates.length) {
+    const date = dates[0];
+    cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
+    const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
+    basisLine = `Estimate after the ${dayNoYear(date)} close, from the ${monDay(basis)} count.`;
+  } else if (latestCount) {
+    const lines = await q(sb.from('count_line_boxes').select('product_id, decimal_boxes').eq('count_date', latestCount));
+    lines.forEach(r => { qty[r.product_id] = Number(r.decimal_boxes); });
+    basisLine = `From the ${dayNoYear(latestCount)} complete count. No estimate after that count yet.`;
+  } else {
+    $app.innerHTML = '<p class="card">No complete count or daily estimate yet, so there is no current count to show.</p>';
+    return;
+  }
+  // Every active product (including zeros). Keep a retired product only if it still has boxes, so the total is not short.
+  const show = p => p.active || r2(qty[p.id] || 0);
+  const groups = famGroups(S.allProducts.filter(show));
+  let total = 0;
+  const body = groups.map(g => {
+    const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
+    total += sum;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+  }).join('');
+  total = r2(total);
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">Estimated on hand</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      <div class="muted">${esc(basisLine)}</div>
+    </div>
+    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
+    </tbody></table>
+    <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Overall only, not by place. Read-only.</p>`;
+}
+
 // ---------- current value ----------
 const FAMILIES = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
 async function loadCategoryCosts() {
@@ -541,6 +602,7 @@ async function route() {
     else if (page === 'restock') await viewRestock(a, b);
     else if (page === 'summary') await viewSummary(a);
     else if (page === 'estimates') await viewEstimates(a);
+    else if (page === 'current') await viewCurrent();
     else if (page === 'value') await viewValue();
     else if (page === 'past') await viewPast();
     else if (page === 'places') await viewPlaces();
