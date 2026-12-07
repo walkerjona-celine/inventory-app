@@ -1,6 +1,6 @@
 # Inventory app (stage 1)
 
-Phone-friendly count pages for Main, Garage, Retail and Minivan, a Restock page, a count summary (counted vs expected), a Current count page (item-by-item estimate), Daily estimates, Current value, past entries and places.
+Phone-friendly count pages for Main, Garage, Retail and Minivan, a Restock page, a count summary (counted vs expected), a Current count page (item-by-item estimate), Daily estimates, Boxes moved, Current value, past entries and places.
 Static site (GitHub Pages) + Supabase (Postgres, auth, row-level security). No build step.
 
 - `index.html`, `app.js`, `style.css`, `config.js` – the front end. `config.js` holds only the public URL and publishable key; every table is locked to signed-in users.

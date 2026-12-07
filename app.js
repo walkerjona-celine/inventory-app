@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207a';
+const APP_VERSION = '20261207b';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -103,6 +103,7 @@ async function viewHome() {
     <button class="big alt" data-h="#/summary">Count summary</button>
     <button class="big alt" data-h="#/current">Current count</button>
     <button class="big alt" data-h="#/estimates">Daily estimates</button>
+    <button class="big alt" data-h="#/moved">Boxes moved</button>
     <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
@@ -515,6 +516,115 @@ async function viewValue() {
     ${unpriced.length ? `<p class="muted">${esc(unpriced.join(', '))} ${unpriced.length === 1 ? 'has' : 'have'} no price yet, so ${unpriced.length === 1 ? 'it is' : 'they are'} left out of the total.</p>` : ''}`;
 }
 
+
+// ---------- boxes moved between complete counts (read-only) ----------
+// Actual recorded outs, not daily estimates and not restocks.
+// Counts are taken in the morning, so a movement dated on a count date belongs to the cycle that starts that day.
+// Boxes moved = retail out + wholesale out + promo/samples out + trade out - trade in
+// (same net as the ledger: the Dec 3 exchange is CL -1, CF +1, NL R +1).
+const MOVED_OUT_TYPES = new Set(['retail_out', 'wholesale_out', 'promo_out', 'trade_out']);
+
+function movedDelta(m) {
+  const qty = Number(m.quantity_boxes) || 0;
+  if (MOVED_OUT_TYPES.has(m.move_type)) return qty;
+  if (m.move_type === 'trade_in') return -qty;
+  return 0;
+}
+
+function buildCycles(completeDates) {
+  const dates = [...new Set(completeDates)].sort();
+  const cycles = [];
+  if (!dates.length) return cycles;
+  cycles.push({ start: dates[dates.length - 1], end: null, open: true });
+  for (let i = dates.length - 2; i >= 0; i--) {
+    cycles.push({ start: dates[i], end: dates[i + 1], open: false });
+  }
+  return cycles;
+}
+
+function cycleLabel(c) {
+  const start = monDay(c.start) + ' count';
+  if (c.open) return start + ' \u2013 now';
+  return start + ' \u2013 ' + monDay(c.end) + ' count';
+}
+
+function cycleHasDate(c, date) {
+  if (date < c.start) return false;
+  if (c.end && date >= c.end) return false;
+  return true;
+}
+
+async function loadMovedData() {
+  const [comp, moves] = await Promise.all([
+    q(sb.from('complete_count_dates').select('count_date')),
+    q(sb.from('movements').select('move_date, product_id, move_type, quantity_boxes')),
+  ]);
+  return { comp: comp.map(c => c.count_date), moves };
+}
+
+function movedByProduct(moves, cycle) {
+  const qty = {};
+  let rows = 0;
+  for (const m of moves) {
+    if (!cycleHasDate(cycle, m.move_date)) continue;
+    const d = movedDelta(m);
+    if (!d) continue;
+    rows += 1;
+    qty[m.product_id] = (qty[m.product_id] || 0) + d;
+  }
+  return { qty, rows };
+}
+
+async function viewMoved(start) {
+  setHead('Boxes moved');
+  const { comp, moves } = await loadMovedData();
+  const cycles = buildCycles(comp);
+  if (!cycles.length) {
+    $app.innerHTML = '<p class="card">No complete count yet, so there is no cycle to show.</p>';
+    return;
+  }
+  if (!start) {
+    const buttons = cycles.map(c => {
+      const { qty, rows } = movedByProduct(moves, c);
+      const total = r2(Object.values(qty).reduce((a, n) => a + n, 0));
+      const gap = rows === 0 ? '<small>No recorded outs in the app for this cycle</small>' : `<small>${f2(total)} boxes moved</small>`;
+      return `<button class="big alt" data-h="#/moved/${c.start}">${esc(cycleLabel(c))}${gap}</button>`;
+    }).join('');
+    $app.innerHTML = `<h2>Boxes moved</h2>
+      <p class="muted">Actual boxes moved between complete counts. Not the daily estimates, and not restocks. Tap a cycle.</p>
+      ${buttons}`;
+    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+    return;
+  }
+  const cycle = cycles.find(c => c.start === start);
+  if (!cycle) return go('#/moved');
+  const { qty, rows } = movedByProduct(moves, cycle);
+  const show = p => p.active || r2(qty[p.id] || 0);
+  const groups = famGroups(S.allProducts.filter(show));
+  let total = 0;
+  const body = groups.map(g => {
+    const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
+    total += sum;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+  }).join('');
+  total = r2(total);
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">${esc(cycleLabel(cycle))}</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      <div class="muted">Total boxes moved${cycle.open ? ', from the count to now' : ''}</div>
+    </div>
+    ${rows === 0 ? '<p class="card">No recorded outs are saved in the app for this cycle, so every product shows 0.00.</p>' : ''}
+    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes moved</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
+    </tbody></table>
+    <p class="muted">Recorded Night End outs: retail, wholesale, promos and samples. An exchange counts the product that went out, minus product that came back. Restocks are not included. Read-only.</p>
+    <p><button class="big alt" data-h="#/moved">All cycles</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+
 // ---------- past entries ----------
 async function viewPast() {
   setHead('Past entries');
@@ -604,6 +714,7 @@ async function route() {
     else if (page === 'estimates') await viewEstimates(a);
     else if (page === 'current') await viewCurrent();
     else if (page === 'value') await viewValue();
+    else if (page === 'moved') await viewMoved(a);
     else if (page === 'past') await viewPast();
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
