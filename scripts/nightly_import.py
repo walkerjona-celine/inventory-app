@@ -3,6 +3,7 @@
 
   nightly_import.py <YYYY-MM-DD> [--outs FILE] [--dry-run] [--estimates-only] [--skip-estimates]
                     [--force] [--no-close-check] [--replace-source SRC] [--allow-past] [--allow-future]
+  nightly_import.py --clear-only [--dry-run]       (clear-out of finished cycles only; see CLEAR-OUT)
 
 What it does for one CLOSED business day D:
  1. IMPORT  Reads the per-product Outs the 11:30 PM run just put on Current Box Count (retail Out, wholesale Out)
@@ -25,6 +26,16 @@ Current Box Count row names; customers by name as on Money In / Boxes Out):
    "promo_out":     {},                                   # optional, product -> boxes
    "trade_in":      {"Ankle Guy": {"CL": 1}},             # optional, customer -> product -> boxes
    "trade_out":     {"Ankle Guy": {"CF": 1, "NL R": 1}}}  # optional
+
+CLEAR-OUT (Walker, Dec 7 2026: "I really don't care about old estimates. Just the physical counts and today's current box estimate."):
+ 3. CLEAR-OUT  Every run (and --clear-only) ends by clearing finished cycles: when a complete physical count exists, ALL
+            daily_estimates rows dated before the latest complete count and ALL daily movement rows dated before it of type
+            retail_out, wholesale_out, promo_out, trade_in, trade_out are deleted. KEPT FOREVER: counts and count_lines,
+            every restock_in row (reloads, including found-product reloads, whatever their date), adjustment rows, products,
+            customers, and the estimate rows dated on/after the latest count (today's current estimate).
+            The rows are written to /workspace/inventory-db-notes/backups/clear-out-<count>-<stamp>/ BEFORE deleting
+            (never in the public repo). --dry-run only reports. A night-end import for a day before the latest complete count
+            is refused as "closed cycle" (its daily records are not kept).
 
 Exit codes: 0 ok | 1 failed or verification mismatch | 2 refused (day not closed, totals do not match the Night End,
 unknown product/customer, conflicting rows) | 3 import ok but the daily_estimates table is missing (apply migration 005)
@@ -225,8 +236,8 @@ def do_estimates(date, args, products, planned_day_rows):
     else:
         date_list = sorted({date} | {d for d in existing if d > date})
     if stale:
-        print(f'   estimates: new complete count {latest_count} -> {"would delete" if args.dry_run else "deleting"} {len(stale)} old estimate day(s) before it: {", ".join(stale)} (counts and movements kept)')
-        if not args.dry_run: api('DELETE', f'daily_estimates?est_date=lt.{latest_count}', prefer='return=minimal')
+        print(f'   estimates: new complete count {latest_count} -> {len(stale)} old estimate day(s) before it are cleared at the end of the run (backed up first): {", ".join(stale)}')
+        # the actual delete (with a backup first) is done by clear_old_cycles() at the end of the run
     for d in date_list:
         rows = compute(d, products, comp, lines, moves)
         if rows is None: print(f'   estimates {d}: no complete count on or before it; skipped'); continue
@@ -246,28 +257,81 @@ def do_estimates(date, args, products, planned_day_rows):
             exp = D(api('GET', 'current_expected?select=expected_now')[0]['expected_now'])
             print('   check: newest snapshot overall', last_total, 'vs app "expected now"', q2(exp), '-> ' + ('OK' if q2(exp) == last_total else 'DIFFERENT (expected if the newest count day shows its physical count, or movements are dated later)'))
 
+
+# ---------------------------------------------------------------- clear-out of finished cycles
+DAILY_OUT_TYPES = ('retail_out', 'wholesale_out', 'promo_out', 'trade_in', 'trade_out')   # restock_in / adjustment are NEVER cleared
+BACKUPS = os.path.join(NOTES, 'backups')
+
+def latest_complete_count():
+    comp = sorted(r['count_date'] for r in api('GET', 'complete_count_dates?select=count_date'))
+    return comp[-1] if comp else None
+
+def clear_old_cycles(dry_run, label):
+    """Delete daily estimates and daily out/trade/promo movements dated before the latest complete count. Backs up first."""
+    latest = latest_complete_count()
+    if not latest: print(f'[{label}] clear-out: no complete count yet, nothing to clear'); return 0
+    types = ','.join(DAILY_OUT_TYPES)
+    try: est = get_all(f'daily_estimates?select=*&est_date=lt.{latest}&order=est_date,product_id')
+    except NoTable: est = []
+    mov = get_all(f'movements?select=*&move_date=lt.{latest}&move_type=in.({types})&order=move_date,id')
+    keep_restock = get_all(f'movements?select=id&move_type=eq.restock_in')
+    by_day = {}
+    for m in mov: by_day.setdefault(m['move_date'], {}).setdefault(m['move_type'], []).append(m)
+    print(f'[{label}] clear-out before the {latest} complete count: {len(est)} daily_estimates row(s) '
+          f'({len({e["est_date"] for e in est})} day(s)), {len(mov)} daily movement row(s) over {len(by_day)} day(s)')
+    for d in sorted(by_day):
+        print('   -', d, ', '.join(f'{t} {len(v)} rows {q2(sum(D(x["quantity_boxes"]) for x in v))} boxes' for t, v in sorted(by_day[d].items())))
+    print(f'   kept: {len(keep_restock)} restock_in row(s) (reloads, any date), all counts, estimates dated {latest} or later')
+    if not est and not mov: print('   nothing to clear'); return 0
+    if dry_run: print('   (dry run: nothing backed up or deleted)'); return 0
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    folder = os.path.join(BACKUPS, f'clear-out-{latest}-{stamp}')
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    for name, rows in (('movements_deleted.json', mov), ('daily_estimates_deleted.json', est)):
+        with open(os.path.join(folder, name), 'w') as f: json.dump(rows, f, indent=1)
+    for name, rows in (('movements_deleted.json', mov), ('daily_estimates_deleted.json', est)):
+        if len(json.load(open(os.path.join(folder, name)))) != len(rows): raise RuntimeError('backup verification failed; nothing deleted')
+    print(f'   backed up to {folder}')
+    if mov: api('DELETE', f'movements?move_date=lt.{latest}&move_type=in.({types})', prefer='return=minimal')
+    if est: api('DELETE', f'daily_estimates?est_date=lt.{latest}', prefer='return=minimal')
+    left_m = get_all(f'movements?select=id&move_date=lt.{latest}&move_type=in.({types})')
+    try: left_e = get_all(f'daily_estimates?select=est_date&est_date=lt.{latest}')
+    except NoTable: left_e = []
+    after_restock = get_all('movements?select=id&move_type=eq.restock_in')
+    if left_m or left_e or len(after_restock) != len(keep_restock): raise RuntimeError(f'clear-out verification failed: left {len(left_m)} movements, {len(left_e)} estimates, restocks {len(keep_restock)}->{len(after_restock)}')
+    print(f'   deleted {len(mov)} movement row(s) and {len(est)} estimate row(s); restock_in rows still {len(after_restock)}; verified')
+    return 0
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('date'); ap.add_argument('--outs'); ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('date', nargs='?'); ap.add_argument('--clear-only', action='store_true'); ap.add_argument('--outs'); ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--estimates-only', action='store_true'); ap.add_argument('--skip-estimates', action='store_true')
     ap.add_argument('--force', action='store_true'); ap.add_argument('--no-close-check', action='store_true')
     ap.add_argument('--replace-source'); ap.add_argument('--allow-past', action='store_true'); ap.add_argument('--allow-future', action='store_true')
     a = ap.parse_args()
+    label = 'DRY RUN' if a.dry_run else 'LIVE'
+    if a.clear_only:
+        try: return clear_old_cycles(a.dry_run, label)
+        except Exception as e: print('FAILED:', e); return 1
+    if not a.date: print('give a date (YYYY-MM-DD) or --clear-only'); return 2
     try: datetime.date.fromisoformat(a.date)
     except ValueError: print('date must be YYYY-MM-DD'); return 2
     today = datetime.date.today().isoformat()
-    label = 'DRY RUN' if a.dry_run else 'LIVE'
     try:
         if a.date > today and not a.allow_future: raise Refuse(f'{a.date} is in the future')
         products = get_all('products?select=id,code,display_name,family,sort_order,active&order=sort_order')
         customers = get_all('customers?select=id,code,display_name,aliases')
         planned = None
+        latest = latest_complete_count()
+        if latest and a.date < latest and not a.allow_past:
+            raise Refuse(f'{a.date} is before the latest complete count ({latest}). That cycle is closed; its daily records are not kept (use --allow-past only for tests)')
         if not a.estimates_only: planned = do_import(a.date, a, products, customers, label)
-        if a.skip_estimates: print('RESULT ok (estimates skipped)'); return 0
+        if a.skip_estimates: clear_old_cycles(a.dry_run, label); print('RESULT ok (estimates skipped)'); return 0
         if a.date < EST_START and not a.allow_past: raise Refuse(f'estimates start fresh on {EST_START}; not building {a.date} (use --allow-past only for tests)')
         try: do_estimates(a.date, a, products, planned if a.dry_run and not a.estimates_only else None)
         except NoTable:
             print('RESULT import ok, but table daily_estimates does not exist yet: apply supabase/migrations/005_daily_estimates.sql in the Supabase SQL Editor, then run: nightly_import.py', a.date, '--estimates-only'); return 3
+        clear_old_cycles(a.dry_run, label)
         print('RESULT ok'); return 0
     except Refuse as e:
         print('REFUSED:', e); return 2

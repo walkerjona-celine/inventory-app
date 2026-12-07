@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207d';
+const APP_VERSION = '20261207e';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -157,6 +157,23 @@ function dateChips(cur, extra = []) {
 }
 
 // ---------- count page ----------
+
+// ---------- clear-out of finished cycles (Walker, Dec 7 2026) ----------
+// "I really don't care about old estimates. Just the physical counts and today's current box estimate."
+// When a complete count (every active place) exists, the daily retail/wholesale/promo/trade move rows dated before it are
+// deleted. Counts, reloads/restocks (restock_in, any date) and the estimates dated on/after the count are never touched.
+// The delete trigger copies each removed row into audit_log. Old daily_estimates rows cannot be deleted from the app
+// (only the nightly import's secret key can); the app already ignores them and the next nightly run clears them.
+const DAILY_OUT_TYPES = ['retail_out', 'wholesale_out', 'promo_out', 'trade_in', 'trade_out'];
+async function clearFinishedCycles(savedDate) {
+  try {
+    const comp = await q(sb.from('complete_count_dates').select('count_date'));
+    const latest = comp.map(c => c.count_date).sort().pop();
+    if (!latest || (savedDate && savedDate !== latest)) return;
+    await q(sb.from('movements').delete().lt('move_date', latest).in('move_type', DAILY_OUT_TYPES));
+  } catch (e) { console.warn('clear-out skipped', e); }
+}
+
 async function viewCount(locId, date) {
   date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/');
   setHead('Count ' + loc.display_name);
@@ -185,6 +202,7 @@ async function viewCount(locId, date) {
     try {
       document.getElementById('save').disabled = true;
       await q(sb.rpc('save_count', { p_date: date, p_location: loc.id, p_lines: lines.concat(held), p_counted_by: S.name }));
+      await clearFinishedCycles(date);
       toast('Saved ' + loc.display_name + ' count: ' + f2(r2(gridTotal() + heldBoxes)) + ' boxes'); leaveGuard = null; go('#/summary/' + date);
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
@@ -304,6 +322,9 @@ async function viewSummary(date) {
   for (const pid in counted) for (const lid in counted[pid]) { locTot[lid] = (locTot[lid] || 0) + counted[pid][lid]; total += counted[pid][lid]; }
   const prevTotal = Object.values(prevBy).reduce((a, b) => a + b, 0);
   const expected = prev ? r2(prevTotal + mvTot) : null;
+  // Finished cycles' daily outs are cleared once a newer complete count exists (Walker, Dec 7 2026), so the old
+  // expected/difference can no longer be worked out. Only compare while the outs of that period are still stored.
+  const cmp = !!prev && mvOut < 0;
   const missing = activeLocs().filter(l => !counts.some(c => c.count_date === date && c.location_id === l.id));
   $app.innerHTML = `
     <div class="chips">${dates.slice(0, 8).map(d => `<button class="chip ${d === date ? 'on' : ''}" data-d="${d}">${nice(d).replace(/, \d{4}$/, '')}</button>`).join('')}</div>
@@ -312,19 +333,19 @@ async function viewSummary(date) {
     <div class="card">
       ${locsHere.map(l => { const c = counts.find(x => x.count_date === date && x.location_id === l.id); return `<div class="row"><span>${esc(l.display_name)}${c?.counted_by ? ` <span class="muted">by ${esc(c.counted_by)}</span>` : ''}</span><b>${c ? f2(locTot[l.id] || 0) : '&mdash;'}</b></div>`; }).join('')}
       <div class="row" style="font-size:20px"><span><b>Counted total</b></span><b>${f2(total)}</b></div>
-      ${prev ? `<div class="row"><span>Expected <span class="muted">(${nice(prev)} count ${f2(prevTotal)}, in ${sgn(mvIn)}, out ${f2(mvOut)})</span></span><b>${f2(expected)}</b></div>
+      ${cmp ? `<div class="row"><span>Expected <span class="muted">(${nice(prev)} count ${f2(prevTotal)}, in ${sgn(mvIn)}, out ${f2(mvOut)})</span></span><b>${f2(expected)}</b></div>
       <div class="row" style="font-size:20px"><span><b>Difference</b> <span class="muted">(counted minus expected)</span></span><b class="${r2(total - expected) < 0 ? 'neg' : r2(total - expected) > 0 ? 'pos' : ''}">${sgn(total - expected)}</b></div>`
-      : `<div class="row"><span class="muted">No earlier full count to compare with.</span></div>`}
+      : `<div class="row"><span class="muted">${prev ? 'No expected figure: the daily moves between ' + esc(nice(prev)) + ' and this count are no longer kept. The physical counts are.' : 'No earlier full count to compare with.'}</span></div>`}
     </div>
     <h3>By product</h3>
-    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th>${locsHere.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Counted</th>${prev ? '<th>Expected</th><th>Diff</th>' : ''}</tr></thead><tbody>
-    ${famGroups(S.allProducts).map(g => `<tr class="fam"><td colspan="${locsHere.length + (prev ? 4 : 2)}">${esc(g.fam)}</td></tr>` + g.items.map(p => {
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th>${locsHere.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Counted</th>${cmp ? '<th>Expected</th><th>Diff</th>' : ''}</tr></thead><tbody>
+    ${famGroups(S.allProducts).map(g => `<tr class="fam"><td colspan="${locsHere.length + (cmp ? 4 : 2)}">${esc(g.fam)}</td></tr>` + g.items.map(p => {
       const c = counted[p.id] || {}; const sum = Object.values(c).reduce((a, b) => a + b, 0);
-      const ex = prev ? (prevBy[p.id] || 0) + (mv[p.id] || 0) : null; const d = prev ? r2(sum - ex) : null;
-      if (!sum && !(prev && r2(ex))) return '';
-      return `<tr><td class="name">${esc(p.display_name)}</td>${locsHere.map(l => `<td class="num">${c[l.id] ? f2(c[l.id]) : ''}</td>`).join('')}<td class="num"><b>${f2(sum)}</b></td>${prev ? `<td class="num">${f2(ex)}</td><td class="num ${d < 0 ? 'neg' : d > 0 ? 'pos' : ''}">${d ? sgn(d) : '0.00'}</td>` : ''}</tr>`;
+      const ex = cmp ? (prevBy[p.id] || 0) + (mv[p.id] || 0) : null; const d = cmp ? r2(sum - ex) : null;
+      if (!sum && !(cmp && r2(ex))) return '';
+      return `<tr><td class="name">${esc(p.display_name)}</td>${locsHere.map(l => `<td class="num">${c[l.id] ? f2(c[l.id]) : ''}</td>`).join('')}<td class="num"><b>${f2(sum)}</b></td>${cmp ? `<td class="num">${f2(ex)}</td><td class="num ${d < 0 ? 'neg' : d > 0 ? 'pos' : ''}">${d ? sgn(d) : '0.00'}</td>` : ''}</tr>`;
     }).join('')).join('')}
-    <tr class="total"><td>Total</td>${locsHere.map(l => `<td class="num">${f2(locTot[l.id] || 0)}</td>`).join('')}<td class="num">${f2(total)}</td>${prev ? `<td class="num">${f2(expected)}</td><td class="num">${sgn(total - expected)}</td>` : ''}</tr>
+    <tr class="total"><td>Total</td>${locsHere.map(l => `<td class="num">${f2(locTot[l.id] || 0)}</td>`).join('')}<td class="num">${f2(total)}</td>${cmp ? `<td class="num">${f2(expected)}</td><td class="num">${sgn(total - expected)}</td>` : ''}</tr>
     </tbody></table></div>
     <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Moves dated on a count day are treated as after that morning's count.</p>`;
   $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/summary/' + b.dataset.d));
