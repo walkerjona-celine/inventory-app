@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207j';
+const APP_VERSION = '20261207k';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -99,12 +99,12 @@ async function viewHome() {
       ? `<button class="big counted" data-h="#/counted/${l.id}">Update - ${esc(l.display_name)}</button>`
       : `<button class="big" data-h="#/count/${l.id}">Begin - ${esc(l.display_name)}</button>`).join('')}
     <h2>Other</h2>
-    <button class="big alt" data-h="#/restock">Restock (stock coming in)</button>
+    <button class="big alt" data-h="#/restock">New Delivery</button>
     <button class="big alt" data-h="#/summary">Count summary</button>
     <button class="big alt" data-h="#/current">Current count</button>
     <button class="big alt" data-h="#/moved">Boxes moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
-    <button class="big alt" data-h="#/deliveries">Deliveries</button>
+    <button class="big alt" data-h="#/deliveries">Delivery History</button>
     <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
@@ -263,22 +263,22 @@ async function viewCounted(locId, date) {
 // ---------- restock page ----------
 async function viewRestock(date, locId) {
   date = date || today(); locId = locId ? +locId : (activeLocs()[0] || {}).id;
-  setHead('Restock');
+  setHead('New Delivery');
   const rows = await q(sb.from('movements').select('product_id, whole_boxes, loose_cartons, quantity_boxes, note').eq('source', 'app').eq('move_type', 'restock_in').eq('move_date', date).eq('location_id', locId));
   const vals = {}; rows.forEach(r => vals[r.product_id] = { b: r.whole_boxes ?? r.quantity_boxes, c: r.loose_cartons || 0 });
-  $app.innerHTML = `<h2>Restock (stock coming in)</h2>
+  $app.innerHTML = `<h2>New Delivery</h2>
     <p class="muted">Date it came in</p>${dateChips(date)}
     <p class="muted">Where it was put</p>
     <div class="chips" id="lchips">${activeLocs().map(l => `<button class="chip ${l.id === locId ? 'on' : ''}" data-l="${l.id}">${esc(l.display_name)}</button>`).join('')}</div>
-    ${rows.length ? `<p class="card">A restock for this date and place was already saved. Saving replaces it.</p>` : ''}
+    ${rows.length ? `<p class="card">A delivery for this date and place was already saved. Saving replaces it.</p>` : ''}
     <p><input type="text" id="note" placeholder="Note (optional, e.g. who brought it)" value="${esc(rows[0]?.note || '')}"></p>
     ${gridHtml(vals)}
-    ${rows.length ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this restock</button></p>` : ''}
-    <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save restock</button></div>`;
+    ${rows.length ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this delivery</button></p>` : ''}
+    <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save delivery</button></div>`;
   const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(gridTotal())}</b> boxes in`;
   wireGrid(upd); upd();
   const restockLoc = locName(locId);
-  watchUnsaved('restock', restockLoc);
+  watchUnsaved('delivery', restockLoc);
   $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => go(`#/restock/${b.dataset.d}/${locId}`));
   document.getElementById('dpick').onchange = e => { if (!e.target.value) return; if (!go(`#/restock/${e.target.value}/${locId}`)) e.target.value = date; };
   $app.querySelectorAll('#lchips .chip').forEach(b => b.onclick = () => go(`#/restock/${date}/${b.dataset.l}`));
@@ -288,13 +288,13 @@ async function viewRestock(date, locId) {
     try {
       document.getElementById('save').disabled = true;
       await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: lines, p_note: document.getElementById('note').value || null }));
-      toast('Saved restock: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/');
+      toast('Saved delivery: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/');
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
   const del = document.getElementById('del');
   if (del) del.onclick = async () => {
-    if (!confirm('Delete this restock?')) return;
-    try { await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: [] })); toast('Restock deleted'); leaveGuard = null; go('#/past'); } catch (e) { fail(e); }
+    if (!confirm('Delete this delivery?')) return;
+    try { await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: [] })); toast('Delivery deleted'); leaveGuard = null; go('#/past'); } catch (e) { fail(e); }
   };
 }
 
@@ -511,9 +511,10 @@ function cycleLabel(c) {
 // cycle that CLOSES on that count, so on Boxes moved a restock_in dated on a complete count date whose note starts with
 // "Found product reload" is treated as the day before (the cycle that ends that day). Other reloads dated on a count date
 // stay in the cycle that starts that day (they arrived after the morning count).
-const FOUND_RELOAD_NOTE = 'Found product reload';
+// Accepts the stored wording "Found product reload" and the newer display wording "Found product delivery".
+const FOUND_RELOAD_NOTE = /^found product (reload|delivery)/i;
 function reloadCycleDate(m, completeDates) {
-  if ((m.note || '').startsWith(FOUND_RELOAD_NOTE) && completeDates.includes(m.move_date)) {
+  if (FOUND_RELOAD_NOTE.test((m.note || '').trim()) && completeDates.includes(m.move_date)) {
     const d = new Date(m.move_date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1);
     return d.toISOString().slice(0, 10);
   }
@@ -610,9 +611,9 @@ async function viewMoved(start) {
       return `<button class="big alt" data-h="#/moved/${c.start}">${esc(cycleLabel(c))}${small}</button>`;
     }).join('');
     $app.innerHTML = `<h2>Boxes moved</h2>
-      <p class="muted">Opening complete count + reloads \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
+      <p class="muted">Opening complete count + deliveries \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
       ${buttons}
-      <button class="big alt" data-h="#/moved/start">Since the start<small>${f2(await sinceStartTotal())} boxes moved &middot; incomplete until deliveries are backfilled</small></button>`;
+      <button class="big alt" data-h="#/moved/start">Since the start<small>${f2(await sinceStartTotal())} boxes moved &middot; incomplete until delivery history is backfilled</small></button>`;
     $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
     return;
   }
@@ -630,8 +631,8 @@ async function viewMoved(start) {
   }).join('');
   total = r2(total);
   const how = cycle.open
-    ? 'So far: opening complete count + reloads \u2212 the Current count figure.'
-    : 'Opening complete count + reloads \u2212 closing complete count.';
+    ? 'So far: opening complete count + deliveries \u2212 the Current count figure.'
+    : 'Opening complete count + deliveries \u2212 closing complete count.';
   $app.innerHTML = `
     <div class="card">
       <div class="muted">${esc(cycleLabel(cycle))}${cycle.open ? ' &middot; so far' : ''}</div>
@@ -642,7 +643,7 @@ async function viewMoved(start) {
     ${body}
     <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
     </tbody></table>
-    <p class="muted">Uses saved counts and reloads, not daily retail or wholesale move records. Read-only.</p>
+    <p class="muted">Uses saved counts and deliveries, not daily retail or wholesale move records. Read-only.</p>
     <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
@@ -676,10 +677,10 @@ async function viewPast() {
   }).join('');
   $app.innerHTML = `<h2>Counts</h2><p class="muted">Tap one to view or fix it.</p>
     ${countButtons || '<p>None yet.</p>'}
-    <h2>Restocks entered here</h2>
+    <h2>New deliveries entered here</h2>
     ${Object.values(rg).map(r => `<button class="big alt" data-h="#/restock/${r.d}/${r.l}">${nice(r.d)} &middot; ${esc(locName(r.l))} &middot; +${f2(r.t)}<small>Entered by ${esc(who(r.by))}</small></button>`).join('') || '<p class="muted">None yet.</p>'}
-    <h2>Reloads</h2>
-    <div class="card">${Object.keys(dm).filter(d => dm[d].restock_in).map(d => `<div class="row"><span>${nice(d)}</span><span class="muted">Stock in ${sgn(dm[d].restock_in)}</span></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+    <h2>Deliveries</h2>
+    <div class="card">${Object.keys(dm).filter(d => dm[d].restock_in).map(d => `<div class="row"><span>${nice(d)}</span><span class="muted">Deliveries ${sgn(dm[d].restock_in)}</span></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -951,8 +952,8 @@ const productName = id => (productById(id) || {}).display_name || ('Product ' + 
 async function saveDelivery(head, lines, existing) {
   await detectDeliveryStorage();
   const group = (existing.find(r => r.group) || {}).group || newDeliveryGroup();
-  const meta = { g: group };
-  if (!deliveryCols) { if (head.sourceNote) meta.src = head.sourceNote; }
+  const meta = {};
+  if (!deliveryCols) { meta.g = group; if (head.sourceNote) meta.src = head.sourceNote; }
   const rows = lines.map(l => {
     const m = { ...meta };
     if (!deliveryCols) { if (l.cost !== '') m.cost = l.cost; if (l.paid !== '') m.paid = l.paid; }
@@ -983,20 +984,20 @@ async function viewDeliveries(sub, key) {
   if (sub === 'new') return viewDeliveryEdit(null);
   if (sub === 'edit') return viewDeliveryEdit(decodeURIComponent(key || ''));
   if (sub === 'import') return viewDeliveryImport();
-  setHead('Deliveries');
+  setHead('Delivery History');
   const rows = await loadDeliveryRows();
   const list = groupDeliveries(rows);
   const total = r2(list.reduce((a, d) => a + d.total, 0));
   const start = await getStartDate();
-  $app.innerHTML = `<h2>Deliveries</h2>
-    <p class="muted">Every restock / reload saved in the app, newest first. Tap one to edit or delete it.</p>
+  $app.innerHTML = `<h2>Delivery History</h2>
+    <p class="muted">Every delivery saved in the app, newest first. Tap one to edit or delete it.</p>
     <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
     <button class="big" data-h="#/deliveries/new">Add a delivery</button>
     <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
     <button class="big alt" id="export">Download CSV (for Google Sheets)</button>
     ${list.map(d => `<button class="big alt" data-h="#/deliveries/edit/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
         <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
-        <small>${d.location_id ? esc(locName(d.location_id)) + ' &middot; ' : ''}${d.sourceNote ? 'Source: ' + esc(d.sourceNote) : (d.note ? esc(shortNote(d.note)) : '')}${d.cost !== null ? ' &middot; cost ' + money(d.cost) : ''}${d.paid !== null ? ' &middot; paid ' + money(d.paid) : ''}</small></button>`).join('')
+        ${shortSourceLabel(d) ? `<small>${esc(shortSourceLabel(d))}</small>` : ''}</button>`).join('')
       || '<p class="muted">No deliveries yet.</p>'}
     <h3>Start date for "Since the start"</h3>
     <div class="card">
@@ -1008,6 +1009,14 @@ async function viewDeliveries(sub, key) {
   document.getElementById('export').onclick = () => exportDeliveriesCsv(rows);
   document.getElementById('save-start').onclick = async () => { await setStartDate(document.getElementById('start-date').value || ''); toast('Start date saved'); };
   document.getElementById('clear-start').onclick = async () => { await setStartDate(''); document.getElementById('start-date').value = ''; toast('Start date cleared'); };
+}
+// Short source label for the Delivery History list (Walker, Dec 7 2026, t1964u): the source note if set,
+// otherwise "Found product" when the stored note starts with "Found product reload". Never the long note.
+// Display only: stored note text is not changed.
+function shortSourceLabel(d) {
+  if (d.sourceNote) return d.sourceNote;
+  if (/^found product reload/i.test(String(d.note || '').trim())) return 'Found product';
+  return '';
 }
 function shortNote(n) { const s = String(n || '').replace(/\s+/g, ' '); return s.length > 90 ? s.slice(0, 88) + '…' : s; }
 
@@ -1038,7 +1047,7 @@ function exportDeliveriesCsv(rows) {
 
 // Add / edit one delivery
 async function viewDeliveryEdit(key) {
-  setHead('Deliveries');
+  setHead('Delivery History');
   const rows = await loadDeliveryRows();
   const d = key ? groupDeliveries(rows).find(x => x.key === key) : null;
   if (key && !d) { toast('That delivery was not found.'); return go('#/deliveries'); }
@@ -1064,7 +1073,7 @@ async function viewDeliveryEdit(key) {
       <td class="num"><input data-p="${p.id}" data-k="paid" inputmode="decimal" value="${extra[p.id] && extra[p.id].paid !== '' ? esc(extra[p.id].paid) : ''}" aria-label="${esc(p.display_name)} paid"></td></tr>`).join('')).join('')}
     </tbody></table>
     ${d ? `<p style="margin-top:24px"><button class="big danger" id="dl-del">Delete this delivery</button></p>` : ''}
-    <p><button class="big alt" data-h="#/deliveries">Back to Deliveries</button></p>
+    <p><button class="big alt" data-h="#/deliveries">Back to Delivery History</button></p>
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="dl-tot"></div><button id="dl-save">Save delivery</button></div>`;
   let loc = locId;
@@ -1189,14 +1198,14 @@ function validateImport(text) {
   return { rows: out, errors };
 }
 async function viewDeliveryImport() {
-  setHead('Deliveries');
+  setHead('Delivery History');
   $app.innerHTML = `<h2>Paste / CSV import</h2>
     <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, location, note, cost, paid (a header row is optional; "source" or "source note" is also read). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
     <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,location,note,cost,paid&#10;2026-11-15,CO,20,,,,"></textarea>
     <p><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></p>
     <button class="big alt" id="imp-preview">Preview</button>
     <div id="imp-out"></div>
-    <p><button class="big alt" data-h="#/deliveries">Back to Deliveries</button></p>`;
+    <p><button class="big alt" data-h="#/deliveries">Back to Delivery History</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('imp-file').onchange = async e => { const f = e.target.files[0]; if (f) document.getElementById('imp-text').value = await f.text(); };
   document.getElementById('imp-preview').onclick = () => {
@@ -1258,14 +1267,14 @@ async function viewSinceStart() {
       <div class="muted">Since the start${start ? ' (' + esc(monDay(start)) + ')' : ''} &middot; opening stock 0</div>
       <div style="font-size:30px;font-weight:700">${f2(tD - tO)} boxes</div>
       <div class="muted">All deliveries ${f2(tD)} &minus; on hand now ${f2(tO)} (the Current count figure)</div>
-      <p class="err" style="margin-bottom:0"><b>Incomplete until deliveries are backfilled.</b></p>
+      <p class="err" style="margin-bottom:0"><b>Incomplete until delivery history is backfilled.</b></p>
     </div>
     <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th><th>Deliveries</th><th>On hand now</th><th>Boxes moved</th></tr></thead><tbody>
     ${body}
     <tr class="total"><td>Total</td><td class="num">${f2(tD)}</td><td class="num">${f2(tO)}</td><td class="num">${f2(tD - tO)}</td></tr>
     </tbody></table></div>
     <p class="muted">Counts are checkpoints. Read-only.</p>
-    <p><button class="big alt" data-h="#/deliveries">Deliveries</button></p>
+    <p><button class="big alt" data-h="#/deliveries">Delivery History</button></p>
     <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
