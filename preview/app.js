@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261206-preview1';
+const APP_VERSION = '20261206-preview2';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -18,8 +18,31 @@ const locName = id => (S.locations.find(l => l.id == id) || {}).display_name || 
 const who = v => S.people[v] || v || '';
 function toast(msg, ms = 2500) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
 function setHead(title, home = true) { document.getElementById('title').textContent = title; document.getElementById('homeBtn').hidden = !home; document.getElementById('who').textContent = S.name; }
-function go(h) { location.hash = h; }
+let leaveGuard = null;
+let revertingHash = false;
+let routeHash = location.hash || '#/';
+function go(h) {
+  if (leaveGuard && !leaveGuard()) return false;
+  leaveGuard = null;
+  location.hash = h;
+  return true;
+}
 document.getElementById('homeBtn').onclick = () => go('#/');
+function formSnap() {
+  const grid = [...$app.querySelectorAll('.grid input')].map(el => {
+    const n = numVal(el);
+    return isNaN(n) ? 'bad:' + (el.value || '') : String(n);
+  }).join('|');
+  const note = (document.getElementById('note')?.value || '').trim();
+  return grid + '#' + note;
+}
+function watchUnsaved(kind, loc) {
+  const start = formSnap();
+  leaveGuard = () => {
+    if (formSnap() === start) return true;
+    return confirm(`You haven't saved this ${kind} for ${loc}. Leave without saving?`);
+  };
+}
 function fail(e) { console.error(e); toast('Problem: ' + (e.message || e), 6000); }
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
 function famGroups(list) { const out = []; let cur = null; for (const p of list) { if (!cur || cur.fam !== p.family) { cur = { fam: p.family, items: [] }; out.push(cur); } cur.items.push(p); } return out; }
@@ -150,21 +173,22 @@ async function viewCount(locId, date) {
     <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save count</button></div>`;
   const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(r2(gridTotal() + heldBoxes))}</b> boxes at ${esc(loc.display_name)}`;
   wireGrid(upd); upd();
+  watchUnsaved('count', loc.display_name);
   const changeDate = d => go(`#/count/${loc.id}/${d}`);
   $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => changeDate(b.dataset.d));
-  document.getElementById('dpick').onchange = e => e.target.value && changeDate(e.target.value);
+  document.getElementById('dpick').onchange = e => { if (!e.target.value) return; if (!changeDate(e.target.value)) e.target.value = date; };
   document.getElementById('save').onclick = async () => {
     const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
     try {
       document.getElementById('save').disabled = true;
       await q(sb.rpc('save_count', { p_date: date, p_location: loc.id, p_lines: lines.concat(held), p_counted_by: S.name }));
-      toast('Saved ' + loc.display_name + ' count: ' + f2(r2(gridTotal() + heldBoxes)) + ' boxes'); go('#/summary/' + date);
+      toast('Saved ' + loc.display_name + ' count: ' + f2(r2(gridTotal() + heldBoxes)) + ' boxes'); leaveGuard = null; go('#/summary/' + date);
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
   const del = document.getElementById('del');
   if (del) del.onclick = async () => {
     if (!confirm(`Delete the ${loc.display_name} count for ${nice(date)}?`)) return;
-    try { await q(sb.from('counts').delete().eq('id', existing.id)); toast('Count deleted'); go('#/past'); } catch (e) { fail(e); }
+    try { await q(sb.from('counts').delete().eq('id', existing.id)); toast('Count deleted'); leaveGuard = null; go('#/past'); } catch (e) { fail(e); }
   };
 }
 
@@ -231,8 +255,10 @@ async function viewRestock(date, locId) {
     <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save restock</button></div>`;
   const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(gridTotal())}</b> boxes in`;
   wireGrid(upd); upd();
+  const restockLoc = locName(locId);
+  watchUnsaved('restock', restockLoc);
   $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => go(`#/restock/${b.dataset.d}/${locId}`));
-  document.getElementById('dpick').onchange = e => e.target.value && go(`#/restock/${e.target.value}/${locId}`);
+  document.getElementById('dpick').onchange = e => { if (!e.target.value) return; if (!go(`#/restock/${e.target.value}/${locId}`)) e.target.value = date; };
   $app.querySelectorAll('#lchips .chip').forEach(b => b.onclick = () => go(`#/restock/${date}/${b.dataset.l}`));
   document.getElementById('save').onclick = async () => {
     const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
@@ -240,13 +266,13 @@ async function viewRestock(date, locId) {
     try {
       document.getElementById('save').disabled = true;
       await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: lines, p_note: document.getElementById('note').value || null }));
-      toast('Saved restock: ' + f2(gridTotal()) + ' boxes'); go('#/');
+      toast('Saved restock: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/');
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
   const del = document.getElementById('del');
   if (del) del.onclick = async () => {
     if (!confirm('Delete this restock?')) return;
-    try { await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: [] })); toast('Restock deleted'); go('#/past'); } catch (e) { fail(e); }
+    try { await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: [] })); toast('Restock deleted'); leaveGuard = null; go('#/past'); } catch (e) { fail(e); }
   };
 }
 
@@ -501,6 +527,7 @@ function viewPassword() {
 
 // ---------- router ----------
 async function route() {
+  routeHash = location.hash || '#/';
   if (!S.user) return viewLogin();
   const [, page, a, b] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
@@ -524,7 +551,17 @@ async function start() {
   try { await loadRef(); } catch (e) { fail(e); }
   route();
 }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => {
+  if (revertingHash) { revertingHash = false; return; }
+  if (leaveGuard && !leaveGuard()) {
+    revertingHash = true;
+    location.hash = routeHash;
+    return;
+  }
+  leaveGuard = null;
+  routeHash = location.hash || '#/';
+  route();
+});
 sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); } });
 start();
 
