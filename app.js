@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207b';
+const APP_VERSION = '20261207c';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -509,7 +509,7 @@ async function viewValue() {
       <div style="font-size:30px;font-weight:700">${money(totalVal)}</div>
       <div class="muted">Total value of product on hand</div>
     </div>
-    <table class="grid plain"><thead><tr><th>Category</th><th>Boxes</th><th>Cost per box</th><th>Value</th></tr></thead><tbody>
+    <table class="grid plain"><thead><tr><th>Category</th><th>Boxes</th><th>Cost</th><th>Value</th></tr></thead><tbody>
     ${rows}
     <tr class="total"><td>Total</td><td class="num">${f2(totalBoxes)}</td><td></td><td class="num">${money(totalVal)}</td></tr>
     </tbody></table>
