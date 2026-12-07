@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261206f';
+const APP_VERSION = '20261207';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -533,6 +533,9 @@ async function route() {
   const [, page, a, b] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
   try {
+    // Product display names (and the rest of the reference lists) can change on the server
+    // while the app stays open; always reload them before drawing a page.
+    try { await loadRef(); } catch (e) { fail(e); }
     if (page === 'counted') await viewCounted(a, b);
     else if (page === 'count') await viewCount(a, b);
     else if (page === 'restock') await viewRestock(a, b);
@@ -549,7 +552,6 @@ async function start() {
   const { data } = await sb.auth.getSession();
   S.user = data.session?.user || null;
   if (!S.user) return viewLogin();
-  try { await loadRef(); } catch (e) { fail(e); }
   route();
 }
 window.addEventListener('hashchange', () => {
