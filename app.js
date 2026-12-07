@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207l';
+const APP_VERSION = '20261207m';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -40,7 +40,7 @@ function watchUnsaved(kind, loc) {
   const start = formSnap();
   leaveGuard = () => {
     if (formSnap() === start) return true;
-    return confirm(`You haven't saved this ${kind} for ${loc}. Leave without saving?`);
+    return confirm(loc ? `You haven't saved this ${kind} for ${loc}. Leave without saving?` : `You haven't saved this ${kind}. Leave without saving?`);
   };
 }
 function fail(e) { console.error(e); toast('Problem: ' + (e.message || e), 6000); }
@@ -261,40 +261,37 @@ async function viewCounted(locId, date) {
 }
 
 // ---------- restock page ----------
-async function viewRestock(date, locId) {
-  date = date || today(); locId = locId ? +locId : (activeLocs()[0] || {}).id;
+async function viewRestock(date) {
+  // Deliveries have no location (Walker, Dec 7 2026, t1966u): one delivery per date, saved with location blank.
+  date = date || today();
   setHead('New Delivery');
-  const rows = await q(sb.from('movements').select('product_id, whole_boxes, loose_cartons, quantity_boxes, note').eq('source', 'app').eq('move_type', 'restock_in').eq('move_date', date).eq('location_id', locId));
+  const rows = await q(sb.from('movements').select('id, product_id, whole_boxes, loose_cartons, quantity_boxes, note').eq('source', 'app').eq('move_type', 'restock_in').eq('move_date', date).is('location_id', null));
   const vals = {}; rows.forEach(r => vals[r.product_id] = { b: r.whole_boxes ?? r.quantity_boxes, c: r.loose_cartons || 0 });
   $app.innerHTML = `<h2>New Delivery</h2>
     <p class="muted">Date it came in</p>${dateChips(date)}
-    <p class="muted">Where it was put</p>
-    <div class="chips" id="lchips">${activeLocs().map(l => `<button class="chip ${l.id === locId ? 'on' : ''}" data-l="${l.id}">${esc(l.display_name)}</button>`).join('')}</div>
-    ${rows.length ? `<p class="card">A delivery for this date and place was already saved. Saving replaces it.</p>` : ''}
+    ${rows.length ? `<p class="card">A delivery for this date was already saved. Saving replaces it.</p>` : ''}
     <p><input type="text" id="note" placeholder="Note (optional, e.g. who brought it)" value="${esc(rows[0]?.note || '')}"></p>
     ${gridHtml(vals)}
     ${rows.length ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this delivery</button></p>` : ''}
     <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save delivery</button></div>`;
   const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(gridTotal())}</b> boxes in`;
   wireGrid(upd); upd();
-  const restockLoc = locName(locId);
-  watchUnsaved('delivery', restockLoc);
-  $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => go(`#/restock/${b.dataset.d}/${locId}`));
-  document.getElementById('dpick').onchange = e => { if (!e.target.value) return; if (!go(`#/restock/${e.target.value}/${locId}`)) e.target.value = date; };
-  $app.querySelectorAll('#lchips .chip').forEach(b => b.onclick = () => go(`#/restock/${date}/${b.dataset.l}`));
+  watchUnsaved('delivery');
+  $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => go(`#/restock/${b.dataset.d}`));
+  document.getElementById('dpick').onchange = e => { if (!e.target.value) return; if (!go(`#/restock/${e.target.value}`)) e.target.value = date; };
   document.getElementById('save').onclick = async () => {
     const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
     if (!gridTotal() && !rows.length) return toast('Nothing typed yet.');
     try {
       document.getElementById('save').disabled = true;
-      await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: lines, p_note: document.getElementById('note').value || null }));
+      await q(sb.rpc('save_restock', { p_date: date, p_location: null, p_lines: lines, p_note: document.getElementById('note').value || null }));
       toast('Saved delivery: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/');
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
   const del = document.getElementById('del');
   if (del) del.onclick = async () => {
     if (!confirm('Delete this delivery?')) return;
-    try { await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: [] })); toast('Delivery deleted'); leaveGuard = null; go('#/past'); } catch (e) { fail(e); }
+    try { await q(sb.rpc('save_restock', { p_date: date, p_location: null, p_lines: [] })); toast('Delivery deleted'); leaveGuard = null; go('#/past'); } catch (e) { fail(e); }
   };
 }
 
@@ -677,7 +674,7 @@ async function viewPast() {
   $app.innerHTML = `<h2>Counts</h2><p class="muted">Tap one to view or fix it.</p>
     ${countButtons || '<p>None yet.</p>'}
     <h2>Deliveries</h2>
-    ${deliveries.map(d => `<button class="big alt" data-h="#/deliveries/edit/${deliveryKeyParam(d.key)}/past">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
+    ${deliveries.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}/past">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
         <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
         ${shortSourceLabel(d) ? `<small>${esc(shortSourceLabel(d))}</small>` : ''}</button>`).join('')
       || '<p class="muted">None yet.</p>'}`;
@@ -959,7 +956,7 @@ async function saveDelivery(head, lines, existing) {
     if (!deliveryCols) { if (l.cost !== '') m.cost = l.cost; if (l.paid !== '') m.paid = l.paid; }
     const row = {
       move_date: head.date, product_id: l.product_id, move_type: 'restock_in', quantity_boxes: l.boxes, stock_delta: l.boxes,
-      location_id: head.location_id, source: l.source || 'delivery', note: buildDeliveryNote(head.note, m),
+      location_id: l.location_id ?? head.location_id ?? null, source: l.source || 'delivery', note: buildDeliveryNote(head.note, m),
     };
     if (deliveryCols) {
       row.delivery_group = group; row.source_note = head.sourceNote || null;
@@ -982,6 +979,7 @@ async function saveDelivery(head, lines, existing) {
 
 async function viewDeliveries(sub, key, from) {
   if (sub === 'new') return viewDeliveryEdit(null);
+  if (sub === 'view') return viewDeliveryRead(decodeURIComponent(key || ''), from);
   if (sub === 'edit') return viewDeliveryEdit(decodeURIComponent(key || ''), from);
   if (sub === 'import') return viewDeliveryImport();
   setHead('Delivery History');
@@ -990,12 +988,12 @@ async function viewDeliveries(sub, key, from) {
   const total = r2(list.reduce((a, d) => a + d.total, 0));
   const start = await getStartDate();
   $app.innerHTML = `<h2>Delivery History</h2>
-    <p class="muted">Every delivery saved in the app, newest first. Tap one to edit or delete it.</p>
+    <p class="muted">Every delivery saved in the app, newest first. Tap one to see it.</p>
     <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
     <button class="big" data-h="#/deliveries/new">Add a delivery</button>
     <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
     <button class="big alt" id="export">Download CSV (for Google Sheets)</button>
-    ${list.map(d => `<button class="big alt" data-h="#/deliveries/edit/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
+    ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
         <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
         ${shortSourceLabel(d) ? `<small>${esc(shortSourceLabel(d))}</small>` : ''}</button>`).join('')
       || '<p class="muted">No deliveries yet.</p>'}
@@ -1039,10 +1037,53 @@ function csvCell(v) { const s = v === null || v === undefined ? '' : String(v); 
 function exportDeliveriesCsv(rows) {
   const sorted = rows.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
   const head = ['date', 'product', 'boxes', 'location', 'source note', 'note', 'cost', 'amount paid'];
-  const lines = [head.join(',')].concat(sorted.map(r => [r.date, productName(r.product_id), f2(r.boxes), r.location_id ? locName(r.location_id) : '', r.sourceNote, r.note, r.cost === '' ? '' : r.cost, r.paid === '' ? '' : r.paid].map(csvCell).join(',')));
+  const lines = [head.join(',')].concat(sorted.map(r => [r.date, productName(r.product_id), f2(r.boxes), '', r.sourceNote, r.note, r.cost === '' ? '' : r.cost, r.paid === '' ? '' : r.paid].map(csvCell).join(',')));
   const blob = new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'deliveries.csv';
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// Read-only delivery view (Walker, Dec 7 2026, t1967u): styled like the Current count page.
+// Only products with boxes > 0, grouped by category with category totals and an overall total. No notes, no inputs,
+// no delete/save. Bottom: Edit (opens the edit form) + Back.
+async function viewDeliveryRead(key, from) {
+  const suffix = from === 'past' ? '/past' : '';
+  const backHash = from === 'past' ? '#/past' : '#/deliveries';
+  const backLabel = from === 'past' ? 'Past entries' : 'Back to Delivery History';
+  setHead('Delivery History');
+  const rows = await loadDeliveryRows();
+  const d = groupDeliveries(rows).find(x => x.key === key);
+  if (!d) { toast('That delivery was not found.'); return go(backHash); }
+  const qty = {};
+  d.lines.forEach(l => { qty[l.product_id] = (qty[l.product_id] || 0) + l.boxes; });
+  const items = S.allProducts.filter(p => r2(qty[p.id] || 0) > 0);
+  // products not in the product list (shouldn't happen) still counted in the total
+  const known = new Set(items.map(p => p.id));
+  let total = 0;
+  const body = famGroups(items).map(g => {
+    const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
+    total += sum;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+  }).join('');
+  Object.keys(qty).forEach(id => { if (![...known].some(k => String(k) === String(id))) total += Number(qty[id]); });
+  total = r2(total);
+  const src = shortSourceLabel(d);
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">Delivery</div>
+      <div style="font-size:24px;font-weight:700">${esc(nice(d.date))}</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      ${src ? `<div class="muted">${esc(src)}</div>` : ''}
+    </div>
+    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
+    </tbody></table>
+    <p class="muted">Read-only. Tap Edit to change this delivery.</p>
+    <p><button class="big" data-h="#/deliveries/edit/${deliveryKeyParam(d.key)}${suffix}">Edit</button></p>
+    <p><button class="big alt" data-h="${backHash}">${backLabel}</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
 // Add / edit one delivery
@@ -1050,23 +1091,22 @@ async function viewDeliveryEdit(key, from) {
   // Opened from Past entries (Walker approved Dec 7 2026): back / after save / after delete returns to Past entries.
   const backHash = from === 'past' ? '#/past' : '#/deliveries';
   const backLabel = from === 'past' ? 'Past entries' : 'Back to Delivery History';
+  const suffix = from === 'past' ? '/past' : '';
   setHead('Delivery History');
   const rows = await loadDeliveryRows();
   const d = key ? groupDeliveries(rows).find(x => x.key === key) : null;
+  // Editing an existing delivery: the Back button returns to its read-only view (t1967u). After save / delete: back to the list. New delivery: back to the list.
+  const editBackHash = d ? `#/deliveries/view/${deliveryKeyParam(d.key)}${suffix}` : backHash;
+  const editBackLabel = d ? 'Back to delivery' : backLabel;
   if (key && !d) { toast('That delivery was not found.'); return go(backHash); }
   const vals = {}; const extra = {};
   if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; extra[l.product_id] = { cost: l.cost, paid: l.paid }; });
   const date = d ? d.date : today();
-  const locId = d ? d.location_id : null;
   $app.innerHTML = `<h2>${d ? 'Edit delivery' : 'Add a delivery'}</h2>
     <p class="muted">Date of the delivery (any past date)</p>
     <input type="date" id="dl-date" value="${esc(date)}">
-    <p class="muted">Where it was put (optional)</p>
-    <div class="chips" id="dl-locs"><button class="chip ${!locId ? 'on' : ''}" data-l="">Not specified</button>${S.locations.map(l => `<button class="chip ${l.id === locId ? 'on' : ''}" data-l="${l.id}">${esc(l.display_name)}</button>`).join('')}</div>
     <p class="muted">Source note (optional, e.g. Habeeb's notes, Main's records)</p>
     <p><input type="text" id="dl-src" value="${esc(d ? d.sourceNote : '')}" placeholder="Where this info came from"></p>
-    <p class="muted">Note (optional)</p>
-    <p><textarea id="dl-note" rows="2">${esc(d ? d.note : '')}</textarea></p>
     <p class="muted">Boxes per product. Cost and amount paid are optional, per product line.</p>
     <table class="grid"><thead><tr><th>Product</th><th>Boxes</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
     ${famGroups(S.allProducts.filter(p => p.active || vals[p.id])).map(g => `<tr class="fam"><td colspan="4">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
@@ -1076,14 +1116,9 @@ async function viewDeliveryEdit(key, from) {
       <td class="num"><input data-p="${p.id}" data-k="paid" inputmode="decimal" value="${extra[p.id] && extra[p.id].paid !== '' ? esc(extra[p.id].paid) : ''}" aria-label="${esc(p.display_name)} paid"></td></tr>`).join('')).join('')}
     </tbody></table>
     ${d ? `<p style="margin-top:24px"><button class="big danger" id="dl-del">Delete this delivery</button></p>` : ''}
-    <p><button class="big alt" data-h="${backHash}">${backLabel}</button></p>
+    <p><button class="big alt" data-h="${editBackHash}">${editBackLabel}</button></p>
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="dl-tot"></div><button id="dl-save">Save delivery</button></div>`;
-  let loc = locId;
-  $app.querySelectorAll('#dl-locs .chip').forEach(b => b.onclick = () => {
-    loc = b.dataset.l ? +b.dataset.l : null;
-    $app.querySelectorAll('#dl-locs .chip').forEach(x => x.classList.toggle('on', x === b));
-  });
   const readLines = () => {
     const m = {}; let bad = null;
     $app.querySelectorAll('.grid input').forEach(el => {
@@ -1106,9 +1141,10 @@ async function viewDeliveryEdit(key, from) {
     if (!lines.length) return toast('Type boxes for at least one product.');
     if (orphan.length) return toast('A cost or paid amount is typed on a product with no boxes.');
     if (d && !confirm(`Replace this delivery (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
-    const head = { date: dt, location_id: loc, sourceNote: document.getElementById('dl-src').value.trim(), note: document.getElementById('dl-note').value.trim() };
-    // keep each product line's original source (seed / app / delivery) when editing
-    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) l.source = o.source; });
+    // The notes field was removed from the edit form (Walker, Dec 7 2026, t1967u): keep the stored note exactly as it is.
+    const head = { date: dt, location_id: null, sourceNote: document.getElementById('dl-src').value.trim(), note: d ? (d.lines[0].rawNote ?? d.note ?? '') : '' };
+    // keep each product line's original source (seed / app / delivery) and stored location when editing (t1966u: never change stored locations)
+    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) { l.source = o.source; l.location_id = o.location_id ?? null; } });
     try {
       document.getElementById('dl-save').disabled = true;
       await saveDelivery(head, lines, d ? d.lines : []);
@@ -1184,7 +1220,7 @@ function validateImport(text) {
   const raw = parseDelimited(text);
   if (!raw.length) return { rows: [], errors: ['Nothing pasted.'] };
   let map = mapHeader(raw[0]); let body = raw;
-  if (map) body = raw.slice(1); else map = { date: 0, product: 1, boxes: 2, location: 3, note: 4, cost: 5, paid: 6 };
+  if (map) body = raw.slice(1); else map = { date: 0, product: 1, boxes: 2, note: 3, cost: 4, paid: 5 };   // no header: new order without location (t1966u)
   const out = []; const errors = [];
   body.forEach((cells, idx) => {
     const get = k => (k in map && cells[map[k]] !== undefined) ? String(cells[map[k]]).trim() : '';
@@ -1193,7 +1229,7 @@ function validateImport(text) {
     r.date = parseDeliveryDate(r.dateText); if (!r.date) r.problems.push(`bad date "${r.dateText}"`);
     const p = findProduct(r.productText); if (p) r.product_id = p.id; else r.problems.push(`unknown product "${r.productText}"`);
     const b = Number(r.boxesText); if (r.boxesText === '' || !isFinite(b) || b <= 0) r.problems.push(`bad boxes "${r.boxesText}"`); else r.boxes = r2(b);
-    const l = findLocation(r.locationText); if (l.error) r.problems.push(`unknown location "${r.locationText}"`); else r.location_id = l.id;
+    r.location_id = null;   // deliveries have no location (t1966u); a location column in the paste is ignored
     for (const k of ['cost', 'paid']) { const v = r[k + 'Text']; if (v !== '') { const n = Number(v); if (!isFinite(n) || n < 0) r.problems.push(`bad ${k} "${v}"`); else r[k] = r2(n); } else r[k] = ''; }
     if (r.problems.length) errors.push(`Line ${line}: ${r.problems.join(', ')}`);
     out.push(r);
@@ -1203,8 +1239,8 @@ function validateImport(text) {
 async function viewDeliveryImport() {
   setHead('Delivery History');
   $app.innerHTML = `<h2>Paste / CSV import</h2>
-    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, location, note, cost, paid (a header row is optional; "source" or "source note" is also read). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
-    <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,location,note,cost,paid&#10;2026-11-15,CO,20,,,,"></textarea>
+    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, note, cost, paid (a header row is optional; "source" or "source note" is also read; an old "location" column is ignored). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
+    <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,note,cost,paid&#10;2026-11-15,CO,20,,,"></textarea>
     <p><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></p>
     <button class="big alt" id="imp-preview">Preview</button>
     <div id="imp-out"></div>
@@ -1217,9 +1253,9 @@ async function viewDeliveryImport() {
     const total = r2(ok.reduce((a, r) => a + r.boxes, 0));
     document.getElementById('imp-out').innerHTML = `
       ${errors.length ? `<div class="card err"><b>${errors.length} line(s) with problems. Fix them and preview again. Nothing will be saved.</b><br>${errors.map(esc).join('<br>')}</div>` : ''}
-      <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Line</th><th>Date</th><th>Product</th><th>Boxes</th><th>Location</th><th>Source</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
-      ${rows.map(r => `<tr${r.problems.length ? ' class="bad"' : ''}><td>${r.line}</td><td>${esc(r.date || r.dateText)}</td><td>${esc(r.product_id ? productName(r.product_id) : r.productText)}</td><td class="num">${r.boxes !== undefined ? f2(r.boxes) : esc(r.boxesText)}</td><td>${esc(r.location_id ? locName(r.location_id) : (r.locationText || ''))}</td><td>${esc(r.sourceNote)}</td><td class="num">${r.cost !== '' ? money(r.cost) : ''}</td><td class="num">${r.paid !== '' ? money(r.paid) : ''}</td></tr>`).join('')}
-      <tr class="total"><td colspan="3">Good lines: ${ok.length}</td><td class="num">${f2(total)}</td><td colspan="4"></td></tr>
+      <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Line</th><th>Date</th><th>Product</th><th>Boxes</th><th>Source</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
+      ${rows.map(r => `<tr${r.problems.length ? ' class="bad"' : ''}><td>${r.line}</td><td>${esc(r.date || r.dateText)}</td><td>${esc(r.product_id ? productName(r.product_id) : r.productText)}</td><td class="num">${r.boxes !== undefined ? f2(r.boxes) : esc(r.boxesText)}</td><td>${esc(r.sourceNote)}</td><td class="num">${r.cost !== '' ? money(r.cost) : ''}</td><td class="num">${r.paid !== '' ? money(r.paid) : ''}</td></tr>`).join('')}
+      <tr class="total"><td colspan="3">Good lines: ${ok.length}</td><td class="num">${f2(total)}</td><td colspan="3"></td></tr>
       </tbody></table></div>
       ${!errors.length && ok.length ? `<button class="big" id="imp-save">Save ${ok.length} line(s) as deliveries</button>` : ''}`;
     const sv = document.getElementById('imp-save');
@@ -1227,13 +1263,13 @@ async function viewDeliveryImport() {
       if (!confirm(`Save ${ok.length} line(s), ${f2(total)} boxes, as deliveries?`)) return;
       try {
         sv.disabled = true;
-        // one delivery per date + location + note + source
+        // one delivery per date + note + source
         const groups = new Map();
-        ok.forEach(r => { const k = [r.date, r.location_id ?? '', r.note, r.sourceNote].join('|'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+        ok.forEach(r => { const k = [r.date, r.note, r.sourceNote].join('|'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
         let n = 0;
         for (const lines of groups.values()) {
           const h = lines[0];
-          n += await saveDelivery({ date: h.date, location_id: h.location_id, note: h.note, sourceNote: h.sourceNote }, lines.map(r => ({ product_id: r.product_id, boxes: r.boxes, cost: r.cost, paid: r.paid })), []);
+          n += await saveDelivery({ date: h.date, location_id: null, note: h.note, sourceNote: h.sourceNote }, lines.map(r => ({ product_id: r.product_id, boxes: r.boxes, cost: r.cost, paid: r.paid })), []);
         }
         toast(`Saved ${n} delivery line(s)`); go('#/deliveries');
       } catch (e) { fail(e); sv.disabled = false; }
