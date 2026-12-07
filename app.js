@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207i';
+const APP_VERSION = '20261207j';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -104,6 +104,7 @@ async function viewHome() {
     <button class="big alt" data-h="#/current">Current count</button>
     <button class="big alt" data-h="#/moved">Boxes moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
+    <button class="big alt" data-h="#/deliveries">Deliveries</button>
     <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
@@ -586,6 +587,7 @@ async function viewMoved(start) {
   setHead('Boxes moved');
   const data = await loadMovedData();
   const cycles = buildCycles(data.comp);
+  if (start === 'start') return viewSinceStart();
   if (!cycles.length) {
     $app.innerHTML = '<p class="card">No complete count yet, so there is no cycle to show.</p>';
     return;
@@ -609,7 +611,8 @@ async function viewMoved(start) {
     }).join('');
     $app.innerHTML = `<h2>Boxes moved</h2>
       <p class="muted">Opening complete count + reloads \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
-      ${buttons}`;
+      ${buttons}
+      <button class="big alt" data-h="#/moved/start">Since the start<small>${f2(await sinceStartTotal())} boxes moved &middot; incomplete until deliveries are backfilled</small></button>`;
     $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
     return;
   }
@@ -630,7 +633,6 @@ async function viewMoved(start) {
     ? 'So far: opening complete count + reloads \u2212 the Current count figure.'
     : 'Opening complete count + reloads \u2212 closing complete count.';
   $app.innerHTML = `
-    <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>
     <div class="card">
       <div class="muted">${esc(cycleLabel(cycle))}${cycle.open ? ' &middot; so far' : ''}</div>
       <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
@@ -640,7 +642,8 @@ async function viewMoved(start) {
     ${body}
     <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
     </tbody></table>
-    <p class="muted">Uses saved counts and reloads, not daily retail or wholesale move records. Read-only.</p>`;
+    <p class="muted">Uses saved counts and reloads, not daily retail or wholesale move records. Read-only.</p>
+    <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -862,6 +865,421 @@ function viewPassword() {
 }
 
 // ---------- router ----------
+
+// ---------- Deliveries (Walker approved Dec 7 2026, t1959u) ----------
+// Deliveries are the restock_in rows in movements (restocks / reloads). The DB type is unchanged.
+// One delivery = the per-product rows that share a date and a delivery group.
+// Optional details (group, source note, cost, amount paid) use additive columns from
+// supabase/migrations/009_delivery_details.sql when they exist. Until then they are kept in a hidden
+// marker at the end of movements.note, and the optional start date is kept on this device.
+const DELIVERY_META_RE = /\s*\[\[delivery(?: ([^\]]*))?\]\]\s*$/;
+let deliveryCols = null;      // true when movements has delivery_group/source_note/cost/amount_paid
+let settingsTable = null;     // true when app_settings exists
+const missingThing = e => /does not exist|schema cache|PGRST20[0-9]|42703/i.test((e && (e.message || '')) + ' ' + (e && (e.code || '')));
+
+async function detectDeliveryStorage() {
+  if (deliveryCols === null) {
+    try { await q(sb.from('movements').select('delivery_group, source_note, cost, amount_paid').limit(1)); deliveryCols = true; }
+    catch (e) { if (missingThing(e)) deliveryCols = false; else throw e; }
+  }
+  if (settingsTable === null) {
+    try { await q(sb.from('app_settings').select('key').limit(1)); settingsTable = true; }
+    catch (e) { if (missingThing(e)) settingsTable = false; else throw e; }
+  }
+}
+function parseDeliveryMeta(note) {
+  const s = String(note || '');
+  const m = s.match(DELIVERY_META_RE);
+  const meta = {};
+  if (m && m[1]) {
+    m[1].split('|').forEach(part => {
+      const i = part.indexOf('='); if (i < 0) return;
+      const k = part.slice(0, i).trim();
+      try { meta[k] = decodeURIComponent(part.slice(i + 1).trim()); } catch (e) { meta[k] = part.slice(i + 1).trim(); }
+    });
+  }
+  return { note: m ? s.slice(0, m.index) : s, meta };
+}
+function buildDeliveryNote(note, meta) {
+  const parts = Object.keys(meta).filter(k => meta[k] !== '' && meta[k] !== null && meta[k] !== undefined)
+    .map(k => `${k}=${encodeURIComponent(String(meta[k]))}`);
+  const base = String(note || '').trim();
+  return parts.length ? (base ? base + '\n' : '') + `[[delivery ${parts.join(' | ')}]]` : (base || null);
+}
+const deliverySelect = () => 'id, move_date, product_id, quantity_boxes, location_id, source, note' + (deliveryCols ? ', delivery_group, source_note, cost, amount_paid' : '');
+async function loadDeliveryRows() {
+  await detectDeliveryStorage();
+  const rows = await q(sb.from('movements').select(deliverySelect()).eq('move_type', 'restock_in').order('move_date', { ascending: false }).order('id'));
+  return rows.map(r => {
+    const { note, meta } = parseDeliveryMeta(r.note);
+    const pick = (col, key) => (deliveryCols && r[col] !== null && r[col] !== undefined && r[col] !== '') ? r[col] : (meta[key] ?? '');
+    return {
+      id: r.id, date: r.move_date, product_id: r.product_id, boxes: Number(r.quantity_boxes), location_id: r.location_id,
+      source: r.source, rawNote: r.note, note,
+      group: String(pick('delivery_group', 'g') || ''),
+      sourceNote: String(pick('source_note', 'src') || ''),
+      cost: pick('cost', 'cost'), paid: pick('amount_paid', 'paid'),
+    };
+  });
+}
+// Group rows into deliveries. Rows without a group marker (older rows) are grouped by date + note + location.
+function groupDeliveries(rows) {
+  const map = new Map();
+  rows.forEach(r => {
+    const key = r.group ? 'g:' + r.group : 'n:' + r.date + '|' + (r.location_id ?? '') + '|' + r.note;
+    if (!map.has(key)) map.set(key, { key: 'id' + r.id, group: r.group, date: r.date, location_id: r.location_id, note: r.note, sourceNote: r.sourceNote, lines: [] });
+    const d = map.get(key);
+    d.lines.push(r);
+    if (!d.sourceNote && r.sourceNote) d.sourceNote = r.sourceNote;
+  });
+  const list = [...map.values()];
+  list.forEach(d => {
+    d.total = r2(d.lines.reduce((a, l) => a + l.boxes, 0));
+    const costs = d.lines.filter(l => l.cost !== '' && l.cost !== null).map(l => Number(l.cost));
+    const paids = d.lines.filter(l => l.paid !== '' && l.paid !== null).map(l => Number(l.paid));
+    d.cost = costs.length ? r2(costs.reduce((a, n) => a + n, 0)) : null;
+    d.paid = paids.length ? r2(paids.reduce((a, n) => a + n, 0)) : null;
+  });
+  list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  return list;
+}
+const deliveryKeyParam = key => encodeURIComponent(key);
+function newDeliveryGroup() { return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+const productName = id => (productById(id) || {}).display_name || ('Product ' + id);
+
+// Write one delivery (list of product lines). existing = rows of the delivery being edited (replaced), or [].
+async function saveDelivery(head, lines, existing) {
+  await detectDeliveryStorage();
+  const group = (existing.find(r => r.group) || {}).group || newDeliveryGroup();
+  const meta = { g: group };
+  if (!deliveryCols) { if (head.sourceNote) meta.src = head.sourceNote; }
+  const rows = lines.map(l => {
+    const m = { ...meta };
+    if (!deliveryCols) { if (l.cost !== '') m.cost = l.cost; if (l.paid !== '') m.paid = l.paid; }
+    const row = {
+      move_date: head.date, product_id: l.product_id, move_type: 'restock_in', quantity_boxes: l.boxes, stock_delta: l.boxes,
+      location_id: head.location_id, source: l.source || 'delivery', note: buildDeliveryNote(head.note, m),
+    };
+    if (deliveryCols) {
+      row.delivery_group = group; row.source_note = head.sourceNote || null;
+      row.cost = l.cost === '' ? null : Number(l.cost); row.amount_paid = l.paid === '' ? null : Number(l.paid);
+    }
+    return row;
+  });
+  // Keep the original source of edited older rows when the whole delivery is re-saved? No: rows are re-inserted.
+  const inserted = await q(sb.from('movements').insert(rows).select('id'));
+  if (existing.length) {
+    try { await q(sb.from('movements').delete().in('id', existing.map(r => r.id))); }
+    catch (e) {
+      // roll back the new rows so the delivery is not doubled
+      try { await q(sb.from('movements').delete().in('id', inserted.map(r => r.id))); } catch (e2) { /* ignore */ }
+      throw e;
+    }
+  }
+  return inserted.length;
+}
+
+async function viewDeliveries(sub, key) {
+  if (sub === 'new') return viewDeliveryEdit(null);
+  if (sub === 'edit') return viewDeliveryEdit(decodeURIComponent(key || ''));
+  if (sub === 'import') return viewDeliveryImport();
+  setHead('Deliveries');
+  const rows = await loadDeliveryRows();
+  const list = groupDeliveries(rows);
+  const total = r2(list.reduce((a, d) => a + d.total, 0));
+  const start = await getStartDate();
+  $app.innerHTML = `<h2>Deliveries</h2>
+    <p class="muted">Every restock / reload saved in the app, newest first. Tap one to edit or delete it.</p>
+    <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
+    <button class="big" data-h="#/deliveries/new">Add a delivery</button>
+    <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
+    <button class="big alt" id="export">Download CSV (for Google Sheets)</button>
+    ${list.map(d => `<button class="big alt" data-h="#/deliveries/edit/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
+        <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
+        <small>${d.location_id ? esc(locName(d.location_id)) + ' &middot; ' : ''}${d.sourceNote ? 'Source: ' + esc(d.sourceNote) : (d.note ? esc(shortNote(d.note)) : '')}${d.cost !== null ? ' &middot; cost ' + money(d.cost) : ''}${d.paid !== null ? ' &middot; paid ' + money(d.paid) : ''}</small></button>`).join('')
+      || '<p class="muted">No deliveries yet.</p>'}
+    <h3>Start date for "Since the start"</h3>
+    <div class="card">
+      <p class="muted">Optional. Blank = from the very beginning (opening stock 0).${settingsTable ? '' : ' Saved on this device only until the settings table is added.'}</p>
+      <input type="date" id="start-date" value="${esc(start || '')}">
+      <p><button class="chip" id="save-start">Save start date</button> <button class="chip" id="clear-start">Clear</button></p>
+    </div>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('export').onclick = () => exportDeliveriesCsv(rows);
+  document.getElementById('save-start').onclick = async () => { await setStartDate(document.getElementById('start-date').value || ''); toast('Start date saved'); };
+  document.getElementById('clear-start').onclick = async () => { await setStartDate(''); document.getElementById('start-date').value = ''; toast('Start date cleared'); };
+}
+function shortNote(n) { const s = String(n || '').replace(/\s+/g, ' '); return s.length > 90 ? s.slice(0, 88) + '…' : s; }
+
+// Start date setting
+async function getStartDate() {
+  await detectDeliveryStorage();
+  if (settingsTable) {
+    const r = (await q(sb.from('app_settings').select('value').eq('key', 'deliveries_start_date')))[0];
+    return (r && r.value) || '';
+  }
+  try { return localStorage.getItem('deliveries_start_date') || ''; } catch (e) { return ''; }
+}
+async function setStartDate(v) {
+  await detectDeliveryStorage();
+  if (settingsTable) { await q(sb.from('app_settings').upsert({ key: 'deliveries_start_date', value: v || null })); return; }
+  try { if (v) localStorage.setItem('deliveries_start_date', v); else localStorage.removeItem('deliveries_start_date'); } catch (e) { /* ignore */ }
+}
+
+function csvCell(v) { const s = v === null || v === undefined ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function exportDeliveriesCsv(rows) {
+  const sorted = rows.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+  const head = ['date', 'product', 'boxes', 'location', 'source note', 'note', 'cost', 'amount paid'];
+  const lines = [head.join(',')].concat(sorted.map(r => [r.date, productName(r.product_id), f2(r.boxes), r.location_id ? locName(r.location_id) : '', r.sourceNote, r.note, r.cost === '' ? '' : r.cost, r.paid === '' ? '' : r.paid].map(csvCell).join(',')));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'deliveries.csv';
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// Add / edit one delivery
+async function viewDeliveryEdit(key) {
+  setHead('Deliveries');
+  const rows = await loadDeliveryRows();
+  const d = key ? groupDeliveries(rows).find(x => x.key === key) : null;
+  if (key && !d) { toast('That delivery was not found.'); return go('#/deliveries'); }
+  const vals = {}; const extra = {};
+  if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; extra[l.product_id] = { cost: l.cost, paid: l.paid }; });
+  const date = d ? d.date : today();
+  const locId = d ? d.location_id : null;
+  $app.innerHTML = `<h2>${d ? 'Edit delivery' : 'Add a delivery'}</h2>
+    <p class="muted">Date of the delivery (any past date)</p>
+    <input type="date" id="dl-date" value="${esc(date)}">
+    <p class="muted">Where it was put (optional)</p>
+    <div class="chips" id="dl-locs"><button class="chip ${!locId ? 'on' : ''}" data-l="">Not specified</button>${S.locations.map(l => `<button class="chip ${l.id === locId ? 'on' : ''}" data-l="${l.id}">${esc(l.display_name)}</button>`).join('')}</div>
+    <p class="muted">Source note (optional, e.g. Habeeb's notes, Main's records)</p>
+    <p><input type="text" id="dl-src" value="${esc(d ? d.sourceNote : '')}" placeholder="Where this info came from"></p>
+    <p class="muted">Note (optional)</p>
+    <p><textarea id="dl-note" rows="2">${esc(d ? d.note : '')}</textarea></p>
+    <p class="muted">Boxes per product. Cost and amount paid are optional, per product line.</p>
+    <table class="grid"><thead><tr><th>Product</th><th>Boxes</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
+    ${famGroups(S.allProducts.filter(p => p.active || vals[p.id])).map(g => `<tr class="fam"><td colspan="4">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
+      <td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td>
+      <td class="num"><input data-p="${p.id}" data-k="b" inputmode="decimal" value="${vals[p.id] ? esc(r2(vals[p.id])) : ''}" aria-label="${esc(p.display_name)} boxes"></td>
+      <td class="num"><input data-p="${p.id}" data-k="cost" inputmode="decimal" value="${extra[p.id] && extra[p.id].cost !== '' ? esc(extra[p.id].cost) : ''}" aria-label="${esc(p.display_name)} cost"></td>
+      <td class="num"><input data-p="${p.id}" data-k="paid" inputmode="decimal" value="${extra[p.id] && extra[p.id].paid !== '' ? esc(extra[p.id].paid) : ''}" aria-label="${esc(p.display_name)} paid"></td></tr>`).join('')).join('')}
+    </tbody></table>
+    ${d ? `<p style="margin-top:24px"><button class="big danger" id="dl-del">Delete this delivery</button></p>` : ''}
+    <p><button class="big alt" data-h="#/deliveries">Back to Deliveries</button></p>
+    <div style="height:90px"></div>
+    <div class="savebar"><div class="tot" id="dl-tot"></div><button id="dl-save">Save delivery</button></div>`;
+  let loc = locId;
+  $app.querySelectorAll('#dl-locs .chip').forEach(b => b.onclick = () => {
+    loc = b.dataset.l ? +b.dataset.l : null;
+    $app.querySelectorAll('#dl-locs .chip').forEach(x => x.classList.toggle('on', x === b));
+  });
+  const readLines = () => {
+    const m = {}; let bad = null;
+    $app.querySelectorAll('.grid input').forEach(el => {
+      const n = numVal(el); if (isNaN(n)) { bad = bad || el; return; }
+      m[el.dataset.p] = m[el.dataset.p] || { b: 0, cost: '', paid: '' };
+      if (el.dataset.k === 'b') m[el.dataset.p].b = n; else if ((el.value || '').trim() !== '') m[el.dataset.p][el.dataset.k] = n;
+    });
+    const lines = Object.keys(m).filter(pid => m[pid].b > 0).map(pid => ({ product_id: +pid, boxes: r2(m[pid].b), cost: m[pid].cost, paid: m[pid].paid }));
+    const orphan = Object.keys(m).filter(pid => !(m[pid].b > 0) && (m[pid].cost !== '' || m[pid].paid !== ''));
+    return { lines, bad, orphan };
+  };
+  const upd = () => { const { lines } = readLines(); document.getElementById('dl-tot').innerHTML = `<b>${f2(lines.reduce((a, l) => a + l.boxes, 0))}</b> boxes`; };
+  $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('dl-save').onclick = async () => {
+    const { lines, bad, orphan } = readLines();
+    if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
+    const dt = document.getElementById('dl-date').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
+    if (!lines.length) return toast('Type boxes for at least one product.');
+    if (orphan.length) return toast('A cost or paid amount is typed on a product with no boxes.');
+    if (d && !confirm(`Replace this delivery (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
+    const head = { date: dt, location_id: loc, sourceNote: document.getElementById('dl-src').value.trim(), note: document.getElementById('dl-note').value.trim() };
+    // keep each product line's original source (seed / app / delivery) when editing
+    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) l.source = o.source; });
+    try {
+      document.getElementById('dl-save').disabled = true;
+      await saveDelivery(head, lines, d ? d.lines : []);
+      toast(d ? 'Delivery updated' : 'Delivery saved'); go('#/deliveries');
+    } catch (e) { fail(e); document.getElementById('dl-save').disabled = false; }
+  };
+  const del = document.getElementById('dl-del');
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete this delivery (${nice(d.date)}, ${f2(d.total)} boxes)? This cannot be undone.`)) return;
+    try { await q(sb.from('movements').delete().in('id', d.lines.map(l => l.id)).eq('move_type', 'restock_in')); toast('Delivery deleted'); go('#/deliveries'); } catch (e) { fail(e); }
+  };
+}
+
+// ---------- bulk paste / CSV import ----------
+const normName = s => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const PRODUCT_ALIASES = {
+  'brown cf': 'CF - Brown', 'the brown cf': 'CF - Brown', 'canadian cf': 'CF - Brown',
+  'brown cl': 'CL - Brown', 'the brown cl': 'CL - Brown', 'canadian cl': 'CL - Brown',
+  'dumont': 'dM Original', 'dumont original': 'dM Original', 'dm': 'dM Original',
+  'playfair menthol': 'PFM', 'playfair full': 'PFF', 'playfair light': 'PFL',
+  'rolled gold light': 'RGL', 'rolled gold full': 'RGF', 'goose blue': 'GB', 'goose red': 'GR',
+  'discount': 'Discount Lights',
+};
+function findProduct(name) {
+  const n = normName(name); if (!n) return null;
+  const all = S.allProducts;
+  let p = all.find(x => normName(x.display_name) === n) || all.find(x => normName(x.code) === n);
+  if (!p) { const aliasKey = Object.keys(PRODUCT_ALIASES).find(k => normName(k) === n); if (aliasKey) p = all.find(x => x.display_name === PRODUCT_ALIASES[aliasKey]); }
+  return p || null;
+}
+function findLocation(name) {
+  const n = normName(name); if (!n) return { id: null };
+  const l = S.locations.find(x => normName(x.display_name) === n || normName(x.code) === n);
+  return l ? { id: l.id } : { error: true };
+}
+function parseDelimited(text) {
+  const t = String(text || '').replace(/\r\n?/g, '\n').replace(/^\ufeff/, '');
+  const first = t.split('\n').find(l => l.trim()) || '';
+  const delim = (first.match(/\t/g) || []).length >= (first.match(/,/g) || []).length && first.includes('\t') ? '\t' : ',';
+  const rows = []; let row = [], cell = '', inQ = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inQ) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else inQ = false; } else cell += c; }
+    else if (c === '"') inQ = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => String(x).trim() !== ''));
+}
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+function parseDeliveryDate(s) {
+  const t = String(s || '').trim().replace(/^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?,?\s+/i, '');
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/);
+  if (m && MONTHS[m[1].toLowerCase()]) return `${m[3] || '2026'}-${String(MONTHS[m[1].toLowerCase()]).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  return null;
+}
+const IMPORT_COLS = { date: ['date'], product: ['product', 'item'], boxes: ['boxes', 'quantity', 'qty'], location: ['location', 'place'], note: ['note', 'notes'], source: ['source', 'source note'], cost: ['cost'], paid: ['paid', 'amount paid', 'paid amount'] };
+function mapHeader(cells) {
+  const map = {};
+  cells.forEach((c, i) => {
+    const n = normName(c);
+    Object.keys(IMPORT_COLS).forEach(k => { if (IMPORT_COLS[k].includes(n) && !(k in map)) map[k] = i; });
+  });
+  return ('date' in map && 'product' in map && 'boxes' in map) ? map : null;
+}
+function validateImport(text) {
+  const raw = parseDelimited(text);
+  if (!raw.length) return { rows: [], errors: ['Nothing pasted.'] };
+  let map = mapHeader(raw[0]); let body = raw;
+  if (map) body = raw.slice(1); else map = { date: 0, product: 1, boxes: 2, location: 3, note: 4, cost: 5, paid: 6 };
+  const out = []; const errors = [];
+  body.forEach((cells, idx) => {
+    const get = k => (k in map && cells[map[k]] !== undefined) ? String(cells[map[k]]).trim() : '';
+    const line = idx + (body === raw ? 1 : 2);
+    const r = { line, dateText: get('date'), productText: get('product'), boxesText: get('boxes'), locationText: get('location'), note: get('note'), sourceNote: get('source'), costText: get('cost').replace(/[$,]/g, ''), paidText: get('paid').replace(/[$,]/g, ''), problems: [] };
+    r.date = parseDeliveryDate(r.dateText); if (!r.date) r.problems.push(`bad date "${r.dateText}"`);
+    const p = findProduct(r.productText); if (p) r.product_id = p.id; else r.problems.push(`unknown product "${r.productText}"`);
+    const b = Number(r.boxesText); if (r.boxesText === '' || !isFinite(b) || b <= 0) r.problems.push(`bad boxes "${r.boxesText}"`); else r.boxes = r2(b);
+    const l = findLocation(r.locationText); if (l.error) r.problems.push(`unknown location "${r.locationText}"`); else r.location_id = l.id;
+    for (const k of ['cost', 'paid']) { const v = r[k + 'Text']; if (v !== '') { const n = Number(v); if (!isFinite(n) || n < 0) r.problems.push(`bad ${k} "${v}"`); else r[k] = r2(n); } else r[k] = ''; }
+    if (r.problems.length) errors.push(`Line ${line}: ${r.problems.join(', ')}`);
+    out.push(r);
+  });
+  return { rows: out, errors };
+}
+async function viewDeliveryImport() {
+  setHead('Deliveries');
+  $app.innerHTML = `<h2>Paste / CSV import</h2>
+    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, location, note, cost, paid (a header row is optional; "source" or "source note" is also read). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
+    <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,location,note,cost,paid&#10;2026-11-15,CO,20,,,,"></textarea>
+    <p><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></p>
+    <button class="big alt" id="imp-preview">Preview</button>
+    <div id="imp-out"></div>
+    <p><button class="big alt" data-h="#/deliveries">Back to Deliveries</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('imp-file').onchange = async e => { const f = e.target.files[0]; if (f) document.getElementById('imp-text').value = await f.text(); };
+  document.getElementById('imp-preview').onclick = () => {
+    const { rows, errors } = validateImport(document.getElementById('imp-text').value);
+    const ok = rows.filter(r => !r.problems.length);
+    const total = r2(ok.reduce((a, r) => a + r.boxes, 0));
+    document.getElementById('imp-out').innerHTML = `
+      ${errors.length ? `<div class="card err"><b>${errors.length} line(s) with problems. Fix them and preview again. Nothing will be saved.</b><br>${errors.map(esc).join('<br>')}</div>` : ''}
+      <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Line</th><th>Date</th><th>Product</th><th>Boxes</th><th>Location</th><th>Source</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
+      ${rows.map(r => `<tr${r.problems.length ? ' class="bad"' : ''}><td>${r.line}</td><td>${esc(r.date || r.dateText)}</td><td>${esc(r.product_id ? productName(r.product_id) : r.productText)}</td><td class="num">${r.boxes !== undefined ? f2(r.boxes) : esc(r.boxesText)}</td><td>${esc(r.location_id ? locName(r.location_id) : (r.locationText || ''))}</td><td>${esc(r.sourceNote)}</td><td class="num">${r.cost !== '' ? money(r.cost) : ''}</td><td class="num">${r.paid !== '' ? money(r.paid) : ''}</td></tr>`).join('')}
+      <tr class="total"><td colspan="3">Good lines: ${ok.length}</td><td class="num">${f2(total)}</td><td colspan="4"></td></tr>
+      </tbody></table></div>
+      ${!errors.length && ok.length ? `<button class="big" id="imp-save">Save ${ok.length} line(s) as deliveries</button>` : ''}`;
+    const sv = document.getElementById('imp-save');
+    if (sv) sv.onclick = async () => {
+      if (!confirm(`Save ${ok.length} line(s), ${f2(total)} boxes, as deliveries?`)) return;
+      try {
+        sv.disabled = true;
+        // one delivery per date + location + note + source
+        const groups = new Map();
+        ok.forEach(r => { const k = [r.date, r.location_id ?? '', r.note, r.sourceNote].join('|'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+        let n = 0;
+        for (const lines of groups.values()) {
+          const h = lines[0];
+          n += await saveDelivery({ date: h.date, location_id: h.location_id, note: h.note, sourceNote: h.sourceNote }, lines.map(r => ({ product_id: r.product_id, boxes: r.boxes, cost: r.cost, paid: r.paid })), []);
+        }
+        toast(`Saved ${n} delivery line(s)`); go('#/deliveries');
+      } catch (e) { fail(e); sv.disabled = false; }
+    };
+  };
+}
+
+// ---------- Since the start (on Boxes moved) ----------
+async function viewSinceStart() {
+  setHead('Boxes moved');
+  const data = await loadMovedData();
+  const cycles = buildCycles(data.comp);
+  const latestCount = cycles.length ? cycles[0].start : null;
+  const current = currentFigure(data.estimates, data.counted, latestCount);
+  const rows = await loadDeliveryRows();
+  const start = await getStartDate();
+  const del = {};
+  rows.filter(r => !start || r.date >= start).forEach(r => addQty(del, r.product_id, r.boxes));
+  const ids = new Set([...Object.keys(del), ...Object.keys(current.qty)]);
+  const qty = {}, dl = {}, oh = {};
+  ids.forEach(id => { dl[id] = Number(del[id] || 0); oh[id] = Number(current.qty[id] || 0); qty[id] = dl[id] - oh[id]; });
+  const groups = famGroups(S.allProducts);
+  let tD = 0, tO = 0;
+  const body = groups.map(g => {
+    const gD = r2(g.items.reduce((a, p) => a + (dl[p.id] || 0), 0));
+    const gO = r2(g.items.reduce((a, p) => a + (oh[p.id] || 0), 0));
+    tD += gD; tO += gO;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(gD)}</td><td class="num">${f2(gO)}</td><td class="num">${f2(gD - gO)}</td></tr>` +
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${dl[p.id] ? f2(dl[p.id]) : ''}</td><td class="num">${oh[p.id] ? f2(oh[p.id]) : ''}</td><td class="num"><b>${r2((dl[p.id] || 0) - (oh[p.id] || 0)) ? f2((dl[p.id] || 0) - (oh[p.id] || 0)) : ''}</b></td></tr>`).join('');
+  }).join('');
+  tD = r2(tD); tO = r2(tO);
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">Since the start${start ? ' (' + esc(monDay(start)) + ')' : ''} &middot; opening stock 0</div>
+      <div style="font-size:30px;font-weight:700">${f2(tD - tO)} boxes</div>
+      <div class="muted">All deliveries ${f2(tD)} &minus; on hand now ${f2(tO)} (the Current count figure)</div>
+      <p class="err" style="margin-bottom:0"><b>Incomplete until deliveries are backfilled.</b></p>
+    </div>
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th><th>Deliveries</th><th>On hand now</th><th>Boxes moved</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(tD)}</td><td class="num">${f2(tO)}</td><td class="num">${f2(tD - tO)}</td></tr>
+    </tbody></table></div>
+    <p class="muted">Counts are checkpoints. Read-only.</p>
+    <p><button class="big alt" data-h="#/deliveries">Deliveries</button></p>
+    <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+async function sinceStartTotal() {
+  const data = await loadMovedData();
+  const cycles = buildCycles(data.comp);
+  const current = currentFigure(data.estimates, data.counted, cycles.length ? cycles[0].start : null);
+  const rows = await loadDeliveryRows();
+  const start = await getStartDate();
+  const d = rows.filter(r => !start || r.date >= start).reduce((a, r) => a + r.boxes, 0);
+  const o = Object.values(current.qty).reduce((a, n) => a + Number(n || 0), 0);
+  return r2(d - o);
+}
+
 async function route() {
   routeHash = location.hash || '#/';
   if (!S.user) return viewLogin();
@@ -882,6 +1300,7 @@ async function route() {
     else if (page === 'past') await viewPast();
     else if (page === 'pastcount') await viewPastCount(a);
     else if (page === 'days') await viewDays(a);
+    else if (page === 'deliveries') await viewDeliveries(a, b);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else await viewHome();
