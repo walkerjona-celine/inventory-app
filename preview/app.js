@@ -1,0 +1,545 @@
+/* Inventory app, stage 1. Plain JS, no build step. */
+const APP_VERSION = '20261206-preview1';
+const C = window.APP_CONFIG;
+const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
+const $app = document.getElementById('app');
+const S = { user: null, name: '', products: [], allProducts: [], locations: [], people: {} };
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const f2 = n => (n === null || n === undefined || n === '') ? '' : r2(n).toFixed(2);
+const money = n => '$' + r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const shortDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const sgn = n => (n > 0 ? '+' : '') + f2(n);
+const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const nice = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+const locName = id => (S.locations.find(l => l.id == id) || {}).display_name || '?';
+const who = v => S.people[v] || v || '';
+function toast(msg, ms = 2500) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+function setHead(title, home = true) { document.getElementById('title').textContent = title; document.getElementById('homeBtn').hidden = !home; document.getElementById('who').textContent = S.name; }
+function go(h) { location.hash = h; }
+document.getElementById('homeBtn').onclick = () => go('#/');
+function fail(e) { console.error(e); toast('Problem: ' + (e.message || e), 6000); }
+async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
+function famGroups(list) { const out = []; let cur = null; for (const p of list) { if (!cur || cur.fam !== p.family) { cur = { fam: p.family, items: [] }; out.push(cur); } cur.items.push(p); } return out; }
+function numVal(el) { const v = (el.value || '').trim().replace(',', '.'); if (v === '') return 0; const n = Number(v); return isFinite(n) && n >= 0 ? n : NaN; }
+
+// ---------- data ----------
+async function loadRef() {
+  const [p, l, ppl] = await Promise.all([
+    q(sb.from('products').select('*').order('sort_order')),
+    q(sb.from('locations').select('*').order('sort_order')),
+    q(sb.from('people').select('*')),
+  ]);
+  S.allProducts = p; S.products = p.filter(x => x.active); S.locations = l; S.people = {};
+  ppl.forEach(x => S.people[x.user_id] = x.display_name);
+  S.name = S.people[S.user.id] || S.user.user_metadata?.display_name || S.user.email.split('@')[0];
+}
+const productById = id => S.allProducts.find(x => x.id == id) || S.products.find(x => x.id == id) || {};
+const activeLocs = () => S.locations.filter(l => l.active);
+
+// ---------- login ----------
+function viewLogin() {
+  setHead('Inventory', false);
+  let pick = null;
+  $app.innerHTML = `<h2>Sign in</h2><p class="muted">Tap your name, then type your password.</p>
+    <div class="chips">${C.people.map((p, i) => `<button class="chip" data-i="${i}">${esc(p.name)}</button>`).join('')}</div>
+    <p><input type="password" id="pw" placeholder="Password" autocomplete="current-password"></p>
+    <button class="big" id="go">Sign in</button><p id="msg" class="err"></p>`;
+  $app.querySelectorAll('.chip').forEach(b => b.onclick = () => { pick = C.people[b.dataset.i]; $app.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); document.getElementById('pw').focus(); });
+  const doIt = async () => {
+    const msg = document.getElementById('msg'); msg.textContent = '';
+    if (!pick) { msg.textContent = 'Tap your name first.'; return; }
+    const { error } = await sb.auth.signInWithPassword({ email: pick.email, password: document.getElementById('pw').value });
+    if (error) { msg.textContent = 'That password did not work.'; return; }
+    await start();
+  };
+  document.getElementById('go').onclick = doIt;
+  document.getElementById('pw').onkeydown = e => { if (e.key === 'Enter') doIt(); };
+}
+
+// ---------- home ----------
+async function viewHome() {
+  setHead('Inventory', false);
+  let now = null; try { now = (await q(sb.from('current_expected').select('*')))[0]; } catch (e) { fail(e); }
+  const todayDate = today();
+  let todayCountLocs = [];
+  try { todayCountLocs = await q(sb.from('counts').select('location_id').eq('count_date', todayDate)); } catch (e) { fail(e); }
+  const countedToday = id => todayCountLocs.some(c => c.location_id == id);
+  $app.innerHTML = `
+    ${now && now.last_count_date ? `<div class="card"><div class="muted">Expected on hand now</div><div style="font-size:30px;font-weight:700">${f2(now.expected_now)} boxes</div>
+      <div class="muted">Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} &middot; in ${sgn(now.stock_in_since)} &middot; out ${f2(now.out_since)}</div></div>` : ''}
+    <h2>Count</h2>
+    ${activeLocs().map(l => countedToday(l.id)
+      ? `<button class="big counted" data-h="#/counted/${l.id}">Update - ${esc(l.display_name)}</button>`
+      : `<button class="big" data-h="#/count/${l.id}">Begin - ${esc(l.display_name)}</button>`).join('')}
+    <h2>Other</h2>
+    <button class="big alt" data-h="#/restock">Restock (stock coming in)</button>
+    <button class="big alt" data-h="#/summary">Count summary</button>
+    <button class="big alt" data-h="#/estimates">Daily estimates</button>
+    <button class="big alt" data-h="#/value">Current value</button>
+    <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
+    <button class="big alt" data-h="#/places">Places (add or rename)</button>
+    <button class="big alt" data-h="#/password">Change password</button>
+    <p style="margin-top:30px"><button class="chip" id="out">Sign out</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
+}
+
+// ---------- product grid (count + restock) ----------
+function gridHtml(values) {
+  return `<table class="grid"><thead><tr><th>Product</th><th>Boxes</th><th>Loose cartons</th></tr></thead><tbody>
+  ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="3">${esc(g.fam)}</td></tr>` + g.items.map(p => {
+    const v = values[p.id] || {};
+    return `<tr><td class="name">${esc(p.display_name)}${p.cartons_per_box !== 50 ? ` <span class="muted">(${p.cartons_per_box}/case)</span>` : ''}</td>
+      <td class="num"><input data-p="${p.id}" data-k="b" inputmode="decimal" enterkeyhint="next" value="${v.b ? esc(+v.b) : ''}" aria-label="${esc(p.display_name)} boxes"></td>
+      <td class="num"><input data-p="${p.id}" data-k="c" inputmode="numeric" pattern="[0-9]*" enterkeyhint="next" value="${v.c ? esc(v.c) : ''}" aria-label="${esc(p.display_name)} loose cartons"></td></tr>`;
+  }).join('')).join('')}</tbody></table>`;
+}
+function readGrid() {
+  const lines = {}; let bad = null;
+  $app.querySelectorAll('.grid input').forEach(el => {
+    const n = numVal(el); if (isNaN(n)) bad = el;
+    if (el.dataset.k === 'c' && n % 1 !== 0) bad = el;
+    const id = +el.dataset.p; lines[id] = lines[id] || { product_id: id, boxes: 0, loose_cartons: 0 };
+    if (el.dataset.k === 'b') lines[id].boxes = n; else lines[id].loose_cartons = n;
+  });
+  return { lines: Object.values(lines), bad };
+}
+function gridTotal() {
+  const { lines } = readGrid(); let t = 0;
+  for (const l of lines) {
+    const p = productById(l.product_id);
+    if (!isNaN(l.boxes)) t += l.boxes;
+    if (!isNaN(l.loose_cartons)) t += l.loose_cartons / (p.cartons_per_box || 50);
+  }
+  return r2(t);
+}
+function wireGrid(onChange) {
+  const ins = [...$app.querySelectorAll('.grid input')];
+  ins.forEach((el, i) => {
+    el.addEventListener('input', onChange);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (ins[i + 1] || el).focus(); } });
+    el.addEventListener('focus', () => el.select());
+  });
+}
+function dateChips(cur, extra = []) {
+  const t = today(); const y = new Date(Date.now() - 864e5); const yd = new Date(y.getTime() - y.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  return `<div class="chips" id="dchips"><button class="chip ${cur === t ? 'on' : ''}" data-d="${t}">Today</button><button class="chip ${cur === yd ? 'on' : ''}" data-d="${yd}">Yesterday</button></div>
+    <input type="date" id="dpick" value="${cur}">`;
+}
+
+// ---------- count page ----------
+async function viewCount(locId, date) {
+  date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/');
+  setHead('Count ' + loc.display_name);
+  const existing = (await q(sb.from('counts').select('id, counted_by, counted_at, updated_by, updated_at, count_lines(product_id, boxes, loose_cartons)').eq('count_date', date).eq('location_id', loc.id)))[0];
+  const vals = {}; (existing?.count_lines || []).forEach(l => vals[l.product_id] = { b: l.boxes, c: l.loose_cartons });
+  const held = (existing?.count_lines || []).filter(l => !S.products.some(p => p.id == l.product_id) && (+l.boxes || +l.loose_cartons))
+    .map(l => ({ product_id: l.product_id, boxes: +l.boxes || 0, loose_cartons: +l.loose_cartons || 0 }));
+  let heldBoxes = 0;
+  for (const l of held) { const p = productById(l.product_id); heldBoxes += l.boxes + l.loose_cartons / (p.cartons_per_box || 50); }
+  heldBoxes = r2(heldBoxes);
+  $app.innerHTML = `<h2>${esc(loc.display_name)} count</h2>
+    <p class="muted">Count date</p>${dateChips(date)}
+    ${existing ? `<p class="card">This count was already saved${existing.counted_by ? ' by ' + esc(existing.counted_by) : ''}. You are fixing it; saving replaces it.${existing.updated_by ? ` <span class="muted">Last change by ${esc(who(existing.updated_by))}, ${new Date(existing.updated_at).toLocaleString('en-CA')}.</span>` : ''}</p>` : `<p class="muted">Type whole boxes and any loose cartons. Leave blank for none.</p>`}
+    ${heldBoxes ? `<p class="muted">This saved count also includes ${f2(heldBoxes)} boxes of products no longer on the list. Those amounts are kept as they were.</p>` : ''}
+    ${gridHtml(vals)}
+    ${existing ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this count</button></p>` : ''}
+    <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save count</button></div>`;
+  const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(r2(gridTotal() + heldBoxes))}</b> boxes at ${esc(loc.display_name)}`;
+  wireGrid(upd); upd();
+  const changeDate = d => go(`#/count/${loc.id}/${d}`);
+  $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => changeDate(b.dataset.d));
+  document.getElementById('dpick').onchange = e => e.target.value && changeDate(e.target.value);
+  document.getElementById('save').onclick = async () => {
+    const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
+    try {
+      document.getElementById('save').disabled = true;
+      await q(sb.rpc('save_count', { p_date: date, p_location: loc.id, p_lines: lines.concat(held), p_counted_by: S.name }));
+      toast('Saved ' + loc.display_name + ' count: ' + f2(r2(gridTotal() + heldBoxes)) + ' boxes'); go('#/summary/' + date);
+    } catch (e) { fail(e); document.getElementById('save').disabled = false; }
+  };
+  const del = document.getElementById('del');
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete the ${loc.display_name} count for ${nice(date)}?`)) return;
+    try { await q(sb.from('counts').delete().eq('id', existing.id)); toast('Count deleted'); go('#/past'); } catch (e) { fail(e); }
+  };
+}
+
+
+// ---------- read-only count summary (today's already-saved count) ----------
+async function viewCounted(locId, date) {
+  date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/');
+  setHead(loc.display_name);
+  const existing = (await q(sb.from('counts').select('id, counted_by, counted_at, updated_by, updated_at, count_lines(product_id, boxes, loose_cartons)').eq('count_date', date).eq('location_id', loc.id)))[0];
+  if (!existing) return go('#/');
+  const vals = {}; (existing.count_lines || []).forEach(l => vals[l.product_id] = { b: +l.boxes || 0, c: +l.loose_cartons || 0 });
+  const held = (existing.count_lines || []).filter(l => !S.products.some(p => p.id == l.product_id) && (+l.boxes || +l.loose_cartons))
+    .map(l => ({ product_id: l.product_id, boxes: +l.boxes || 0, loose_cartons: +l.loose_cartons || 0 }));
+  let total = 0;
+  const rows = famGroups(S.products).map(g => {
+    const items = g.items.filter(p => (vals[p.id]?.b || vals[p.id]?.c));
+    if (!items.length) return '';
+    return `<tr class="fam"><td colspan="3">${esc(g.fam)}</td></tr>` + items.map(p => {
+      const v = vals[p.id];
+      total += (v.b || 0) + (v.c || 0) / (p.cartons_per_box || 50);
+      return `<tr><td class="name">${esc(p.display_name)}${p.cartons_per_box !== 50 ? ` <span class="muted">(${p.cartons_per_box}/case)</span>` : ''}</td>
+        <td class="num">${v.b ? f2(v.b) : ''}</td>
+        <td class="num">${v.c ? v.c : ''}</td></tr>`;
+    }).join('');
+  }).join('');
+  let heldRows = '';
+  for (const l of held) {
+    const p = productById(l.product_id);
+    total += l.boxes + l.loose_cartons / (p.cartons_per_box || 50);
+    heldRows += `<tr><td class="name">${esc(p.display_name || ('Product ' + l.product_id))}</td><td class="num">${l.boxes ? f2(l.boxes) : ''}</td><td class="num">${l.loose_cartons || ''}</td></tr>`;
+  }
+  total = r2(total);
+  const by = existing.counted_by;
+  const last = existing.updated_by && existing.updated_by !== 'system' && existing.updated_by !== 'seed' ? ' &middot; last change ' + esc(who(existing.updated_by)) : '';
+  $app.innerHTML = `<h2>${esc(loc.display_name)} count</h2>
+    <div class="card">
+      <div class="muted">Counted ${nice(date)}</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      ${by ? `<div class="muted">${by === 'seed' ? 'From the spreadsheet' : 'Counted by ' + esc(by)}${last}</div>` : ''}
+    </div>
+    <button class="big" id="edit">Edit this count</button>
+    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes</th><th>Loose cartons</th></tr></thead><tbody>
+    ${rows}
+    ${heldRows ? `<tr class="fam"><td colspan="3">No longer on the list</td></tr>${heldRows}` : ''}
+    <tr class="total"><td>Total</td><td class="num" colspan="2">${f2(total)}</td></tr>
+    </tbody></table>`;
+  document.getElementById('edit').onclick = () => go(`#/count/${loc.id}/${date}`);
+}
+
+// ---------- restock page ----------
+async function viewRestock(date, locId) {
+  date = date || today(); locId = locId ? +locId : (activeLocs()[0] || {}).id;
+  setHead('Restock');
+  const rows = await q(sb.from('movements').select('product_id, whole_boxes, loose_cartons, quantity_boxes, note').eq('source', 'app').eq('move_type', 'restock_in').eq('move_date', date).eq('location_id', locId));
+  const vals = {}; rows.forEach(r => vals[r.product_id] = { b: r.whole_boxes ?? r.quantity_boxes, c: r.loose_cartons || 0 });
+  $app.innerHTML = `<h2>Restock (stock coming in)</h2>
+    <p class="muted">Date it came in</p>${dateChips(date)}
+    <p class="muted">Where it was put</p>
+    <div class="chips" id="lchips">${activeLocs().map(l => `<button class="chip ${l.id === locId ? 'on' : ''}" data-l="${l.id}">${esc(l.display_name)}</button>`).join('')}</div>
+    ${rows.length ? `<p class="card">A restock for this date and place was already saved. Saving replaces it.</p>` : ''}
+    <p><input type="text" id="note" placeholder="Note (optional, e.g. who brought it)" value="${esc(rows[0]?.note || '')}"></p>
+    ${gridHtml(vals)}
+    ${rows.length ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this restock</button></p>` : ''}
+    <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save restock</button></div>`;
+  const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(gridTotal())}</b> boxes in`;
+  wireGrid(upd); upd();
+  $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => go(`#/restock/${b.dataset.d}/${locId}`));
+  document.getElementById('dpick').onchange = e => e.target.value && go(`#/restock/${e.target.value}/${locId}`);
+  $app.querySelectorAll('#lchips .chip').forEach(b => b.onclick = () => go(`#/restock/${date}/${b.dataset.l}`));
+  document.getElementById('save').onclick = async () => {
+    const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
+    if (!gridTotal() && !rows.length) return toast('Nothing typed yet.');
+    try {
+      document.getElementById('save').disabled = true;
+      await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: lines, p_note: document.getElementById('note').value || null }));
+      toast('Saved restock: ' + f2(gridTotal()) + ' boxes'); go('#/');
+    } catch (e) { fail(e); document.getElementById('save').disabled = false; }
+  };
+  const del = document.getElementById('del');
+  if (del) del.onclick = async () => {
+    if (!confirm('Delete this restock?')) return;
+    try { await q(sb.rpc('save_restock', { p_date: date, p_location: locId, p_lines: [] })); toast('Restock deleted'); go('#/past'); } catch (e) { fail(e); }
+  };
+}
+
+// ---------- summary ----------
+async function viewSummary(date) {
+  setHead('Count summary');
+  const [lines, counts, moves] = await Promise.all([
+    q(sb.from('count_line_boxes').select('count_date, location_id, product_id, decimal_boxes')),
+    q(sb.from('counts').select('count_date, location_id, counted_by')),
+    q(sb.from('movements').select('move_date, product_id, stock_delta, move_type')),
+  ]);
+  const dates = [...new Set(counts.map(c => c.count_date))].sort().reverse();
+  if (!dates.length) { $app.innerHTML = '<p>No counts saved yet.</p>'; return; }
+  date = date && dates.includes(date) ? date : dates[0];
+  const nActive = activeLocs().length;
+  const complete = d => new Set(counts.filter(c => c.count_date === d).map(c => c.location_id)).size >= nActive;
+  const prev = dates.filter(d => d < date && complete(d))[0] || null;
+  const locsHere = S.locations.filter(l => l.active || counts.some(c => c.count_date === date && c.location_id === l.id));
+  const counted = {}, prevBy = {}, mv = {}; let mvTot = 0, mvIn = 0, mvOut = 0;
+  lines.filter(l => l.count_date === date).forEach(l => { counted[l.product_id] = counted[l.product_id] || {}; counted[l.product_id][l.location_id] = (counted[l.product_id][l.location_id] || 0) + +l.decimal_boxes; });
+  if (prev) {
+    lines.filter(l => l.count_date === prev).forEach(l => prevBy[l.product_id] = (prevBy[l.product_id] || 0) + +l.decimal_boxes);
+    moves.filter(m => m.move_date >= prev && m.move_date < date).forEach(m => { mv[m.product_id] = (mv[m.product_id] || 0) + +m.stock_delta; mvTot += +m.stock_delta; if (+m.stock_delta > 0) mvIn += +m.stock_delta; else mvOut += +m.stock_delta; });
+  }
+  const locTot = {}; let total = 0;
+  for (const pid in counted) for (const lid in counted[pid]) { locTot[lid] = (locTot[lid] || 0) + counted[pid][lid]; total += counted[pid][lid]; }
+  const prevTotal = Object.values(prevBy).reduce((a, b) => a + b, 0);
+  const expected = prev ? r2(prevTotal + mvTot) : null;
+  const missing = activeLocs().filter(l => !counts.some(c => c.count_date === date && c.location_id === l.id));
+  $app.innerHTML = `
+    <div class="chips">${dates.slice(0, 8).map(d => `<button class="chip ${d === date ? 'on' : ''}" data-d="${d}">${nice(d).replace(/, \d{4}$/, '')}</button>`).join('')}</div>
+    <h2>${nice(date)}</h2>
+    ${missing.length ? `<p class="card err">Not counted yet for this date: ${missing.map(l => esc(l.display_name)).join(', ')}. The total below is only part of the stock.</p>` : ''}
+    <div class="card">
+      ${locsHere.map(l => { const c = counts.find(x => x.count_date === date && x.location_id === l.id); return `<div class="row"><span>${esc(l.display_name)}${c?.counted_by ? ` <span class="muted">by ${esc(c.counted_by)}</span>` : ''}</span><b>${c ? f2(locTot[l.id] || 0) : '&mdash;'}</b></div>`; }).join('')}
+      <div class="row" style="font-size:20px"><span><b>Counted total</b></span><b>${f2(total)}</b></div>
+      ${prev ? `<div class="row"><span>Expected <span class="muted">(${nice(prev)} count ${f2(prevTotal)}, in ${sgn(mvIn)}, out ${f2(mvOut)})</span></span><b>${f2(expected)}</b></div>
+      <div class="row" style="font-size:20px"><span><b>Difference</b> <span class="muted">(counted minus expected)</span></span><b class="${r2(total - expected) < 0 ? 'neg' : r2(total - expected) > 0 ? 'pos' : ''}">${sgn(total - expected)}</b></div>`
+      : `<div class="row"><span class="muted">No earlier full count to compare with.</span></div>`}
+    </div>
+    <h3>By product</h3>
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th>${locsHere.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Counted</th>${prev ? '<th>Expected</th><th>Diff</th>' : ''}</tr></thead><tbody>
+    ${famGroups(S.allProducts).map(g => `<tr class="fam"><td colspan="${locsHere.length + (prev ? 4 : 2)}">${esc(g.fam)}</td></tr>` + g.items.map(p => {
+      const c = counted[p.id] || {}; const sum = Object.values(c).reduce((a, b) => a + b, 0);
+      const ex = prev ? (prevBy[p.id] || 0) + (mv[p.id] || 0) : null; const d = prev ? r2(sum - ex) : null;
+      if (!sum && !(prev && r2(ex))) return '';
+      return `<tr><td class="name">${esc(p.display_name)}</td>${locsHere.map(l => `<td class="num">${c[l.id] ? f2(c[l.id]) : ''}</td>`).join('')}<td class="num"><b>${f2(sum)}</b></td>${prev ? `<td class="num">${f2(ex)}</td><td class="num ${d < 0 ? 'neg' : d > 0 ? 'pos' : ''}">${d ? sgn(d) : '0.00'}</td>` : ''}</tr>`;
+    }).join('')).join('')}
+    <tr class="total"><td>Total</td>${locsHere.map(l => `<td class="num">${f2(locTot[l.id] || 0)}</td>`).join('')}<td class="num">${f2(total)}</td>${prev ? `<td class="num">${f2(expected)}</td><td class="num">${sgn(total - expected)}</td>` : ''}</tr>
+    </tbody></table></div>
+    <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Moves dated on a count day are treated as after that morning's count.</p>`;
+  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/summary/' + b.dataset.d));
+}
+
+// ---------- daily estimates (read-only) ----------
+async function viewEstimates(date) {
+  setHead('Daily estimates');
+  let rows, comp;
+  try {
+    [rows, comp] = await Promise.all([
+      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date, moved_since_count').order('est_date')),
+      q(sb.from('complete_count_dates').select('count_date')),
+    ]);
+  } catch (e) {
+    if (/daily_estimates|schema cache|does not exist/i.test(e.message || '')) { $app.innerHTML = '<p class="card">Daily estimates are not switched on yet.</p>'; return; }
+    throw e;
+  }
+  // an estimate row older than the latest full count belongs to a finished cycle: not shown
+  const latestCount = comp.map(c => c.count_date).sort().pop() || '';
+  rows = rows.filter(r => r.est_date >= latestCount);
+  const dates = [...new Set(rows.map(r => r.est_date))].sort().reverse();
+  if (!dates.length) { $app.innerHTML = `<p class="card">No daily estimates yet. The first one is saved after the night's close, starting from the latest full count${latestCount ? ' (' + nice(latestCount) + ')' : ''}.</p>`; return; }
+  date = date && dates.includes(date) ? date : dates[0];
+  const by = d => { const m = {}; rows.filter(r => r.est_date === d).forEach(r => m[r.product_id] = r); return m; };
+  const cur = by(date), prevDate = dates.filter(d => d < date)[0] || null, prev = prevDate ? by(prevDate) : null;
+  const isCount = rows.some(r => r.est_date === date && r.counted_boxes !== null);
+  const val = r => r ? +(isCount ? r.counted_boxes : r.estimate_boxes) : 0;
+  const eod = r => r ? +r.estimate_boxes : 0;
+  const basis = (Object.values(cur)[0] || {}).basis_count_date;
+  const show = p => p.active || r2(val(cur[p.id])) || r2(eod(cur[p.id]));
+  const groups = famGroups(S.allProducts.filter(show));
+  let total = 0, totalEod = 0, totalChg = 0;
+  const body = groups.map(g => {
+    const sum = r2(g.items.reduce((a, p) => a + val(cur[p.id]), 0));
+    const sumEod = r2(g.items.reduce((a, p) => a + eod(cur[p.id]), 0));
+    const sumChg = prev ? r2(g.items.reduce((a, p) => a + eod(cur[p.id]) - eod(prev[p.id]), 0)) : 0;
+    total += sum; totalEod += sumEod; totalChg += sumChg;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td><td class="num">${isCount ? f2(sumEod) : (prev ? sgn(sumChg) : '')}</td></tr>` +
+      g.items.map(p => {
+        const c = cur[p.id], chg = prev ? r2(eod(c) - eod(prev[p.id])) : null;
+        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num"><b>${f2(val(c))}</b></td>` +
+          (isCount ? `<td class="num">${f2(eod(c))}</td>` : `<td class="num ${chg < 0 ? 'neg' : chg > 0 ? 'pos' : ''}">${chg === null ? '' : (chg ? sgn(chg) : '0.00')}</td>`) + '</tr>';
+      }).join('');
+  }).join('');
+  total = r2(total); totalEod = r2(totalEod); totalChg = r2(totalChg);
+  $app.innerHTML = `
+    <div class="chips">${dates.slice(0, 8).map(d => `<button class="chip ${d === date ? 'on' : ''}" data-d="${d}">${nice(d).replace(/, \d{4}$/, '')}</button>`).join('')}</div>
+    <h2>${nice(date)}</h2>
+    <div class="card">
+      <div class="muted">${isCount ? 'Physical count (all places)' : 'Estimated on hand at the end of the day'}</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      <div class="muted">${isCount ? `Count day. After that day's sales and moves the estimate is ${f2(totalEod)}.` : `From the ${nice(basis)} count plus everything moved since.`}</div>
+    </div>
+    <table class="grid plain"><thead><tr><th>Product</th><th>${isCount ? 'Counted' : 'Estimate'}</th><th>${isCount ? 'End of day' : 'Change'}</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(total)}</td><td class="num">${isCount ? f2(totalEod) : (prev ? sgn(totalChg) : '')}</td></tr>
+    </tbody></table>
+    <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Overall only, not by place. A new full count clears the earlier days and starts again from the count. Change is against ${prevDate ? nice(prevDate) : 'the previous day (none yet)'}. Read-only.</p>`;
+  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/estimates/' + b.dataset.d));
+}
+
+
+// ---------- current value ----------
+const FAMILIES = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
+async function loadCategoryCosts() {
+  const fallback = { ...(C.categoryCosts || {}) };
+  try {
+    const rows = await q(sb.from('category_costs').select('family, cost_per_box'));
+    const out = { ...fallback };
+    rows.forEach(r => { out[r.family] = r.cost_per_box == null ? null : Number(r.cost_per_box); });
+    return out;
+  } catch (e) {
+    if (/category_costs|schema cache|does not exist|PGRST/i.test(e.message || '')) return fallback;
+    console.warn('category_costs', e);
+    return fallback;
+  }
+}
+async function viewValue() {
+  setHead('Current value');
+  const costs = await loadCategoryCosts();
+  const byFam = {};
+  FAMILIES.forEach(f => { byFam[f] = 0; });
+  let basis = '', date = '';
+  const latestEst = (await q(sb.from('daily_estimates').select('est_date').order('est_date', { ascending: false }).limit(1)))[0];
+  if (latestEst) {
+    date = latestEst.est_date;
+    const lines = await q(sb.from('daily_estimates').select('product_id, estimate_boxes').eq('est_date', date));
+    lines.forEach(r => {
+      const f = (productById(r.product_id) || {}).family;
+      if (!f) return;
+      if (!(f in byFam)) byFam[f] = 0;
+      byFam[f] = r2(byFam[f] + Number(r.estimate_boxes));
+    });
+    basis = 'Estimate for ' + shortDate(date);
+  } else {
+    const comp = await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1));
+    if (!comp.length) { $app.innerHTML = '<p class="card">No complete count yet, so there is nothing to value.</p>'; return; }
+    date = comp[0].count_date;
+    const lines = await q(sb.from('count_line_boxes').select('family, decimal_boxes').eq('count_date', date));
+    lines.forEach(r => {
+      if (!(r.family in byFam)) byFam[r.family] = 0;
+      byFam[r.family] = r2(byFam[r.family] + Number(r.decimal_boxes));
+    });
+    basis = 'From ' + shortDate(date) + ' count';
+  }
+  const families = FAMILIES.concat(Object.keys(byFam).filter(f => !FAMILIES.includes(f)));
+  let totalVal = 0, totalBoxes = 0, unpriced = [];
+  const rows = families.map(f => {
+    const boxes = r2(byFam[f] || 0);
+    totalBoxes = r2(totalBoxes + boxes);
+    const cost = (f in costs) ? costs[f] : null;
+    const hasPrice = cost != null && cost !== '';
+    const val = hasPrice ? r2(boxes * cost) : null;
+    if (hasPrice) totalVal = r2(totalVal + val);
+    else unpriced.push(f);
+    return `<tr><td class="name">${esc(f)}</td><td class="num">${f2(boxes)}</td><td class="num">${hasPrice ? money(cost) : 'no price yet'}</td><td class="num">${hasPrice ? money(val) : '—'}</td></tr>`;
+  }).join('');
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">${esc(basis)}</div>
+      <div style="font-size:30px;font-weight:700">${money(totalVal)}</div>
+      <div class="muted">Total value of product on hand</div>
+    </div>
+    <table class="grid plain"><thead><tr><th>Category</th><th>Boxes</th><th>Cost per box</th><th>Value</th></tr></thead><tbody>
+    ${rows}
+    <tr class="total"><td>Total</td><td class="num">${f2(totalBoxes)}</td><td></td><td class="num">${money(totalVal)}</td></tr>
+    </tbody></table>
+    ${unpriced.length ? `<p class="muted">${esc(unpriced.join(', '))} ${unpriced.length === 1 ? 'has' : 'have'} no price yet, so ${unpriced.length === 1 ? 'it is' : 'they are'} left out of the total.</p>` : ''}`;
+}
+
+// ---------- past entries ----------
+async function viewPast() {
+  setHead('Past entries');
+  const [counts, tots, rest, moves] = await Promise.all([
+    q(sb.from('counts').select('id, count_date, location_id, counted_by, updated_by, updated_at').order('count_date', { ascending: false })),
+    q(sb.from('count_totals').select('*')),
+    q(sb.from('movements').select('move_date, location_id, quantity_boxes, created_by').eq('source', 'app').eq('move_type', 'restock_in').order('move_date', { ascending: false })),
+    q(sb.from('movements').select('move_date, move_type, stock_delta').neq('source', 'app').order('move_date', { ascending: false })),
+  ]);
+  const tot = (d, l) => (tots.find(t => t.count_date === d && t.location_id === l) || {}).total_boxes;
+  const rg = {}; rest.forEach(r => { const k = r.move_date + '|' + r.location_id; rg[k] = rg[k] || { d: r.move_date, l: r.location_id, t: 0, by: r.created_by }; rg[k].t += +r.quantity_boxes; });
+  const dm = {}; moves.forEach(m => { dm[m.move_date] = dm[m.move_date] || {}; dm[m.move_date][m.move_type] = (dm[m.move_date][m.move_type] || 0) + +m.stock_delta; });
+  const label = { restock_in: 'Stock in', retail_out: 'Retail out', wholesale_out: 'Wholesale out', trade_in: 'Trade in', trade_out: 'Trade out', promo_out: 'Promo', adjustment: 'Adjustment' };
+  $app.innerHTML = `<h2>Counts</h2><p class="muted">Tap one to view or fix it.</p>
+    ${counts.map(c => `<button class="big alt" data-h="#/count/${c.location_id}/${c.count_date}">${nice(c.count_date)} &middot; ${esc(locName(c.location_id))} &middot; ${f2(tot(c.count_date, c.location_id) || 0)}<small>${c.counted_by==='seed' ? 'From the spreadsheet' : (c.counted_by ? 'Counted by ' + esc(c.counted_by) : '')}${c.counted_by!=='seed' && c.updated_by && c.updated_by!=='system' && c.updated_by!=='seed' ? ' &middot; last change ' + esc(who(c.updated_by)) : ''}</small></button>`).join('') || '<p>None yet.</p>'}
+    <h2>Restocks entered here</h2>
+    ${Object.values(rg).map(r => `<button class="big alt" data-h="#/restock/${r.d}/${r.l}">${nice(r.d)} &middot; ${esc(locName(r.l))} &middot; +${f2(r.t)}<small>Entered by ${esc(who(r.by))}</small></button>`).join('') || '<p class="muted">None yet.</p>'}
+    <h2>Daily moves from Night Ends</h2>
+    <div class="card">${Object.keys(dm).map(d => `<div class="row"><span>${nice(d)}</span><span class="muted">${Object.entries(dm[d]).map(([k, v]) => `${label[k] || k} ${sgn(v)}`).join(' &middot; ')}</span></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+
+// ---------- places ----------
+async function viewPlaces() {
+  setHead('Places');
+  $app.innerHTML = `<h2>Places</h2><p class="muted">Renaming or retiring a place keeps all its past counts.</p>
+    ${S.locations.map(l => `<div class="card"><div class="row"><b>${esc(l.display_name)}</b><span class="muted">${l.active ? 'In use' : 'Retired'}</span></div>
+      <div class="chips"><button class="chip" data-r="${l.id}">Rename</button><button class="chip" data-a="${l.id}">${l.active ? 'Retire' : 'Use again'}</button></div></div>`).join('')}
+    <button class="big" id="add">Add a place</button>`;
+  $app.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => {
+    const l = S.locations.find(x => x.id == b.dataset.r); const n = prompt('New name for ' + l.display_name, l.display_name);
+    if (!n || n.trim() === l.display_name) return;
+    try { await q(sb.from('locations').update({ display_name: n.trim() }).eq('id', l.id)); await loadRef(); viewPlaces(); } catch (e) { fail(e); }
+  });
+  $app.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    const l = S.locations.find(x => x.id == b.dataset.a);
+    if (l.active && !confirm('Retire ' + l.display_name + '? It will no longer get a count page.')) return;
+    try { await q(sb.from('locations').update({ active: !l.active }).eq('id', l.id)); await loadRef(); viewPlaces(); } catch (e) { fail(e); }
+  });
+  document.getElementById('add').onclick = async () => {
+    const n = prompt('Name of the new place (e.g. Garage 2)'); if (!n || !n.trim()) return;
+    const code = n.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_' + Date.now().toString(36).toUpperCase();
+    const so = Math.max(0, ...S.locations.map(l => l.sort_order)) + 1;
+    try { await q(sb.from('locations').insert({ code, display_name: n.trim(), sort_order: so })); await loadRef(); viewPlaces(); } catch (e) { fail(e); }
+  };
+}
+
+
+// ---------- change password ----------
+function viewPassword() {
+  setHead('Change password');
+  $app.innerHTML = `<h2>Change password</h2>
+    <p class="muted">This changes the password for the person signed in now. Use at least 8 characters.</p>
+    <p><label for="new-password">New password</label><input type="password" id="new-password" autocomplete="new-password"></p>
+    <p><label for="confirm-password">Type it again</label><input type="password" id="confirm-password" autocomplete="new-password"></p>
+    <button class="big" id="save-password">Save password</button>
+    <p id="pw-msg"></p>`;
+  document.getElementById('save-password').onclick = async () => {
+    const a = document.getElementById('new-password').value;
+    const b = document.getElementById('confirm-password').value;
+    const msg = document.getElementById('pw-msg');
+    msg.className = ''; msg.textContent = '';
+    if (a.length < 8) { msg.className = 'err'; msg.textContent = 'Use at least 8 characters.'; return; }
+    if (a !== b) { msg.className = 'err'; msg.textContent = 'Those two passwords did not match. Type them again.'; return; }
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) { msg.className = 'err'; msg.textContent = error.message || 'The password could not be saved.'; return; }
+    document.getElementById('new-password').value = '';
+    document.getElementById('confirm-password').value = '';
+    msg.textContent = 'Password saved';
+  };
+}
+
+// ---------- router ----------
+async function route() {
+  if (!S.user) return viewLogin();
+  const [, page, a, b] = (location.hash || '#/').split('/');
+  window.scrollTo(0, 0);
+  try {
+    if (page === 'counted') await viewCounted(a, b);
+    else if (page === 'count') await viewCount(a, b);
+    else if (page === 'restock') await viewRestock(a, b);
+    else if (page === 'summary') await viewSummary(a);
+    else if (page === 'estimates') await viewEstimates(a);
+    else if (page === 'value') await viewValue();
+    else if (page === 'past') await viewPast();
+    else if (page === 'places') await viewPlaces();
+    else if (page === 'password') viewPassword();
+    else await viewHome();
+  } catch (e) { fail(e); $app.innerHTML = `<p class="err">Could not load this page.</p><button class="big" onclick="location.reload()">Try again</button>`; }
+}
+async function start() {
+  const { data } = await sb.auth.getSession();
+  S.user = data.session?.user || null;
+  if (!S.user) return viewLogin();
+  try { await loadRef(); } catch (e) { fail(e); }
+  route();
+}
+window.addEventListener('hashchange', route);
+sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); } });
+start();
+
+// Reload a stale Home Screen / cached copy when a new deploy is out.
+// Future deploys must bump APP_VERSION, version.json, and the ?v= in index.html together.
+async function checkAppVersion() {
+  try {
+    const r = await fetch('version.json?t=' + Date.now() + '-' + Math.random(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const newV = (await r.json()).v;
+    if (!newV || newV === APP_VERSION) return;
+    if (sessionStorage.getItem('reloadedForVersion') === newV) return;
+    sessionStorage.setItem('reloadedForVersion', newV);
+    location.replace(location.pathname + '?v=' + encodeURIComponent(newV) + location.hash);
+  } catch (e) { /* ignore; keep the loaded copy */ }
+}
+checkAppVersion();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAppVersion(); });
