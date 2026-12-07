@@ -37,3 +37,6 @@ input[type=password], input[type=date], input[type=text] { width: 100%; min-heig
 .err { color: #c62828; font-weight: 600; }
 label { display: block; font-weight: 600; margin: 10px 0 6px; }
 .grid.plain th { position: static; }
+
+/* Counted today: light blue so Update buttons read as a checklist. */
+.big.counted { background: #a9c9ea; color: #0f2540; }
