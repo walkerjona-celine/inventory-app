@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207f';
+const APP_VERSION = '20261207h';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -104,6 +104,7 @@ async function viewHome() {
     <button class="big alt" data-h="#/current">Current count</button>
     <button class="big alt" data-h="#/estimates">Daily estimates</button>
     <button class="big alt" data-h="#/moved">Boxes moved</button>
+    <button class="big alt" data-h="#/days">Day's moves</button>
     <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
@@ -715,12 +716,157 @@ async function viewPast() {
   const rg = {}; rest.forEach(r => { const k = r.move_date + '|' + r.location_id; rg[k] = rg[k] || { d: r.move_date, l: r.location_id, t: 0, by: r.created_by }; rg[k].t += +r.quantity_boxes; });
   const dm = {}; moves.forEach(m => { dm[m.move_date] = dm[m.move_date] || {}; dm[m.move_date][m.move_type] = (dm[m.move_date][m.move_type] || 0) + +m.stock_delta; });
   const label = { restock_in: 'Stock in', retail_out: 'Retail out', wholesale_out: 'Wholesale out', trade_in: 'Trade in', trade_out: 'Trade out', promo_out: 'Promo', adjustment: 'Adjustment' };
+  // A complete count date (every active place counted) is one button, e.g. "Dec 6 count", opening all places together.
+  // A date that is not complete keeps one button per place.
+  const nActive = activeLocs().length;
+  const completeDates = new Set([...new Set(counts.map(c => c.count_date))].filter(d => new Set(counts.filter(c => c.count_date === d).map(c => c.location_id)).size >= nActive));
+  const seen = new Set();
+  const countButtons = counts.map(c => {
+    if (completeDates.has(c.count_date)) {
+      if (seen.has(c.count_date)) return '';
+      seen.add(c.count_date);
+      const all = r2(counts.filter(x => x.count_date === c.count_date).reduce((a, x) => a + Number(tot(x.count_date, x.location_id) || 0), 0));
+      return `<button class="big alt" data-h="#/pastcount/${c.count_date}">${esc(monDay(c.count_date))} count<small>All places &middot; ${f2(all)} boxes</small></button>`;
+    }
+    return `<button class="big alt" data-h="#/count/${c.location_id}/${c.count_date}">${nice(c.count_date)} &middot; ${esc(locName(c.location_id))} &middot; ${f2(tot(c.count_date, c.location_id) || 0)}<small>${c.counted_by==='seed' ? 'From the spreadsheet' : (c.counted_by ? 'Counted by ' + esc(c.counted_by) : '')}${c.counted_by!=='seed' && c.updated_by && c.updated_by!=='system' && c.updated_by!=='seed' ? ' &middot; last change ' + esc(who(c.updated_by)) : ''}</small></button>`;
+  }).join('');
   $app.innerHTML = `<h2>Counts</h2><p class="muted">Tap one to view or fix it.</p>
-    ${counts.map(c => `<button class="big alt" data-h="#/count/${c.location_id}/${c.count_date}">${nice(c.count_date)} &middot; ${esc(locName(c.location_id))} &middot; ${f2(tot(c.count_date, c.location_id) || 0)}<small>${c.counted_by==='seed' ? 'From the spreadsheet' : (c.counted_by ? 'Counted by ' + esc(c.counted_by) : '')}${c.counted_by!=='seed' && c.updated_by && c.updated_by!=='system' && c.updated_by!=='seed' ? ' &middot; last change ' + esc(who(c.updated_by)) : ''}</small></button>`).join('') || '<p>None yet.</p>'}
+    ${countButtons || '<p>None yet.</p>'}
     <h2>Restocks entered here</h2>
     ${Object.values(rg).map(r => `<button class="big alt" data-h="#/restock/${r.d}/${r.l}">${nice(r.d)} &middot; ${esc(locName(r.l))} &middot; +${f2(r.t)}<small>Entered by ${esc(who(r.by))}</small></button>`).join('') || '<p class="muted">None yet.</p>'}
-    <h2>Daily moves from Night Ends</h2>
-    <div class="card">${Object.keys(dm).map(d => `<div class="row"><span>${nice(d)}</span><span class="muted">${Object.entries(dm[d]).map(([k, v]) => `${label[k] || k} ${sgn(v)}`).join(' &middot; ')}</span></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+    <h2>Reloads</h2>
+    <div class="card">${Object.keys(dm).filter(d => dm[d].restock_in).map(d => `<div class="row"><span>${nice(d)}</span><span class="muted">Stock in ${sgn(dm[d].restock_in)}</span></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+
+// ---------- Day's moves (current cycle only) ----------
+// Walker approved Dec 7 2026 (t1953u). Each day since the latest complete count that has daily move records, newest first.
+// The clear-out deletes daily move records dated before the latest complete count, so after a new count this list is empty
+// until the next day's records come in.
+const DAY_RETAIL_TYPES = ['retail_out', 'promo_out'];
+const DAY_WHOLESALE_TYPES = ['wholesale_out'];
+async function loadDayMoves() {
+  const [comp, moves, customers] = await Promise.all([
+    q(sb.from('complete_count_dates').select('count_date')),
+    q(sb.from('movements').select('move_date, product_id, move_type, quantity_boxes, customer_id').in('move_type', DAY_RETAIL_TYPES.concat(DAY_WHOLESALE_TYPES, ['trade_in', 'trade_out']))),
+    q(sb.from('customers').select('id, display_name')),
+  ]);
+  const latest = comp.map(c => c.count_date).sort().pop() || null;
+  const rows = latest ? moves.filter(m => m.move_date >= latest) : [];
+  return { latest, rows, customers };
+}
+function custName(customers, id) {
+  const c = customers.find(x => x.id == id);
+  if (!c) return null;
+  return /^ankle guy$/i.test(c.display_name) ? 'Ankle Guy' : c.display_name;
+}
+async function viewDays(date) {
+  const { latest, rows, customers } = await loadDayMoves();
+  if (date) return viewDayDetail(date, latest, rows, customers);
+  setHead("Day's moves");
+  const byDay = {};
+  rows.forEach(m => {
+    byDay[m.move_date] = byDay[m.move_date] || { r: 0, w: 0 };
+    if (DAY_RETAIL_TYPES.includes(m.move_type)) byDay[m.move_date].r += +m.quantity_boxes;
+    else if (DAY_WHOLESALE_TYPES.includes(m.move_type)) byDay[m.move_date].w += +m.quantity_boxes;
+  });
+  const days = Object.keys(byDay).sort().reverse();
+  $app.innerHTML = `<h2>Day's moves</h2>
+    <p class="muted">Days since the ${latest ? esc(monDay(latest)) : 'latest'} count, newest first. Tap a day.</p>
+    ${days.map(d => `<button class="big alt" data-h="#/days/${d}">${esc(nice(d))}<small>Retail ${f2(byDay[d].r)} &middot; Wholesale ${f2(byDay[d].w)} &middot; Total ${f2(byDay[d].r + byDay[d].w)} boxes</small></button>`).join('')
+      || `<p class="card">No daily moves yet since the ${latest ? esc(monDay(latest)) : 'latest'} count.</p>`}`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+async function viewDayDetail(date, latest, rows, customers) {
+  setHead("Day's moves");
+  if (latest && date < latest) {
+    $app.innerHTML = `<p class="card">That day is before the ${esc(monDay(latest))} count, so its daily moves are no longer kept.</p><p><button class="big alt" data-h="#/days">Day's moves</button></p>`;
+    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+    return;
+  }
+  const day = rows.filter(m => m.move_date === date);
+  const ret = {}, wh = {}; const custs = {};
+  day.forEach(m => {
+    if (DAY_RETAIL_TYPES.includes(m.move_type)) addQty(ret, m.product_id, m.quantity_boxes);
+    else if (DAY_WHOLESALE_TYPES.includes(m.move_type)) {
+      addQty(wh, m.product_id, m.quantity_boxes);
+      const n = custName(customers, m.customer_id);
+      if (n) { custs[n] = custs[n] || 0; custs[n] += +m.quantity_boxes; }
+    }
+  });
+  const groups = famGroups(S.allProducts);
+  let tR = 0, tW = 0;
+  const body = groups.map(g => {
+    const gR = r2(g.items.reduce((a, p) => a + (ret[p.id] || 0), 0));
+    const gW = r2(g.items.reduce((a, p) => a + (wh[p.id] || 0), 0));
+    tR += gR; tW += gW;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(gR)}</td><td class="num">${f2(gW)}</td><td class="num">${f2(gR + gW)}</td></tr>` +
+      g.items.map(p => {
+        const r = r2(ret[p.id] || 0), w = r2(wh[p.id] || 0);
+        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${r ? f2(r) : ''}</td><td class="num">${w ? f2(w) : ''}</td><td class="num"><b>${r2(r + w) ? f2(r + w) : ''}</b></td></tr>`;
+      }).join('');
+  }).join('');
+  tR = r2(tR); tW = r2(tW);
+  const names = Object.keys(custs).sort();
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">${esc(nice(date))}</div>
+      <div style="font-size:30px;font-weight:700">${f2(tR + tW)} boxes</div>
+      <div class="muted">Retail ${f2(tR)} &middot; Wholesale ${f2(tW)}</div>
+    </div>
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th><th>Retail</th><th>Wholesale</th><th>Total</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num">${f2(tR)}</td><td class="num">${f2(tW)}</td><td class="num">${f2(tR + tW)}</td></tr>
+    </tbody></table></div>
+    <h3>Wholesale customers</h3>
+    <div class="card">${names.map(n => `<div class="row"><span>${esc(n)}</span><b>${f2(custs[n])}</b></div>`).join('') || '<p class="muted">No wholesale that day.</p>'}</div>
+    <p><button class="big alt" data-h="#/days">All days</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+
+// One complete count date, all places together (opened from Past entries). Per-place view/edit stays reachable.
+async function viewPastCount(date) {
+  if (!date) return go('#/past');
+  setHead(monDay(date) + ' count');
+  const [counts, lines] = await Promise.all([
+    q(sb.from('counts').select('count_date, location_id, counted_by').eq('count_date', date)),
+    q(sb.from('count_line_boxes').select('location_id, product_id, decimal_boxes').eq('count_date', date)),
+  ]);
+  if (!counts.length) return go('#/past');
+  const locs = S.locations.filter(l => l.active || counts.some(c => c.location_id === l.id)).slice().sort((a, b) => a.sort_order - b.sort_order);
+  const cell = {}; const locTot = {}; let total = 0;
+  lines.forEach(r => {
+    cell[r.product_id] = cell[r.product_id] || {};
+    cell[r.product_id][r.location_id] = (cell[r.product_id][r.location_id] || 0) + Number(r.decimal_boxes);
+    locTot[r.location_id] = (locTot[r.location_id] || 0) + Number(r.decimal_boxes);
+    total += Number(r.decimal_boxes);
+  });
+  total = r2(total);
+  const groups = famGroups(S.allProducts);
+  const body = groups.map(g => {
+    const sums = locs.map(l => r2(g.items.reduce((a, p) => a + ((cell[p.id] || {})[l.id] || 0), 0)));
+    const gsum = r2(sums.reduce((a, n) => a + n, 0));
+    return `<tr class="fam"><td>${esc(g.fam)}</td>${sums.map(n => `<td class="num">${n ? f2(n) : ''}</td>`).join('')}<td class="num">${f2(gsum)}</td></tr>` +
+      g.items.map(p => {
+        const c = cell[p.id] || {};
+        const row = locs.reduce((a, l) => a + (c[l.id] || 0), 0);
+        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td>${locs.map(l => `<td class="num">${c[l.id] ? f2(c[l.id]) : ''}</td>`).join('')}<td class="num"><b>${f2(row)}</b></td></tr>`;
+      }).join('');
+  }).join('');
+  $app.innerHTML = `
+    <div class="card">
+      <div class="muted">${esc(nice(date))} &middot; complete count</div>
+      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      ${locs.map(l => `<div class="row"><span>${esc(l.display_name)}</span><b>${counts.some(c => c.location_id === l.id) ? f2(locTot[l.id] || 0) : '&mdash;'}</b></div>`).join('')}
+    </div>
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th>${locs.map(l => `<th>${esc(l.display_name)}</th>`).join('')}<th>Total</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td>${locs.map(l => `<td class="num">${counts.some(c => c.location_id === l.id) ? f2(locTot[l.id] || 0) : '&mdash;'}</td>`).join('')}<td class="num">${f2(total)}</td></tr>
+    </tbody></table></div>
+    <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Read-only.</p>
+    <h3>View or fix one place</h3>
+    ${locs.filter(l => counts.some(c => c.location_id === l.id)).map(l => `<button class="big alt" data-h="#/counted/${l.id}/${date}">${esc(l.display_name)} &middot; ${f2(locTot[l.id] || 0)}</button>`).join('')}
+    <p><button class="big alt" data-h="#/past">Past entries</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -793,6 +939,8 @@ async function route() {
     else if (page === 'value') await viewValue();
     else if (page === 'moved') await viewMoved(a);
     else if (page === 'past') await viewPast();
+    else if (page === 'pastcount') await viewPastCount(a);
+    else if (page === 'days') await viewDays(a);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else await viewHome();
