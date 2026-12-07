@@ -39,4 +39,4 @@ label { display: block; font-weight: 600; margin: 10px 0 6px; }
 .grid.plain th { position: static; }
 
 /* Counted today: softer green so Update buttons read as a checklist. */
-.big.counted { background: #5b8a61; color: #fff; }
+.big.counted { background: #a9c9ea; color: #0f2540; }
