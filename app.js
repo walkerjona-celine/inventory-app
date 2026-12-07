@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207e';
+const APP_VERSION = '20261207f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -564,6 +564,19 @@ function cycleLabel(c) {
   return start + ' \u2013 ' + monDay(c.end) + ' count';
 }
 
+// Found-product reload: product found during a complete count and already inside that count. The ledger counts it in the
+// cycle that CLOSES on that count, so on Boxes moved a restock_in dated on a complete count date whose note starts with
+// "Found product reload" is treated as the day before (the cycle that ends that day). Other reloads dated on a count date
+// stay in the cycle that starts that day (they arrived after the morning count).
+const FOUND_RELOAD_NOTE = 'Found product reload';
+function reloadCycleDate(m, completeDates) {
+  if ((m.note || '').startsWith(FOUND_RELOAD_NOTE) && completeDates.includes(m.move_date)) {
+    const d = new Date(m.move_date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+  return m.move_date;
+}
+
 function inCycleWindow(cycle, date) {
   if (date < cycle.start) return false;
   if (cycle.end && date >= cycle.end) return false;
@@ -578,7 +591,7 @@ async function loadMovedData() {
   const [comp, lines, reloads] = await Promise.all([
     q(sb.from('complete_count_dates').select('count_date')),
     q(sb.from('count_line_boxes').select('count_date, product_id, decimal_boxes')),
-    q(sb.from('movements').select('move_date, product_id, quantity_boxes').eq('move_type', 'restock_in')),
+    q(sb.from('movements').select('move_date, product_id, quantity_boxes, note').eq('move_type', 'restock_in')),
   ]);
   let estimates = [];
   try {
@@ -615,7 +628,7 @@ function movedByProduct(data, cycle, current) {
   const closing = cycle.open ? current.qty : (data.counted[cycle.end] || {});
   const reloads = {};
   data.reloads.forEach(m => {
-    if (!inCycleWindow(cycle, m.move_date)) return;
+    if (!inCycleWindow(cycle, reloadCycleDate(m, data.comp))) return;
     addQty(reloads, m.product_id, m.quantity_boxes);
   });
   const ids = new Set([...Object.keys(opening), ...Object.keys(closing), ...Object.keys(reloads)]);
