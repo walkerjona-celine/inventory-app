@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207k';
+const APP_VERSION = '20261207l';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -651,16 +651,15 @@ async function viewMoved(start) {
 // ---------- past entries ----------
 async function viewPast() {
   setHead('Past entries');
-  const [counts, tots, rest, moves] = await Promise.all([
+  const [counts, tots, drows] = await Promise.all([
     q(sb.from('counts').select('id, count_date, location_id, counted_by, updated_by, updated_at').order('count_date', { ascending: false })),
     q(sb.from('count_totals').select('*')),
-    q(sb.from('movements').select('move_date, location_id, quantity_boxes, created_by').eq('source', 'app').eq('move_type', 'restock_in').order('move_date', { ascending: false })),
-    q(sb.from('movements').select('move_date, move_type, stock_delta').neq('source', 'app').order('move_date', { ascending: false })),
+    loadDeliveryRows(),
   ]);
   const tot = (d, l) => (tots.find(t => t.count_date === d && t.location_id === l) || {}).total_boxes;
-  const rg = {}; rest.forEach(r => { const k = r.move_date + '|' + r.location_id; rg[k] = rg[k] || { d: r.move_date, l: r.location_id, t: 0, by: r.created_by }; rg[k].t += +r.quantity_boxes; });
-  const dm = {}; moves.forEach(m => { dm[m.move_date] = dm[m.move_date] || {}; dm[m.move_date][m.move_type] = (dm[m.move_date][m.move_type] || 0) + +m.stock_delta; });
-  const label = { restock_in: 'Stock in', retail_out: 'Retail out', wholesale_out: 'Wholesale out', trade_in: 'Trade in', trade_out: 'Trade out', promo_out: 'Promo', adjustment: 'Adjustment' };
+  // One Deliveries section (Walker approved Dec 7 2026): every delivery, app-entered and older, grouped and sorted
+  // exactly like Delivery History (newest first), same short format. Tap opens the delivery's edit screen.
+  const deliveries = groupDeliveries(drows);
   // A complete count date (every active place counted) is one button, e.g. "Dec 6 count", opening all places together.
   // A date that is not complete keeps one button per place.
   const nActive = activeLocs().length;
@@ -677,10 +676,11 @@ async function viewPast() {
   }).join('');
   $app.innerHTML = `<h2>Counts</h2><p class="muted">Tap one to view or fix it.</p>
     ${countButtons || '<p>None yet.</p>'}
-    <h2>New deliveries entered here</h2>
-    ${Object.values(rg).map(r => `<button class="big alt" data-h="#/restock/${r.d}/${r.l}">${nice(r.d)} &middot; ${esc(locName(r.l))} &middot; +${f2(r.t)}<small>Entered by ${esc(who(r.by))}</small></button>`).join('') || '<p class="muted">None yet.</p>'}
     <h2>Deliveries</h2>
-    <div class="card">${Object.keys(dm).filter(d => dm[d].restock_in).map(d => `<div class="row"><span>${nice(d)}</span><span class="muted">Deliveries ${sgn(dm[d].restock_in)}</span></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+    ${deliveries.map(d => `<button class="big alt" data-h="#/deliveries/edit/${deliveryKeyParam(d.key)}/past">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
+        <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
+        ${shortSourceLabel(d) ? `<small>${esc(shortSourceLabel(d))}</small>` : ''}</button>`).join('')
+      || '<p class="muted">None yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -980,9 +980,9 @@ async function saveDelivery(head, lines, existing) {
   return inserted.length;
 }
 
-async function viewDeliveries(sub, key) {
+async function viewDeliveries(sub, key, from) {
   if (sub === 'new') return viewDeliveryEdit(null);
-  if (sub === 'edit') return viewDeliveryEdit(decodeURIComponent(key || ''));
+  if (sub === 'edit') return viewDeliveryEdit(decodeURIComponent(key || ''), from);
   if (sub === 'import') return viewDeliveryImport();
   setHead('Delivery History');
   const rows = await loadDeliveryRows();
@@ -1046,11 +1046,14 @@ function exportDeliveriesCsv(rows) {
 }
 
 // Add / edit one delivery
-async function viewDeliveryEdit(key) {
+async function viewDeliveryEdit(key, from) {
+  // Opened from Past entries (Walker approved Dec 7 2026): back / after save / after delete returns to Past entries.
+  const backHash = from === 'past' ? '#/past' : '#/deliveries';
+  const backLabel = from === 'past' ? 'Past entries' : 'Back to Delivery History';
   setHead('Delivery History');
   const rows = await loadDeliveryRows();
   const d = key ? groupDeliveries(rows).find(x => x.key === key) : null;
-  if (key && !d) { toast('That delivery was not found.'); return go('#/deliveries'); }
+  if (key && !d) { toast('That delivery was not found.'); return go(backHash); }
   const vals = {}; const extra = {};
   if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; extra[l.product_id] = { cost: l.cost, paid: l.paid }; });
   const date = d ? d.date : today();
@@ -1073,7 +1076,7 @@ async function viewDeliveryEdit(key) {
       <td class="num"><input data-p="${p.id}" data-k="paid" inputmode="decimal" value="${extra[p.id] && extra[p.id].paid !== '' ? esc(extra[p.id].paid) : ''}" aria-label="${esc(p.display_name)} paid"></td></tr>`).join('')).join('')}
     </tbody></table>
     ${d ? `<p style="margin-top:24px"><button class="big danger" id="dl-del">Delete this delivery</button></p>` : ''}
-    <p><button class="big alt" data-h="#/deliveries">Back to Delivery History</button></p>
+    <p><button class="big alt" data-h="${backHash}">${backLabel}</button></p>
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="dl-tot"></div><button id="dl-save">Save delivery</button></div>`;
   let loc = locId;
@@ -1109,13 +1112,13 @@ async function viewDeliveryEdit(key) {
     try {
       document.getElementById('dl-save').disabled = true;
       await saveDelivery(head, lines, d ? d.lines : []);
-      toast(d ? 'Delivery updated' : 'Delivery saved'); go('#/deliveries');
+      toast(d ? 'Delivery updated' : 'Delivery saved'); go(backHash);
     } catch (e) { fail(e); document.getElementById('dl-save').disabled = false; }
   };
   const del = document.getElementById('dl-del');
   if (del) del.onclick = async () => {
     if (!confirm(`Delete this delivery (${nice(d.date)}, ${f2(d.total)} boxes)? This cannot be undone.`)) return;
-    try { await q(sb.from('movements').delete().in('id', d.lines.map(l => l.id)).eq('move_type', 'restock_in')); toast('Delivery deleted'); go('#/deliveries'); } catch (e) { fail(e); }
+    try { await q(sb.from('movements').delete().in('id', d.lines.map(l => l.id)).eq('move_type', 'restock_in')); toast('Delivery deleted'); go(backHash); } catch (e) { fail(e); }
   };
 }
 
@@ -1293,6 +1296,7 @@ async function route() {
   routeHash = location.hash || '#/';
   if (!S.user) return viewLogin();
   const [, page, a, b] = (location.hash || '#/').split('/');
+  const parts = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
   try {
     // Product display names (and the rest of the reference lists) can change on the server
@@ -1309,7 +1313,7 @@ async function route() {
     else if (page === 'past') await viewPast();
     else if (page === 'pastcount') await viewPastCount(a);
     else if (page === 'days') await viewDays(a);
-    else if (page === 'deliveries') await viewDeliveries(a, b);
+    else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else await viewHome();
