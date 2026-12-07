@@ -85,8 +85,15 @@ def load_outs(date, path):
 
 # Old names still seen in older posts/sheets -> current product code (Walker, Dec 6 2026 count).
 # GF/Goose Full and GL/Goose Light were retired: GF became GR (Goose Red), GL was another name for GB (Goose Blue).
-PRODUCT_ALIASES = {'GF': 'GR', 'Goose Full': 'GR', 'Goose Red': 'GR', 'GL': 'GB', 'Goose Light': 'GB', 'Goose Blue': 'GB',
-                   'Dumont Originals': 'DM_ORIGINAL', 'Dumont Original': 'DM_ORIGINAL', 'dM Originals': 'DM_ORIGINAL'}
+PRODUCT_ALIASES = {
+    'GF': 'GR', 'Goose Full': 'GR', 'Goose Red': 'GR', 'GL': 'GB', 'Goose Light': 'GB', 'Goose Blue': 'GB',
+    'Dumont Originals': 'DM_ORIGINAL', 'Dumont Original': 'DM_ORIGINAL', 'dM Originals': 'DM_ORIGINAL',
+    # Brown products (display names stay "CF - Brown" / "CL - Brown"). Old "Canadian CF/CL" names plus accepted variations.
+    'Canadian CF': 'CANADIAN_CF', 'Brown CF': 'CANADIAN_CF', 'the Brown CF': 'CANADIAN_CF',
+    'CF - Brown': 'CANADIAN_CF', 'CF, - Brown': 'CANADIAN_CF',
+    'Canadian CL': 'CANADIAN_CL', 'Brown CL': 'CANADIAN_CL', 'the Brown CL': 'CANADIAN_CL',
+    'CL - Brown': 'CANADIAN_CL', 'CL, - Brown': 'CANADIAN_CL',
+}
 
 def resolve(products):
     by = {}
