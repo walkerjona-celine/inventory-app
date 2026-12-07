@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207h';
+const APP_VERSION = '20261207i';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -102,9 +102,8 @@ async function viewHome() {
     <button class="big alt" data-h="#/restock">Restock (stock coming in)</button>
     <button class="big alt" data-h="#/summary">Count summary</button>
     <button class="big alt" data-h="#/current">Current count</button>
-    <button class="big alt" data-h="#/estimates">Daily estimates</button>
     <button class="big alt" data-h="#/moved">Boxes moved</button>
-    <button class="big alt" data-h="#/days">Day's moves</button>
+    <button class="big alt" data-h="#/days">Daily Estimates</button>
     <button class="big alt" data-h="#/value">Current value</button>
     <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
@@ -351,64 +350,6 @@ async function viewSummary(date) {
     <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Moves dated on a count day are treated as after that morning's count.</p>`;
   $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/summary/' + b.dataset.d));
 }
-
-// ---------- daily estimates (read-only) ----------
-async function viewEstimates(date) {
-  setHead('Daily estimates');
-  let rows, comp;
-  try {
-    [rows, comp] = await Promise.all([
-      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date, moved_since_count').order('est_date')),
-      q(sb.from('complete_count_dates').select('count_date')),
-    ]);
-  } catch (e) {
-    if (/daily_estimates|schema cache|does not exist/i.test(e.message || '')) { $app.innerHTML = '<p class="card">Daily estimates are not switched on yet.</p>'; return; }
-    throw e;
-  }
-  // an estimate row older than the latest full count belongs to a finished cycle: not shown
-  const latestCount = comp.map(c => c.count_date).sort().pop() || '';
-  rows = rows.filter(r => r.est_date >= latestCount);
-  const dates = [...new Set(rows.map(r => r.est_date))].sort().reverse();
-  if (!dates.length) { $app.innerHTML = `<p class="card">No daily estimates yet. The first one is saved after the night's close, starting from the latest full count${latestCount ? ' (' + nice(latestCount) + ')' : ''}.</p>`; return; }
-  date = date && dates.includes(date) ? date : dates[0];
-  const by = d => { const m = {}; rows.filter(r => r.est_date === d).forEach(r => m[r.product_id] = r); return m; };
-  const cur = by(date), prevDate = dates.filter(d => d < date)[0] || null, prev = prevDate ? by(prevDate) : null;
-  const isCount = rows.some(r => r.est_date === date && r.counted_boxes !== null);
-  const val = r => r ? +(isCount ? r.counted_boxes : r.estimate_boxes) : 0;
-  const eod = r => r ? +r.estimate_boxes : 0;
-  const basis = (Object.values(cur)[0] || {}).basis_count_date;
-  const show = p => p.active || r2(val(cur[p.id])) || r2(eod(cur[p.id]));
-  const groups = famGroups(S.allProducts.filter(show));
-  let total = 0, totalEod = 0, totalChg = 0;
-  const body = groups.map(g => {
-    const sum = r2(g.items.reduce((a, p) => a + val(cur[p.id]), 0));
-    const sumEod = r2(g.items.reduce((a, p) => a + eod(cur[p.id]), 0));
-    const sumChg = prev ? r2(g.items.reduce((a, p) => a + eod(cur[p.id]) - eod(prev[p.id]), 0)) : 0;
-    total += sum; totalEod += sumEod; totalChg += sumChg;
-    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td><td class="num">${isCount ? f2(sumEod) : (prev ? sgn(sumChg) : '')}</td></tr>` +
-      g.items.map(p => {
-        const c = cur[p.id], chg = prev ? r2(eod(c) - eod(prev[p.id])) : null;
-        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num"><b>${f2(val(c))}</b></td>` +
-          (isCount ? `<td class="num">${f2(eod(c))}</td>` : `<td class="num ${chg < 0 ? 'neg' : chg > 0 ? 'pos' : ''}">${chg === null ? '' : (chg ? sgn(chg) : '0.00')}</td>`) + '</tr>';
-      }).join('');
-  }).join('');
-  total = r2(total); totalEod = r2(totalEod); totalChg = r2(totalChg);
-  $app.innerHTML = `
-    <div class="chips">${dates.slice(0, 8).map(d => `<button class="chip ${d === date ? 'on' : ''}" data-d="${d}">${nice(d).replace(/, \d{4}$/, '')}</button>`).join('')}</div>
-    <h2>${nice(date)}</h2>
-    <div class="card">
-      <div class="muted">${isCount ? 'Physical count (all places)' : 'Estimated on hand at the end of the day'}</div>
-      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
-      <div class="muted">${isCount ? `Count day. After that day's sales and moves the estimate is ${f2(totalEod)}.` : `From the ${nice(basis)} count plus everything moved since.`}</div>
-    </div>
-    <table class="grid plain"><thead><tr><th>Product</th><th>${isCount ? 'Counted' : 'Estimate'}</th><th>${isCount ? 'End of day' : 'Change'}</th></tr></thead><tbody>
-    ${body}
-    <tr class="total"><td>Total</td><td class="num">${f2(total)}</td><td class="num">${isCount ? f2(totalEod) : (prev ? sgn(totalChg) : '')}</td></tr>
-    </tbody></table>
-    <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Overall only, not by place. A new full count clears the earlier days and starts again from the count. Change is against ${prevDate ? nice(prevDate) : 'the previous day (none yet)'}. Read-only.</p>`;
-  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go('#/estimates/' + b.dataset.d));
-}
-
 
 // ---------- current count (read-only) ----------
 const dayNoYear = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -689,6 +630,7 @@ async function viewMoved(start) {
     ? 'So far: opening complete count + reloads \u2212 the Current count figure.'
     : 'Opening complete count + reloads \u2212 closing complete count.';
   $app.innerHTML = `
+    <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>
     <div class="card">
       <div class="muted">${esc(cycleLabel(cycle))}${cycle.open ? ' &middot; so far' : ''}</div>
       <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
@@ -698,8 +640,7 @@ async function viewMoved(start) {
     ${body}
     <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
     </tbody></table>
-    <p class="muted">Uses saved counts and reloads, not daily retail or wholesale move records. Read-only.</p>
-    <p><button class="big alt" data-h="#/moved">All cycles</button></p>`;
+    <p class="muted">Uses saved counts and reloads, not daily retail or wholesale move records. Read-only.</p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -739,7 +680,7 @@ async function viewPast() {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
-// ---------- Day's moves (current cycle only) ----------
+// ---------- Daily Estimates (was Day's moves; current cycle only) ----------
 // Walker approved Dec 7 2026 (t1953u). Each day since the latest complete count that has daily move records, newest first.
 // The clear-out deletes daily move records dated before the latest complete count, so after a new count this list is empty
 // until the next day's records come in.
@@ -763,7 +704,7 @@ function custName(customers, id) {
 async function viewDays(date) {
   const { latest, rows, customers } = await loadDayMoves();
   if (date) return viewDayDetail(date, latest, rows, customers);
-  setHead("Day's moves");
+  setHead("Daily Estimates");
   const byDay = {};
   rows.forEach(m => {
     byDay[m.move_date] = byDay[m.move_date] || { r: 0, w: 0 };
@@ -771,16 +712,16 @@ async function viewDays(date) {
     else if (DAY_WHOLESALE_TYPES.includes(m.move_type)) byDay[m.move_date].w += +m.quantity_boxes;
   });
   const days = Object.keys(byDay).sort().reverse();
-  $app.innerHTML = `<h2>Day's moves</h2>
+  $app.innerHTML = `<h2>Daily Estimates</h2>
     <p class="muted">Days since the ${latest ? esc(monDay(latest)) : 'latest'} count, newest first. Tap a day.</p>
     ${days.map(d => `<button class="big alt" data-h="#/days/${d}">${esc(nice(d))}<small>Retail ${f2(byDay[d].r)} &middot; Wholesale ${f2(byDay[d].w)} &middot; Total ${f2(byDay[d].r + byDay[d].w)} boxes</small></button>`).join('')
-      || `<p class="card">No daily moves yet since the ${latest ? esc(monDay(latest)) : 'latest'} count.</p>`}`;
+      || `<p class="card">No daily estimates yet since the ${latest ? esc(monDay(latest)) : 'latest'} count.</p>`}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 async function viewDayDetail(date, latest, rows, customers) {
-  setHead("Day's moves");
+  setHead("Daily Estimates");
   if (latest && date < latest) {
-    $app.innerHTML = `<p class="card">That day is before the ${esc(monDay(latest))} count, so its daily moves are no longer kept.</p><p><button class="big alt" data-h="#/days">Day's moves</button></p>`;
+    $app.innerHTML = `<p class="card">That day is before the ${esc(monDay(latest))} count, so its daily moves are no longer kept.</p><p><button class="big alt" data-h="#/days">Daily Estimates</button></p>`;
     $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
     return;
   }
@@ -934,7 +875,7 @@ async function route() {
     else if (page === 'count') await viewCount(a, b);
     else if (page === 'restock') await viewRestock(a, b);
     else if (page === 'summary') await viewSummary(a);
-    else if (page === 'estimates') await viewEstimates(a);
+    else if (page === 'estimates') { location.replace(location.pathname + location.search + '#/days' + (a ? '/' + a : '')); return; }   // old Daily estimates page removed (Dec 7 2026); renamed page is #/days
     else if (page === 'current') await viewCurrent();
     else if (page === 'value') await viewValue();
     else if (page === 'moved') await viewMoved(a);
