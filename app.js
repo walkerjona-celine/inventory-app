@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207n';
+const APP_VERSION = '20261207o';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -107,7 +107,7 @@ async function viewHome() {
     <button class="big alt" data-h="#/deliveries">Delivery History</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/past">Past Entries (view or fix)</button>
-    <button class="big alt" data-h="#/places">Places (add or rename)</button>
+    <button class="big alt" data-h="#/places">Storages (add or rename)</button>
     <button class="big alt" data-h="#/password">Change Password</button>
     <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
@@ -814,8 +814,8 @@ async function viewPastCount(date) {
 
 // ---------- places ----------
 async function viewPlaces() {
-  setHead('Places');
-  $app.innerHTML = `<h2>Places</h2><p class="muted">Renaming or retiring a place keeps all its past counts.</p>
+  setHead('Storages');
+  $app.innerHTML = `<h2>Storages</h2><p class="muted">Renaming or retiring a storage keeps all its past counts.</p>
     ${S.locations.map(l => `<div class="card"><div class="row"><b>${esc(l.display_name)}</b><span class="muted">${l.active ? 'In use' : 'Retired'}</span></div>
       <div class="chips"><button class="chip" data-r="${l.id}">Rename</button><button class="chip" data-a="${l.id}">${l.active ? 'Retire' : 'Use again'}</button></div></div>`).join('')}
     <button class="big" id="add">Add a place</button>`;
