@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207m';
+const APP_VERSION = '20261207n';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -100,16 +100,16 @@ async function viewHome() {
       : `<button class="big" data-h="#/count/${l.id}">Begin - ${esc(l.display_name)}</button>`).join('')}
     <h2>Other</h2>
     <button class="big alt" data-h="#/restock">New Delivery</button>
-    <button class="big alt" data-h="#/summary">Count summary</button>
-    <button class="big alt" data-h="#/current">Current count</button>
-    <button class="big alt" data-h="#/moved">Boxes moved</button>
+    <button class="big alt" data-h="#/summary">Count Summary</button>
+    <button class="big alt" data-h="#/current">Current Box Count</button>
+    <button class="big alt" data-h="#/moved">Boxes Moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
     <button class="big alt" data-h="#/deliveries">Delivery History</button>
-    <button class="big alt" data-h="#/value">Current value</button>
-    <button class="big alt" data-h="#/past">Past entries (view or fix)</button>
+    <button class="big alt" data-h="#/value">Current Value</button>
+    <button class="big alt" data-h="#/past">Past Entries (view or fix)</button>
     <button class="big alt" data-h="#/places">Places (add or rename)</button>
-    <button class="big alt" data-h="#/password">Change password</button>
-    <p style="margin-top:30px"><button class="chip" id="out">Sign out</button></p>`;
+    <button class="big alt" data-h="#/password">Change Password</button>
+    <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
 }
@@ -353,7 +353,7 @@ async function viewSummary(date) {
 const dayNoYear = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const monDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 async function viewCurrent() {
-  setHead('Current count');
+  setHead('Current Box Count');
   let rows = [], comp = [];
   let estimatesOk = true;
   try {
