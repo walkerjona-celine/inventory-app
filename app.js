@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207q';
+const APP_VERSION = '20261207r';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -951,13 +951,11 @@ async function viewDeliveries(sub, key, from) {
   const total = r2(list.reduce((a, d) => a + d.total, 0));
   $app.innerHTML = `<h2>Delivery History</h2>
     <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
-    <button class="big" data-h="#/deliveries/new">Add a delivery</button>
+    <button class="big" data-h="#/deliveries/new">Add a Missed Delivery</button>
+    ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes</button>`).join('')
+      || '<p class="muted">No deliveries yet.</p>'}
     <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
-    <button class="big alt" id="export">Download CSV (for Google Sheets)</button>
-    ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
-        <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
-        ${shortSourceLabel(d) ? `<small>${esc(shortSourceLabel(d))}</small>` : ''}</button>`).join('')
-      || '<p class="muted">No deliveries yet.</p>'}`;
+    <button class="big alt" id="export">Download CSV (for Google Sheets)</button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('export').onclick = () => exportDeliveriesCsv(rows);
 }
@@ -1041,10 +1039,13 @@ async function viewDeliveryEdit(key, from) {
   if (key && !d) { toast('That delivery was not found.'); return go(backHash); }
   const vals = {}; const extra = {};
   if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; extra[l.product_id] = { cost: l.cost, paid: l.paid }; });
-  const date = d ? d.date : today();
-  $app.innerHTML = `<h2>${d ? 'Edit delivery' : 'Add a delivery'}</h2>
-    <p class="muted">Date of the delivery (any past date)</p>
-    <input type="date" id="dl-date" value="${esc(date)}">
+  // Add a Missed Delivery (Dec 7 2026): only dates before today; defaults to yesterday.
+  const yd = new Date(Date.now() - 864e5); const yesterday = new Date(yd.getTime() - yd.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const missed = !d;
+  const date = d ? d.date : yesterday;
+  $app.innerHTML = `<h2>${d ? 'Edit delivery' : 'Add a Missed Delivery'}</h2>
+    <p class="muted">${missed ? 'Date of the delivery (before today)' : 'Date of the delivery (any past date)'}</p>
+    <input type="date" id="dl-date" value="${esc(date)}"${missed ? ` max="${yesterday}"` : ''}>
     <p class="muted">Source note (optional, e.g. Habeeb's notes, Main's records)</p>
     <p><input type="text" id="dl-src" value="${esc(d ? d.sourceNote : '')}" placeholder="Where this info came from"></p>
     <p class="muted">Boxes per product. Cost and amount paid are optional, per product line.</p>
@@ -1078,6 +1079,7 @@ async function viewDeliveryEdit(key, from) {
     if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
     const dt = document.getElementById('dl-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
+    if (missed && dt >= today()) return toast('A missed delivery must be dated before today. Use New Delivery for today.');
     if (!lines.length) return toast('Type boxes for at least one product.');
     if (orphan.length) return toast('A cost or paid amount is typed on a product with no boxes.');
     if (d && !confirm(`Replace this delivery (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
