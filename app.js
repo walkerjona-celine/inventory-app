@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207r';
+const APP_VERSION = '20261207s';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -86,22 +86,19 @@ function viewLogin() {
 async function viewHome() {
   lastHomeRefresh = Date.now();
   setHead('Inventory', false);
-  let now = null; try { now = (await q(sb.from('current_expected').select('*')))[0]; } catch (e) { fail(e); }
   const todayDate = today();
   let todayCountLocs = [];
   try { todayCountLocs = await q(sb.from('counts').select('location_id').eq('count_date', todayDate)); } catch (e) { fail(e); }
   const countedToday = id => todayCountLocs.some(c => c.location_id == id);
   $app.innerHTML = `
-    ${now && now.last_count_date ? `<div class="card"><div class="muted">Expected on hand now</div><div style="font-size:30px;font-weight:700">${f2(now.expected_now)} boxes</div>
-      <div class="muted">Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} &middot; in ${sgn(now.stock_in_since)} &middot; out ${f2(now.out_since)}</div></div>` : ''}
-    <h2>Count</h2>
+    <h2>New Count</h2>
     ${activeLocs().map(l => countedToday(l.id)
       ? `<button class="big counted" data-h="#/counted/${l.id}">Update - ${esc(l.display_name)}</button>`
       : `<button class="big" data-h="#/count/${l.id}">Begin - ${esc(l.display_name)}</button>`).join('')}
     <h2>Other</h2>
     <button class="big alt" data-h="#/restock">New Delivery</button>
-    <button class="big alt" data-h="#/summary">Count Summary</button>
     <button class="big alt" data-h="#/current">Current Box Count</button>
+    <button class="big alt" data-h="#/summary">Count History</button>
     <button class="big alt" data-h="#/moved">Boxes Moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
     <button class="big alt" data-h="#/deliveries">Delivery History</button>
@@ -298,7 +295,7 @@ async function viewRestock(date) {
 async function viewSummary(date, sub) {
   if (!date) return viewSummaryList();
   if (sub === 'edit') return viewSummaryEdit(date);
-  setHead('Count Summary');
+  setHead('Count History');
   const [lines, counts, moves] = await Promise.all([
     q(sb.from('count_line_boxes').select('count_date, location_id, product_id, decimal_boxes')),
     q(sb.from('counts').select('count_date, location_id, counted_by')),
@@ -353,21 +350,28 @@ async function viewSummary(date, sub) {
     </tbody></table></div>
     <p class="muted">Boxes in decimals: 1 box = 50 cartons (Slims 30). Moves dated on a count day are treated as after that morning's count.</p>
     <p><button class="big" data-h="#/summary/${date}/edit">Edit</button></p>
-    <p><button class="big alt" data-h="#/summary">Back to Count Summary</button></p>`;
+    <p><button class="big alt" data-h="#/summary">Back to Count History</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
 // ---------- current count (read-only) ----------
 const dayNoYear = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const monDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// Fallback when current_expected is unavailable: same "Last full count ..." format, with the latest complete count total and no moves.
+async function lastFullCountLine(latestCount) {
+  let t = 0;
+  try { (await q(sb.from('count_line_boxes').select('decimal_boxes').eq('count_date', latestCount))).forEach(l => { t += Number(l.decimal_boxes); }); } catch (e) { /* ignore */ }
+  return `Last full count ${nice(latestCount)}: ${f2(t)} \u00b7 in 0.00 \u00b7 out 0.00`;
+}
 async function viewCurrent() {
   setHead('Current Box Count');
-  let rows = [], comp = [];
+  let rows = [], comp = [], now = null;
   let estimatesOk = true;
   try {
-    [rows, comp] = await Promise.all([
+    [rows, comp, now] = await Promise.all([
       q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date').order('est_date')),
       q(sb.from('complete_count_dates').select('count_date')),
+      q(sb.from('current_expected').select('*')).then(r => r[0] || null).catch(() => null),   // same source as the former Home "Expected on hand now" card
     ]);
   } catch (e) {
     if (/daily_estimates|schema cache|does not exist/i.test(e.message || '')) {
@@ -384,11 +388,17 @@ async function viewCurrent() {
     const date = dates[0];
     cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
     const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
-    basisLine = `Estimate after the ${dayNoYear(date)} close, from the ${monDay(basis)} count.`;
+    // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
+    basisLine = now && now.last_count_date
+      ? `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(now.stock_in_since)} \u00b7 out ${f2(now.out_since)}`
+      : await lastFullCountLine(latestCount);
   } else if (latestCount) {
     const lines = await q(sb.from('count_line_boxes').select('product_id, decimal_boxes').eq('count_date', latestCount));
     lines.forEach(r => { qty[r.product_id] = Number(r.decimal_boxes); });
-    basisLine = `From the ${dayNoYear(latestCount)} complete count. No estimate after that count yet.`;
+    // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
+    basisLine = now && now.last_count_date
+      ? `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(now.stock_in_since)} \u00b7 out ${f2(now.out_since)}`
+      : await lastFullCountLine(latestCount);
   } else {
     $app.innerHTML = '<p class="card">No complete count or daily estimate yet, so there is no current count to show.</p>';
     return;
@@ -657,7 +667,7 @@ async function viewMoved(start) {
 // Edit choices for a count date (Walker, Dec 7 2026, t1976u): the count-date page is read-only with one Edit button;
 // Edit lists each storage, which opens the existing fix-count form for that storage and date.
 async function viewSummaryEdit(date) {
-  setHead('Count Summary');
+  setHead('Count History');
   const counts = await q(sb.from('counts').select('location_id').eq('count_date', date));
   const locs = S.locations.filter(l => l.active || counts.some(c => c.location_id === l.id)).slice().sort((a, b) => a.sort_order - b.sort_order);
   $app.innerHTML = `<h2>Edit ${esc(nice(date))}</h2><p class="muted">Pick the storage to edit.</p>
@@ -670,7 +680,7 @@ async function viewSummaryEdit(date) {
 // One button per complete count date (every active storage counted), newest first, in the old Past Entries style.
 // Tapping a date opens #/summary/<date> (the side-by-side table of all storages with the summary figures on top).
 async function viewSummaryList() {
-  setHead('Count Summary');
+  setHead('Count History');
   const [counts, tots] = await Promise.all([
     q(sb.from('counts').select('count_date, location_id').order('count_date', { ascending: false })),
     q(sb.from('count_totals').select('*')),
@@ -683,7 +693,7 @@ async function viewSummaryList() {
     const all = r2(counts.filter(x => x.count_date === d).reduce((a, x) => a + Number(tot(x.count_date, x.location_id) || 0), 0));
     return `<button class="big alt" data-h="#/summary/${d}">${esc(monDay(d))} count<small>All storages &middot; ${f2(all)} boxes</small></button>`;
   }).join('');
-  $app.innerHTML = `<h2>Count Summary</h2><p class="muted">Tap one to view or fix it.</p>
+  $app.innerHTML = `<h2>Count History</h2><p class="muted">Tap one to view or fix it.</p>
     ${buttons || '<p>None yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
