@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207o';
+const APP_VERSION = '20261207p';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -986,9 +986,7 @@ async function viewDeliveries(sub, key, from) {
   const rows = await loadDeliveryRows();
   const list = groupDeliveries(rows);
   const total = r2(list.reduce((a, d) => a + d.total, 0));
-  const start = await getStartDate();
   $app.innerHTML = `<h2>Delivery History</h2>
-    <p class="muted">Every delivery saved in the app, newest first. Tap one to see it.</p>
     <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
     <button class="big" data-h="#/deliveries/new">Add a delivery</button>
     <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
@@ -996,17 +994,9 @@ async function viewDeliveries(sub, key, from) {
     ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes
         <small>${esc(d.lines.map(l => `${f2(l.boxes)} ${productName(l.product_id)}`).join(', '))}</small>
         ${shortSourceLabel(d) ? `<small>${esc(shortSourceLabel(d))}</small>` : ''}</button>`).join('')
-      || '<p class="muted">No deliveries yet.</p>'}
-    <h3>Start date for "Since the start"</h3>
-    <div class="card">
-      <p class="muted">Optional. Blank = from the very beginning (opening stock 0).${settingsTable ? '' : ' Saved on this device only until the settings table is added.'}</p>
-      <input type="date" id="start-date" value="${esc(start || '')}">
-      <p><button class="chip" id="save-start">Save start date</button> <button class="chip" id="clear-start">Clear</button></p>
-    </div>`;
+      || '<p class="muted">No deliveries yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('export').onclick = () => exportDeliveriesCsv(rows);
-  document.getElementById('save-start').onclick = async () => { await setStartDate(document.getElementById('start-date').value || ''); toast('Start date saved'); };
-  document.getElementById('clear-start').onclick = async () => { await setStartDate(''); document.getElementById('start-date').value = ''; toast('Start date cleared'); };
 }
 // Short source label for the Delivery History list (Walker, Dec 7 2026, t1964u): the source note if set,
 // otherwise "Found product" when the stored note starts with "Found product reload". Never the long note.
@@ -1017,21 +1007,6 @@ function shortSourceLabel(d) {
   return '';
 }
 function shortNote(n) { const s = String(n || '').replace(/\s+/g, ' '); return s.length > 90 ? s.slice(0, 88) + '…' : s; }
-
-// Start date setting
-async function getStartDate() {
-  await detectDeliveryStorage();
-  if (settingsTable) {
-    const r = (await q(sb.from('app_settings').select('value').eq('key', 'deliveries_start_date')))[0];
-    return (r && r.value) || '';
-  }
-  try { return localStorage.getItem('deliveries_start_date') || ''; } catch (e) { return ''; }
-}
-async function setStartDate(v) {
-  await detectDeliveryStorage();
-  if (settingsTable) { await q(sb.from('app_settings').upsert({ key: 'deliveries_start_date', value: v || null })); return; }
-  try { if (v) localStorage.setItem('deliveries_start_date', v); else localStorage.removeItem('deliveries_start_date'); } catch (e) { /* ignore */ }
-}
 
 function csvCell(v) { const s = v === null || v === undefined ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportDeliveriesCsv(rows) {
@@ -1285,9 +1260,9 @@ async function viewSinceStart() {
   const latestCount = cycles.length ? cycles[0].start : null;
   const current = currentFigure(data.estimates, data.counted, latestCount);
   const rows = await loadDeliveryRows();
-  const start = await getStartDate();
+  // Always from the very beginning, opening stock 0 (Walker, Dec 7 2026, t1972u: start-date setting removed).
   const del = {};
-  rows.filter(r => !start || r.date >= start).forEach(r => addQty(del, r.product_id, r.boxes));
+  rows.forEach(r => addQty(del, r.product_id, r.boxes));
   const ids = new Set([...Object.keys(del), ...Object.keys(current.qty)]);
   const qty = {}, dl = {}, oh = {};
   ids.forEach(id => { dl[id] = Number(del[id] || 0); oh[id] = Number(current.qty[id] || 0); qty[id] = dl[id] - oh[id]; });
@@ -1303,7 +1278,7 @@ async function viewSinceStart() {
   tD = r2(tD); tO = r2(tO);
   $app.innerHTML = `
     <div class="card">
-      <div class="muted">Since the start${start ? ' (' + esc(monDay(start)) + ')' : ''} &middot; opening stock 0</div>
+      <div class="muted">Since the start &middot; opening stock 0</div>
       <div style="font-size:30px;font-weight:700">${f2(tD - tO)} boxes</div>
       <div class="muted">All deliveries ${f2(tD)} &minus; on hand now ${f2(tO)} (the Current count figure)</div>
       <p class="err" style="margin-bottom:0"><b>Incomplete until delivery history is backfilled.</b></p>
@@ -1322,8 +1297,7 @@ async function sinceStartTotal() {
   const cycles = buildCycles(data.comp);
   const current = currentFigure(data.estimates, data.counted, cycles.length ? cycles[0].start : null);
   const rows = await loadDeliveryRows();
-  const start = await getStartDate();
-  const d = rows.filter(r => !start || r.date >= start).reduce((a, r) => a + r.boxes, 0);
+  const d = rows.reduce((a, r) => a + r.boxes, 0);
   const o = Object.values(current.qty).reduce((a, n) => a + Number(n || 0), 0);
   return r2(d - o);
 }
