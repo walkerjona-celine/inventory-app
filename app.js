@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261207s';
+const APP_VERSION = '20261208a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -83,9 +83,22 @@ function viewLogin() {
 }
 
 // ---------- home ----------
+// Home is just two big buttons (Dec 8 2026): Inventory opens the inventory menu, Retail Night End opens its History.
 async function viewHome() {
   lastHomeRefresh = Date.now();
   setHead('Inventory', false);
+  $app.innerHTML = `
+    <button class="big" data-h="#/inventory">Inventory</button>
+    <button class="big" data-h="#/nightend">Retail Night End</button>
+    <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
+}
+
+// ---------- inventory menu (the former Home buttons, same order and labels) ----------
+async function viewInventoryMenu() {
+  lastHomeRefresh = Date.now();
+  setHead('Inventory');
   const todayDate = today();
   let todayCountLocs = [];
   try { todayCountLocs = await q(sb.from('counts').select('location_id').eq('count_date', todayDate)); } catch (e) { fail(e); }
@@ -104,10 +117,46 @@ async function viewHome() {
     <button class="big alt" data-h="#/deliveries">Delivery History</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
-    <button class="big alt" data-h="#/password">Change Password</button>
-    <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
+    <button class="big alt" data-h="#/password">Change Password</button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
-  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
+}
+
+// ---------- Retail Night End (read-only copy of every day's posted Night End, Dec 8 2026) ----------
+// Records are written only by scripts/nightend_import.py; the app only reads them.
+const NIGHTEND_FIRST_DAY = '2026-12-01';
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const nightendMissingTable = e => /retail_night_ends|schema cache|does not exist|PGRST205/i.test(e.message || '');
+async function viewNightEnds(date) {
+  setHead('Retail Night End');
+  if (date) return viewNightEnd(date);
+  let recs = [];
+  try {
+    recs = await q(sb.from('retail_night_ends').select('business_date, total_collected, retail_boxes_out').gte('business_date', NIGHTEND_FIRST_DAY).order('business_date', { ascending: false }));
+  } catch (e) {
+    if (!nightendMissingTable(e)) throw e;
+    $app.innerHTML = `<p class="card">The Retail Night End records are not set up yet.</p>`; return;
+  }
+  const byDate = {}; recs.forEach(r => { byDate[r.business_date] = r; });
+  const last = [today(), ...recs.map(r => r.business_date)].sort().pop();
+  const days = [];
+  for (let d = last; d >= NIGHTEND_FIRST_DAY; d = addDays(d, -1)) days.push(d);
+  $app.innerHTML = `<h2>History</h2>` + days.map(d => {
+    const r = byDate[d];
+    return r
+      ? `<button class="big alt ne-day" data-h="#/nightend/${d}">${esc(nice(d))}<small>Total Collected ${money(r.total_collected)} \u00b7 Retail boxes out ${f2(r.retail_boxes_out)}</small></button>`
+      : `<div class="big alt ne-day ne-missing">${esc(nice(d))}<small>No Night End</small></div>`;
+  }).join('');
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+async function viewNightEnd(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return go('#/nightend');
+  let r = null;
+  try { r = (await q(sb.from('retail_night_ends').select('business_date, post_text').eq('business_date', date)))[0] || null; }
+  catch (e) { if (!nightendMissingTable(e)) throw e; }
+  $app.innerHTML = `<h2>${esc(nice(date))}</h2>
+    ${r ? `<div class="card ne-post">${esc(r.post_text)}</div>` : `<p class="card">No Night End for this day.</p>`}
+    <p><button class="big alt" data-h="#/nightend">Back to History</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
 // ---------- product grid (count + restock) ----------
@@ -172,7 +221,7 @@ async function clearFinishedCycles(savedDate) {
 }
 
 async function viewCount(locId, date) {
-  date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/');
+  date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/inventory');
   setHead('Count ' + loc.display_name);
   const existing = (await q(sb.from('counts').select('id, counted_by, counted_at, updated_by, updated_at, count_lines(product_id, boxes, loose_cartons)').eq('count_date', date).eq('location_id', loc.id)))[0];
   const vals = {}; (existing?.count_lines || []).forEach(l => vals[l.product_id] = { b: l.boxes, c: l.loose_cartons });
@@ -213,10 +262,10 @@ async function viewCount(locId, date) {
 
 // ---------- read-only count summary (today's already-saved count) ----------
 async function viewCounted(locId, date) {
-  date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/');
+  date = date || today(); const loc = S.locations.find(l => l.id == locId); if (!loc) return go('#/inventory');
   setHead(loc.display_name);
   const existing = (await q(sb.from('counts').select('id, counted_by, counted_at, updated_by, updated_at, count_lines(product_id, boxes, loose_cartons)').eq('count_date', date).eq('location_id', loc.id)))[0];
-  if (!existing) return go('#/');
+  if (!existing) return go('#/inventory');
   const vals = {}; (existing.count_lines || []).forEach(l => vals[l.product_id] = { b: +l.boxes || 0, c: +l.loose_cartons || 0 });
   const held = (existing.count_lines || []).filter(l => !S.products.some(p => p.id == l.product_id) && (+l.boxes || +l.loose_cartons))
     .map(l => ({ product_id: l.product_id, boxes: +l.boxes || 0, loose_cartons: +l.loose_cartons || 0 }));
@@ -281,7 +330,7 @@ async function viewRestock(date) {
     try {
       document.getElementById('save').disabled = true;
       await q(sb.rpc('save_restock', { p_date: date, p_location: null, p_lines: lines, p_note: document.getElementById('note').value || null }));
-      toast('Saved delivery: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/');
+      toast('Saved delivery: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/inventory');
     } catch (e) { fail(e); document.getElementById('save').disabled = false; }
   };
   const del = document.getElementById('del');
@@ -1302,6 +1351,8 @@ async function route() {
     else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
+    else if (page === 'inventory') await viewInventoryMenu();
+    else if (page === 'nightend') await viewNightEnds(a);
     else await viewHome();
   } catch (e) { fail(e); $app.innerHTML = `<p class="err">Could not load this page.</p><button class="big" onclick="location.reload()">Try again</button>`; }
 }
@@ -1345,10 +1396,11 @@ function isHomeHash() {
 let lastHomeRefresh = 0;
 async function refreshHomeIfForeground() {
   if (!S.user) return;
-  if (!isHomeHash()) return;
+  const inv = location.hash === '#/inventory';
+  if (!isHomeHash() && !inv) return;
   const now = Date.now();
   if (now - lastHomeRefresh < 500) return;
-  try { await viewHome(); } catch (e) { fail(e); }
+  try { await (inv ? viewInventoryMenu() : viewHome()); } catch (e) { fail(e); }
 }
 function onComeToFront() {
   checkAppVersion();

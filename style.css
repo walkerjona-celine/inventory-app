@@ -44,3 +44,7 @@ textarea { font: inherit; padding: 8px; border: 2px solid #b8c2cc; border-radius
 input[type="date"], input[type="text"] { font: inherit; padding: 8px; border: 2px solid #b8c2cc; border-radius: 8px; max-width: 100%; box-sizing: border-box; }
 .grid input[data-k="cost"], .grid input[data-k="paid"] { width: 64px; font-size: 16px; }
 tr.bad td { background: #fdecea; }
+
+/* Retail Night End (Dec 8 2026) */
+.big.ne-missing { background: #eef1f4; color: #666; border-color: #c9d1d9; }
+.ne-post { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; }
