@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261208a';
+const APP_VERSION = '20261209a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -131,15 +131,16 @@ async function viewNightEnds(date) {
   if (date) return viewNightEnd(date);
   let recs = [];
   try {
-    recs = await q(sb.from('retail_night_ends').select('business_date, total_collected, retail_boxes_out').gte('business_date', NIGHTEND_FIRST_DAY).order('business_date', { ascending: false }));
+    recs = await q(sb.from('retail_night_ends').select('business_date, total_collected, retail_boxes_out').order('business_date', { ascending: false }));
   } catch (e) {
     if (!nightendMissingTable(e)) throw e;
     $app.innerHTML = `<p class="card">The Retail Night End records are not set up yet.</p>`; return;
   }
   const byDate = {}; recs.forEach(r => { byDate[r.business_date] = r; });
   const last = [today(), ...recs.map(r => r.business_date)].sort().pop();
+  const first = [NIGHTEND_FIRST_DAY, ...recs.map(r => r.business_date)].sort()[0];
   const days = [];
-  for (let d = last; d >= NIGHTEND_FIRST_DAY; d = addDays(d, -1)) days.push(d);
+  for (let d = last; d >= first; d = addDays(d, -1)) days.push(d);
   $app.innerHTML = `<h2>History</h2>` + days.map(d => {
     const r = byDate[d];
     return r

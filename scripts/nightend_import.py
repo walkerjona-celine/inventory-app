@@ -176,14 +176,28 @@ def verify(r, lines):
     return bad
 
 def close_check(r):
+    """Compare with daily-close.json. Warn only; never crash. Non-numeric / malformed daily-close values are skipped with a warning."""
+    warns = []
     try: cd = json.load(open(CLOSE_JSON)).get('closed_days', {}).get(r['business_date'])
-    except Exception: return []
+    except Exception as e: return [f'daily-close.json could not be read ({type(e).__name__}); daily-close check skipped']
     if not cd: return []
+    if not isinstance(cd, dict):
+        return [f'daily-close.json entry for {r["business_date"]} is not a set of figures ({type(cd).__name__}); daily-close check skipped']
     pairs = [('expected_cash_before_expenses', 'expected_before_expenses'), ('cash_expenses', 'cash_expenses_total'),
              ('expected_cash_after_expenses', 'expected_after_expenses'), ('etransfer', 'e_transfer'),
              ('stock_cost', 'stock_cost'), ('estimated_profit_after_expenses', 'estimated_profit'),
              ('total_collected', 'total_collected'), ('owed', 'owed_total'), ('boxes_out', 'retail_boxes_out')]
-    return [f'{b}: post {r[b]} vs daily-close {q2(cd[a])}' for a, b in pairs if cd.get(a) is not None and r.get(b) is not None and q2(cd[a]) != q2(r[b])]
+    for a, b in pairs:
+        if cd.get(a) is None or r.get(b) is None: continue
+        try: cv = q2(cd[a])
+        except Exception:
+            warns.append(f'daily-close value for {a} is not a number ({str(cd[a])[:40]!r}); skipped')
+            continue
+        try:
+            if cv != q2(r[b]): warns.append(f'{b}: post {r[b]} vs daily-close {cv}')
+        except Exception:
+            warns.append(f'post value for {b} is not a number; skipped')
+    return warns
 
 def jsonable(d): return {k: (float(v) if isinstance(v, Decimal) else v) for k, v in d.items()}
 
