@@ -1,1 +1,1 @@
-{ "name": "Saskatoon Depot", "short_name": "Saskatoon Depot", "start_url": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#1f3a5f" }
+{ "name": "Saskatoon Depot", "short_name": "Depot", "start_url": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#1f3a5f" }
