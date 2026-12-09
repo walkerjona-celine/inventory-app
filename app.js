@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261209c';
+const APP_VERSION = '20261209d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -207,10 +207,10 @@ function totalsHtml(t, heading, sub) {
     <div class="card">
       ${row('Retail boxes out', f2(t.boxes))}
       <div class="muted" style="padding:4px 0 8px">${esc(catLine(t.cat))}</div>
-      ${row('Cost of goods', money(t.cost))}${row('Retail profit', money(t.profit), t.profit < 0 ? 'neg' : 'pos')}
-      <div class="muted">Retail profit = Total Collected \u2212 Cost of goods. Cash expenses are not taken off again.</div>
+      ${row('Retail cost of goods', money(t.cost))}${row('Retail profit', money(t.profit), t.profit < 0 ? 'neg' : 'pos')}
+      <div class="muted">Retail profit = Total Collected \u2212 Retail cost of goods. Cash expenses are not taken off again.</div>
     </div>
-    <div class="card">${row('Days with a Night End', String(t.days))}${row('Average collected per day', money(t.avg))}</div>`;
+    `;
 }
 const monthName = ym => new Date(ym + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
@@ -242,7 +242,7 @@ async function viewMonthly(ym) {
 }
 
 function nightEndCsv(rows) {
-  const head = ['Date', 'Total Collected', 'Cash', 'E-transfer', 'Cash expenses', 'Cash picked up', 'Retail boxes out', 'Regular', 'Real', 'PT', 'Crush', 'Slims', 'Cost of goods', 'Retail profit'];
+  const head = ['Date', 'Total Collected', 'Cash', 'E-transfer', 'Cash expenses', 'Cash picked up', 'Retail boxes out', 'Regular', 'Real', 'PT', 'Crush', 'Slims', 'Retail cost of goods', 'Retail profit'];
   const line = (label, t) => [label, t.collected, t.cash, t.etransfer, t.expenses, t.pickedUp, t.boxes, t.cat.Regular, t.cat.Real, t.cat.PT, t.cat.Crush, t.cat.Slims, t.cost, t.profit].map((v, i) => i === 0 ? v : r2(v).toFixed(2));
   const cell = v => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v;
   const out = [head, ...rows.map(r => line(r.business_date, sumNightEnds([r]))), line('Total', sumNightEnds(rows))];
@@ -265,7 +265,7 @@ async function viewCycleTotals(key) {
   const groups = cyclesWithNightEnds(cycles, rows);   // newest first
   if (!key) {
     $app.innerHTML = `<h2>Cycle Totals</h2><p class="muted">Retail only, added up from the daily Night Ends between complete physical counts. Tap a cycle.</p>` +
-      (groups.map(g => `<button class="big alt" data-h="#/cycletotals/${g.key}">${esc(g.label)}${g.cycle && g.cycle.open ? ' (so far)' : ''}<small>Total Collected ${money(sumNightEnds(g.rows).collected)}</small></button>`).join('') || '<p class="card">No Night Ends yet.</p>') +
+      (groups.map(g => `<button class="big alt" data-h="#/cycletotals/${g.key}">${esc(g.label)}<small>Total Collected ${money(sumNightEnds(g.rows).collected)}</small></button>`).join('') || '<p class="card">No Night Ends yet.</p>') +
       `<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>`;
     $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
     return;
@@ -275,10 +275,9 @@ async function viewCycleTotals(key) {
   const mine = g.rows.slice().sort((a, b) => a.business_date < b.business_date ? -1 : 1);
   const t = sumNightEnds(mine);
   const span = mine.length ? `${shortDate(mine[0].business_date)} to ${shortDate(mine[mine.length - 1].business_date)}` : 'no Night Ends yet';
-  $app.innerHTML = `<h2>${esc(g.label)}${g.cycle && g.cycle.open ? ' (so far)' : ''}</h2>` +
+  $app.innerHTML = `<h2>${esc(g.label)}</h2>` +
     totalsHtml(t, '', `Retail only \u00b7 ${span}`) +
-    (g.cycle ? `<p class="muted">A Night End belongs to the cycle that its morning count opens: a count date's own Night End is in the cycle that starts that day.</p>
-      <p><button class="big alt" data-h="#/moved/${g.cycle.start}">Boxes moved for this cycle</button></p>`
+    (g.cycle ? `<p class="muted">A Night End belongs to the cycle that its morning count opens: a count date's own Night End is in the cycle that starts that day.</p>`
       : `<p class="muted">These days are before the first complete physical count, so there are no stock figures for them.</p>`) +
     `<p><button class="big alt" data-h="#/cycletotals">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
@@ -694,14 +693,16 @@ function buildCycles(completeDates) {
 // newest (open) cycle first, so counts backfilled later make new cycles appear on both pages without any other change.
 async function loadCycles() {
   const comp = (await q(sb.from('complete_count_dates').select('count_date'))).map(c => c.count_date);
-  return { comp, cycles: buildCycles(comp) };
+  const cycles = buildCycles(comp);
+  cycles.forEach(c => { c.label = cycleLabel(c); });   // the one label used on every page that shows cycles
+  return { comp, cycles };
 }
 
 // Retail Night End rows grouped by cycle with the same window rule as reloads (inCycleWindow): a count date's own
 // Night End belongs to the cycle that count opens (counts are mornings). Rows before the earliest complete count are
 // grouped under "Before first count". Newest first.
 function cyclesWithNightEnds(cycles, rows) {
-  const out = cycles.map(c => ({ key: c.start, label: cycleLabel(c), cycle: c, rows: rows.filter(r => inCycleWindow(c, r.business_date)) }));
+  const out = cycles.map(c => ({ key: c.start, label: c.label || cycleLabel(c), cycle: c, rows: rows.filter(r => inCycleWindow(c, r.business_date)) }));
   if (cycles.length) {
     const first = cycles[cycles.length - 1].start;
     const before = rows.filter(r => r.business_date < first);
@@ -712,10 +713,12 @@ function cyclesWithNightEnds(cycles, rows) {
   return out;
 }
 
+// One label per cycle (Dec 9 2026): the business-day range, then the counts it runs between.
+// Counts are mornings, so a closed cycle's last business day is the day before its closing count.
+//   closed: "Dec 1 \u2013 Dec 5 (Dec 1 count to Dec 6 count)"    open: "Dec 6 \u2013 now (since Dec 6 count)"
 function cycleLabel(c) {
-  const start = monDay(c.start) + ' count';
-  if (c.open) return start + ' \u2013 now';
-  return start + ' \u2013 ' + monDay(c.end) + ' count';
+  if (c.open) return `${monDay(c.start)} \u2013 now (since ${monDay(c.start)} count)`;
+  return `${monDay(c.start)} \u2013 ${monDay(addDays(c.end, -1))} (${monDay(c.start)} count to ${monDay(c.end)} count)`;
 }
 
 // Found-product reload: product found during a complete count and already inside that count. The ledger counts it in the
@@ -809,7 +812,7 @@ async function retailWholesaleHtml(cycle, qty) {
     if (!f) return;
     overall[f] = (overall[f] || 0) + Number(qty[id] || 0);
   });
-  const priceCols = [{ head: 'Value at cost', price: f => costs[f] }];   // later: { head: 'Shareholder value', price: f => shareholderCosts[f] }
+  const priceCols = [{ head: 'Wholesale cost of goods', price: f => costs[f] }];   // later: { head: 'Shareholder value', price: f => shareholderCosts[f] }
   const cells = (f, boxes) => priceCols.map(c => { const p = c.price(f); return `<td class="num">${p == null || p === '' ? '—' : money(boxes * p)}</td>`; }).join('');
   let oT = 0, rT = 0, wT = 0; const tot = priceCols.map(() => 0); const unpriced = []; let neg = false;
   const body = FAMILIES.map(f => {
@@ -825,7 +828,9 @@ async function retailWholesaleHtml(cycle, qty) {
       <div class="row"><span>Overall boxes moved${open}</span><b>${f2(oT)}</b></div>
       <div class="row"><span>Retail boxes out${open}</span><b>${f2(rT)}</b></div>
       <div class="row"><span>Wholesale boxes moved${open}</span><b>${f2(wT)}</b></div>
-      <div class="row"><span>Wholesale value at cost${open}</span><b>${money(tot[0])}</b></div>
+      <div class="row"><span>Retail cost of goods${open}</span><b>${money(ret.cost)}</b></div>
+      <div class="row"><span>Wholesale cost of goods${open}</span><b>${money(tot[0])}</b></div>
+      <div class="row"><span>Total cost of goods${open}</span><b>${money(r2(Number(ret.cost) + tot[0]))}</b></div>
     </div>
     <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Category</th><th>Overall</th><th>Retail</th><th>Wholesale</th>${priceCols.map(c => `<th>${esc(c.head)}</th>`).join('')}</tr></thead><tbody>
     ${body}
@@ -859,7 +864,7 @@ async function viewMoved(start) {
       const small = c.open
         ? `<small>${f2(total)} boxes moved so far</small>`
         : `<small>${f2(total)} boxes moved</small>`;
-      return `<button class="big alt" data-h="#/moved/${c.start}">${esc(cycleLabel(c))}${small}</button>`;
+      return `<button class="big alt" data-h="#/moved/${c.start}">${esc(c.label || cycleLabel(c))}${small}</button>`;
     }).join('');
     $app.innerHTML = `<h2>Boxes moved</h2>
       <p class="muted">Opening complete count + deliveries \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
@@ -886,7 +891,7 @@ async function viewMoved(start) {
     : 'Opening complete count + deliveries \u2212 closing complete count.';
   $app.innerHTML = `
     <div class="card">
-      <div class="muted">${esc(cycleLabel(cycle))}${cycle.open ? ' &middot; so far' : ''}</div>
+      <div class="muted">${esc(cycle.label || cycleLabel(cycle))}</div>
       <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
       <div class="muted">${how}</div>
     </div>
