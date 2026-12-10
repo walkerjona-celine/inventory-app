@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210e';
+const APP_VERSION = '20261210f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1481,12 +1481,27 @@ const PRODUCT_ALIASES = {
   'rolled gold light': 'RGL', 'rolled gold full': 'RGF', 'goose blue': 'GB', 'goose red': 'GR',
   'discount': 'DL', 'discount lights': 'DL', 'dl': 'DL',  // DL = Discount Lights; display name changed to DL Dec 10 2026
 };
-function findProduct(name) {
+// CS R / CS R (25 pac) (Lee, Dec 10 2026 12:42 PM CST): new product code CS_REAL (display "CS R") sits right before
+// CS_R "CS R (25 pac)". Bare "CS R" means CS_REAL for dates from Dec 10 2026 on, and CS_R (25 pac) before that.
+// No date on the row = use today's date. The raw text "CS_R" (underscore), any "25 pac" wording and Miles 25 pacs
+// always mean CS_R.
+const CS_NEW_FROM = '2026-12-10';
+function csOverride(raw, n, date, all) {
+  const pac = all.find(x => x.code === 'CS_R'); const nw = all.find(x => x.code === 'CS_REAL');
+  if (n.includes('miles') && (n.includes('25') || n === 'cs miles' || n === 'miles')) return pac || null;
+  if (n.replace('25pac', '25 pac').includes('25 pac')) return n.startsWith('cs') ? (pac || null) : null;
+  if (String(raw || '').trim().toUpperCase() === 'CS_R') return pac || null;
+  if (n === 'cs r') {
+    const d = date || today();
+    if (nw && d >= CS_NEW_FROM) return nw;
+    return pac || null;
+  }
+  return null;
+}
+function findProduct(name, date) {
   const n = normName(name); if (!n) return null;
   const all = S.products;   // retired products are never matched by the paste/CSV import (Dec 10 2026)
-  // Dec 10 2026: new product code CS_REAL (display "CS R") sits before CS_R "CS R (25 pac)". The plain text "CS R"
-  // still means the 25 pac; only the exact code CS_REAL picks the new product. Change only if Lee says so.
-  if (n === 'cs r') { const pac = all.find(x => x.code === 'CS_R'); if (pac) return pac; }
+  const cs = csOverride(name, n, date, all); if (cs) return cs;
   let p = all.find(x => normName(x.display_name) === n) || all.find(x => normName(x.code) === n);
   if (!p) { const aliasKey = Object.keys(PRODUCT_ALIASES).find(k => normName(k) === n); if (aliasKey) p = all.find(x => x.display_name === PRODUCT_ALIASES[aliasKey]); }
   return p || null;
@@ -1543,7 +1558,7 @@ function validateImport(text) {
     const line = idx + (body === raw ? 1 : 2);
     const r = { line, dateText: get('date'), productText: get('product'), boxesText: get('boxes'), locationText: get('location'), note: get('note'), sourceNote: get('source'), problems: [] };
     r.date = parseDeliveryDate(r.dateText); if (!r.date) r.problems.push(`bad date "${r.dateText}"`);
-    const p = findProduct(r.productText); if (p) r.product_id = p.id; else r.problems.push(`unknown product "${r.productText}"`);
+    const p = findProduct(r.productText, r.date); if (p) r.product_id = p.id; else r.problems.push(`unknown product "${r.productText}"`);
     const b = Number(r.boxesText); if (r.boxesText === '' || !isFinite(b) || b <= 0) r.problems.push(`bad boxes "${r.boxesText}"`); else r.boxes = r2(b);
     r.location_id = null;   // deliveries have no location (t1966u); a location column in the paste is ignored
     if (r.problems.length) errors.push(`Line ${line}: ${r.problems.join(', ')}`);

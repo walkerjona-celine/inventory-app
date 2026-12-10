@@ -118,13 +118,25 @@ def resolve(products):
         by[norm(p['code'])] = p; by[norm(p['display_name'])] = p
     for old, new in PRODUCT_ALIASES.items():
         if norm(new) in by and norm(old) not in by: by[norm(old)] = by[norm(new)]
-    # Dec 10 2026: a second product, code CS_REAL, display "CS R", sits right before CS_R "CS R (25 pac)".
-    # The plain text "CS R" (and the code CS_R) keeps meaning the 25 pac, as before. Only the exact new code
-    # CS_REAL maps to the new product. Without this, the new row's display name would take over "cs r"
-    # depending on list order. Change only if Lee says so.
-    pac = next((p for p in products if p['code'] == 'CS_R'), None)
-    if pac is not None: by[norm('CS R')] = pac
     return by
+
+# CS R / CS R (25 pac) (Lee, Dec 10 2026 12:42 PM CST): a new product code CS_REAL (display "CS R") sits right before
+# CS_R "CS R (25 pac)". Bare "CS R" means the new CS_REAL for import dates from Dec 10 2026 on, and stays CS_R (25 pac)
+# for earlier dates. The raw text "CS_R" (with underscore), any "25 pac" wording and Miles 25 pacs always mean CS_R.
+CS_NEW_FROM = '2026-12-10'
+
+def cs_override(k, date, products):
+    raw = str(k).strip()
+    n = norm(k)
+    pac = next((p for p in products if p['code'] == 'CS_R'), None)
+    new = next((p for p in products if p['code'] == 'CS_REAL'), None)
+    if 'miles' in n and ('25' in n or n in ('cs miles', 'miles')): return pac
+    if '25 pac' in n.replace('25pac', '25 pac'): return pac if n.startswith('cs') else None
+    if raw.upper() == 'CS_R': return pac
+    if n == 'cs r':
+        if new is not None and date and str(date) >= CS_NEW_FROM: return new
+        return pac
+    return None
 
 def plan_rows(date, o, products, customers):
     pby = resolve(products)
@@ -134,7 +146,7 @@ def plan_rows(date, o, products, customers):
         for a in (c.get('aliases') or '').split(';'):
             if a.strip(): cby[norm(a)] = c
     def prod(k):
-        p = pby.get(norm(k))
+        p = cs_override(k, date, products) or pby.get(norm(k))
         if not p: raise Refuse(f'unknown product "{k}" (not a product code or row name in the app)')
         return p
     def cust(k):
