@@ -106,6 +106,10 @@ PRODUCT_ALIASES = {
     'CL Nexus Style': 'CANADIAN_CL', 'Nexus style CLS': 'CANADIAN_CL',
     'Canadian CL': 'CANADIAN_CL', 'Brown CL': 'CANADIAN_CL', 'the Brown CL': 'CANADIAN_CL',
     'CL - Brown': 'CANADIAN_CL', 'CL, - Brown': 'CANADIAN_CL',
+    # DL = short code for Discount Lights (Dec 9 2026).
+    'DL': 'DISCOUNT_LIGHTS', 'Discount': 'DISCOUNT_LIGHTS', 'Discount Lights': 'DISCOUNT_LIGHTS',
+    # Rolled Gold: RGF = Rolled Gold Full, RGL = Rolled Gold Light.
+    'Rolled Gold Full': 'RGF', 'Rolled Gold Light': 'RGL',
 }
 
 def resolve(products):
