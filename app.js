@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261209f';
+const APP_VERSION = '20261209g';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1353,8 +1353,11 @@ async function viewDeliveryEdit(key, from) {
 // ---------- bulk paste / CSV import ----------
 const normName = s => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const PRODUCT_ALIASES = {
-  'brown cf': 'CF - Brown', 'the brown cf': 'CF - Brown', 'canadian cf': 'CF - Brown',
-  'brown cl': 'CL - Brown', 'the brown cl': 'CL - Brown', 'canadian cl': 'CL - Brown',
+  // Renamed Dec 9 2026: "CF - Brown" / "CL - Brown" -> "CF Nexus Style" / "CL Nexus Style" (same products, codes CANADIAN_CF / CANADIAN_CL).
+  'cf nexus style': 'CF Nexus Style', 'cfs nexus style': 'CF Nexus Style', 'brown cf': 'CF Nexus Style', 'the brown cf': 'CF Nexus Style',
+  'canadian cf': 'CF Nexus Style', 'cf brown': 'CF Nexus Style', 'cf - brown': 'CF Nexus Style',
+  'cl nexus style': 'CL Nexus Style', 'nexus style cls': 'CL Nexus Style', 'brown cl': 'CL Nexus Style', 'the brown cl': 'CL Nexus Style',
+  'canadian cl': 'CL Nexus Style', 'cl brown': 'CL Nexus Style', 'cl - brown': 'CL Nexus Style',
   'dumont': 'dM Original', 'dumont original': 'dM Original', 'dm': 'dM Original',
   'playfair menthol': 'PFM', 'playfair full': 'PFF', 'playfair light': 'PFL',
   'rolled gold light': 'RGL', 'rolled gold full': 'RGF', 'goose blue': 'GB', 'goose red': 'GR',

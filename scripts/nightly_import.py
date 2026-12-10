@@ -99,9 +99,11 @@ def load_outs(date, path):
 PRODUCT_ALIASES = {
     'GF': 'GR', 'Goose Full': 'GR', 'Goose Red': 'GR', 'GL': 'GB', 'Goose Light': 'GB', 'Goose Blue': 'GB',
     'Dumont Originals': 'DM_ORIGINAL', 'Dumont Original': 'DM_ORIGINAL', 'dM Originals': 'DM_ORIGINAL',
-    # Brown products (display names stay "CF - Brown" / "CL - Brown"). Old "Canadian CF/CL" names plus accepted variations.
+    # "CF Nexus Style" / "CL Nexus Style" (Walker, Dec 9 2026; formerly "CF - Brown" / "CL - Brown"). Old names and accepted variations.
+    'CF Nexus Style': 'CANADIAN_CF', 'CFS Nexus style': 'CANADIAN_CF',
     'Canadian CF': 'CANADIAN_CF', 'Brown CF': 'CANADIAN_CF', 'the Brown CF': 'CANADIAN_CF',
     'CF - Brown': 'CANADIAN_CF', 'CF, - Brown': 'CANADIAN_CF',
+    'CL Nexus Style': 'CANADIAN_CL', 'Nexus style CLS': 'CANADIAN_CL',
     'Canadian CL': 'CANADIAN_CL', 'Brown CL': 'CANADIAN_CL', 'the Brown CL': 'CANADIAN_CL',
     'CL - Brown': 'CANADIAN_CL', 'CL, - Brown': 'CANADIAN_CL',
 }
