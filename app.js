@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210i';
+const APP_VERSION = '20261210j';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -110,11 +110,11 @@ async function viewInventoryMenu() {
       : `<button class="big" data-h="#/count/${l.id}">Begin - ${esc(l.display_name)}</button>`).join('')}
     <h2>Other</h2>
     <button class="big alt" data-h="#/restock">New Delivery</button>
+    <button class="big alt" data-h="#/deliveries">Delivery History</button>
     <button class="big alt" data-h="#/current">Current Box Count</button>
     <button class="big alt" data-h="#/summary">Count History</button>
     <button class="big alt" data-h="#/moved">Boxes Moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
-    <button class="big alt" data-h="#/deliveries">Delivery History</button>
     <button class="big alt" data-h="#/trades">Trades</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
