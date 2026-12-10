@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261209h';
+const APP_VERSION = '20261209i';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -430,39 +430,9 @@ async function viewCounted(locId, date) {
 }
 
 // ---------- restock page ----------
-async function viewRestock(date) {
-  // Deliveries have no location (Walker, Dec 7 2026, t1966u): one delivery per date, saved with location blank.
-  date = date || today();
-  setHead('New Delivery');
-  const rows = await q(sb.from('movements').select('id, product_id, whole_boxes, loose_cartons, quantity_boxes, note').eq('source', 'app').eq('move_type', 'restock_in').eq('move_date', date).is('location_id', null));
-  const vals = {}; rows.forEach(r => vals[r.product_id] = { b: r.whole_boxes ?? r.quantity_boxes, c: r.loose_cartons || 0 });
-  $app.innerHTML = `<h2>New Delivery</h2>
-    <p class="muted">Date it came in</p>${dateChips(date)}
-    ${rows.length ? `<p class="card">A delivery for this date was already saved. Saving replaces it.</p>` : ''}
-    <p><input type="text" id="note" placeholder="Note (optional, e.g. who brought it)" value="${esc(rows[0]?.note || '')}"></p>
-    ${gridHtml(vals)}
-    ${rows.length ? `<p style="margin-top:24px"><button class="big danger" id="del">Delete this delivery</button></p>` : ''}
-    <div class="savebar"><div class="tot" id="tot"></div><button id="save">Save delivery</button></div>`;
-  const upd = () => document.getElementById('tot').innerHTML = `<b>${f2(gridTotal())}</b> boxes in`;
-  wireGrid(upd); upd();
-  watchUnsaved('delivery');
-  $app.querySelectorAll('#dchips .chip').forEach(b => b.onclick = () => go(`#/restock/${b.dataset.d}`));
-  document.getElementById('dpick').onchange = e => { if (!e.target.value) return; if (!go(`#/restock/${e.target.value}`)) e.target.value = date; };
-  document.getElementById('save').onclick = async () => {
-    const { lines, bad } = readGrid(); if (bad) { bad.focus(); return toast('Check that number (whole cartons only, no minus).'); }
-    if (!gridTotal() && !rows.length) return toast('Nothing typed yet.');
-    try {
-      document.getElementById('save').disabled = true;
-      await q(sb.rpc('save_restock', { p_date: date, p_location: null, p_lines: lines, p_note: document.getElementById('note').value || null }));
-      toast('Saved delivery: ' + f2(gridTotal()) + ' boxes'); leaveGuard = null; go('#/inventory');
-    } catch (e) { fail(e); document.getElementById('save').disabled = false; }
-  };
-  const del = document.getElementById('del');
-  if (del) del.onclick = async () => {
-    if (!confirm('Delete this delivery?')) return;
-    try { await q(sb.rpc('save_restock', { p_date: date, p_location: null, p_lines: [] })); toast('Delivery deleted'); leaveGuard = null; go('#/deliveries'); } catch (e) { fail(e); }
-  };
-}
+// New Delivery (#/restock[/date]) and Add a Missed Delivery (#/deliveries/new) are the same editor (Dec 9 2026):
+// any date up to today, optional free-text source, several deliveries per day, edit / delete in Delivery History.
+async function viewRestock(date) { return viewDeliveryEdit(null, null, date || today(), 'new'); }
 
 // ---------- summary ----------
 async function viewSummary(date, sub) {
@@ -728,7 +698,7 @@ function cycleLabel(c) {
 // Accepts the stored wording "Found product reload" and the newer display wording "Found product delivery".
 const FOUND_RELOAD_NOTE = /^found product (reload|delivery)/i;
 function reloadCycleDate(m, completeDates) {
-  if (FOUND_RELOAD_NOTE.test((m.note || '').trim()) && completeDates.includes(m.move_date)) {
+  if ((FOUND_RELOAD_NOTE.test((m.note || '').trim()) || /^found product/i.test((m.source_note || '').trim())) && completeDates.includes(m.move_date)) {
     const d = new Date(m.move_date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1);
     return d.toISOString().slice(0, 10);
   }
@@ -749,7 +719,7 @@ async function loadMovedData() {
   const [{ comp, cycles }, lines, reloads] = await Promise.all([
     loadCycles(),
     q(sb.from('count_line_boxes').select('count_date, product_id, decimal_boxes')),
-    q(sb.from('movements').select('move_date, product_id, quantity_boxes, note').eq('move_type', 'restock_in')),
+    q(sb.from('movements').select('move_date, product_id, quantity_boxes, note, source_note').eq('move_type', 'restock_in')),
   ]);
   let estimates = [];
   try {
@@ -1202,7 +1172,7 @@ async function viewDeliveries(sub, key, from) {
   $app.innerHTML = `<h2>Delivery History</h2>
     <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
     <button class="big" data-h="#/deliveries/new">Add a Missed Delivery</button>
-    ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes</button>`).join('')
+    ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes${shortSourceLabel(d) ? ' &middot; ' + esc(shortSourceLabel(d)) : ''}</button>`).join('')
       || '<p class="muted">No deliveries yet.</p>'}
     <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
     <button class="big alt" id="export">Download CSV (for Google Sheets)</button>`;
@@ -1214,7 +1184,7 @@ async function viewDeliveries(sub, key, from) {
 // Display only: stored note text is not changed.
 function shortSourceLabel(d) {
   if (d.sourceNote) return d.sourceNote;
-  if (/^found product reload/i.test(String(d.note || '').trim())) return 'Found product';
+  if (/^found product (reload|delivery)/i.test(String(d.note || '').trim())) return 'Found product';
   return '';
 }
 function shortNote(n) { const s = String(n || '').replace(/\s+/g, ' '); return s.length > 90 ? s.slice(0, 88) + '…' : s; }
@@ -1274,7 +1244,7 @@ async function viewDeliveryRead(key, from) {
 }
 
 // Add / edit one delivery
-async function viewDeliveryEdit(key, from) {
+async function viewDeliveryEdit(key, from, newDate, mode) {
   // Opened from Past entries (Walker approved Dec 7 2026): back / after save / after delete returns to Past entries.
   // Past Entries no longer lists deliveries (Dec 7 2026, t1973u): old .../past links behave like Delivery History.
   const suffix = '';
@@ -1291,13 +1261,17 @@ async function viewDeliveryEdit(key, from) {
   if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; extra[l.product_id] = { cost: l.cost, paid: l.paid }; });
   // Add a Missed Delivery (Dec 7 2026): only dates before today; defaults to yesterday.
   const yd = new Date(Date.now() - 864e5); const yesterday = new Date(yd.getTime() - yd.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const missed = !d;
-  const date = d ? d.date : yesterday;
-  $app.innerHTML = `<h2>${d ? 'Edit delivery' : 'Add a Missed Delivery'}</h2>
-    <p class="muted">${missed ? 'Date of the delivery (before today)' : 'Date of the delivery (any past date)'}</p>
-    <input type="date" id="dl-date" value="${esc(date)}"${missed ? ` max="${yesterday}"` : ''}>
-    <p class="muted">Source note (optional, e.g. Habeeb's notes, Main's records)</p>
-    <p><input type="text" id="dl-src" value="${esc(d ? d.sourceNote : '')}" placeholder="Where this info came from"></p>
+  const isNew = !d;
+  const date = d ? d.date : (newDate || yesterday);
+  const title = d ? 'Edit delivery' : (mode === 'new' ? 'New Delivery' : 'Add a Missed Delivery');
+  const sameDayAt = dt => groupDeliveries(rows).filter(x => x.date === dt);
+  const sameDay = isNew ? groupDeliveries(rows).filter(x => x.date === date) : [];
+  $app.innerHTML = `<h2>${title}</h2>
+    <p class="muted">Date it came in (today or any past date)</p>
+    <input type="date" id="dl-date" value="${esc(date)}" max="${today()}">
+    ${sameDay.length ? `<p class="card" id="dl-same">There ${sameDay.length === 1 ? 'is already 1 delivery' : 'are already ' + sameDay.length + ' deliveries'} on this date (${sameDay.map(x => f2(x.total) + ' boxes').join(', ')}). Saving adds another one. To change it, open it in Delivery History.</p>` : ''}
+    <p class="muted">Where it came from (optional, any words; for example Edmonton or Found product). It is never our local Main storage.</p>
+    <p><input type="text" id="dl-src" list="dl-src-list" value="${esc(d ? d.sourceNote : '')}" placeholder="Optional"><datalist id="dl-src-list"><option value="Edmonton"><option value="Found product"></datalist></p>
     <p class="muted">Boxes per product. Cost and amount paid are optional, per product line.</p>
     <table class="grid"><thead><tr><th>Product</th><th>Boxes</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
     ${famGroups(S.allProducts.filter(p => p.active || vals[p.id])).map(g => `<tr class="fam"><td colspan="4">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
@@ -1323,30 +1297,35 @@ async function viewDeliveryEdit(key, from) {
   };
   const upd = () => { const { lines } = readLines(); document.getElementById('dl-tot').innerHTML = `<b>${f2(lines.reduce((a, l) => a + l.boxes, 0))}</b> boxes`; };
   $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
+  watchUnsaved('delivery');
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('dl-save').onclick = async () => {
     const { lines, bad, orphan } = readLines();
     if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
     const dt = document.getElementById('dl-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
-    if (missed && dt >= today()) return toast('A missed delivery must be dated before today. Use New Delivery for today.');
+    if (dt > today()) return toast('A delivery cannot be dated in the future.');
+    const srcText = document.getElementById('dl-src').value.trim();
+    if (/^main(\s+(storage|depot|depot storage))?$/i.test(srcText)) return toast('Main is our local storage, not a source. Leave the source blank, or type where it really came from (for example Edmonton).');
     if (!lines.length) return toast('Type boxes for at least one product.');
     if (orphan.length) return toast('A cost or paid amount is typed on a product with no boxes.');
     if (d && !confirm(`Replace this delivery (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
+    if (!d) { const dup = sameDayAt(dt).find(x => x.total === r2(lines.reduce((a, l) => a + l.boxes, 0))); if (dup && !confirm(`A delivery of ${f2(dup.total)} boxes is already saved on ${nice(dt)}. Save this one as well?`)) return; }
     // The notes field was removed from the edit form (Walker, Dec 7 2026, t1967u): keep the stored note exactly as it is.
-    const head = { date: dt, location_id: null, sourceNote: document.getElementById('dl-src').value.trim(), note: d ? (d.lines[0].rawNote ?? d.note ?? '') : '' };
+    const head = { date: dt, location_id: null, sourceNote: srcText, note: d ? (d.lines[0].rawNote ?? d.note ?? '') : '' };
     // keep each product line's original source (seed / app / delivery) and stored location when editing (t1966u: never change stored locations)
-    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) { l.source = o.source; l.location_id = o.location_id ?? null; } });
+    // A product added while editing takes the delivery's own source, so a backfilled delivery keeps its backfill marker (source + group).
+    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) { l.source = o.source; l.location_id = o.location_id ?? null; } else if (d) { l.source = d.lines[0].source; l.location_id = d.lines[0].location_id ?? null; } });
     try {
       document.getElementById('dl-save').disabled = true;
       await saveDelivery(head, lines, d ? d.lines : []);
-      toast(d ? 'Delivery updated' : 'Delivery saved'); go(backHash);
+      toast(d ? 'Delivery updated' : 'Delivery saved'); leaveGuard = null; go(backHash);
     } catch (e) { fail(e); document.getElementById('dl-save').disabled = false; }
   };
   const del = document.getElementById('dl-del');
   if (del) del.onclick = async () => {
     if (!confirm(`Delete this delivery (${nice(d.date)}, ${f2(d.total)} boxes)? This cannot be undone.`)) return;
-    try { await q(sb.from('movements').delete().in('id', d.lines.map(l => l.id)).eq('move_type', 'restock_in')); toast('Delivery deleted'); go(backHash); } catch (e) { fail(e); }
+    try { await q(sb.from('movements').delete().in('id', d.lines.map(l => l.id)).eq('move_type', 'restock_in')); toast('Delivery deleted'); leaveGuard = null; go(backHash); } catch (e) { fail(e); }
   };
 }
 
@@ -1434,7 +1413,7 @@ function validateImport(text) {
 async function viewDeliveryImport() {
   setHead('Delivery History');
   $app.innerHTML = `<h2>Paste / CSV import</h2>
-    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, note, cost, paid (a header row is optional; "source" or "source note" is also read; an old "location" column is ignored). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
+    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, note, cost, paid (a header row is optional; add a "source" column for where it came from, such as Edmonton, or leave it out; an old "location" column is ignored). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
     <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,note,cost,paid&#10;2026-11-15,CO,20,,,"></textarea>
     <p><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></p>
     <button class="big alt" id="imp-preview">Preview</button>
@@ -1442,12 +1421,16 @@ async function viewDeliveryImport() {
     <p><button class="big alt" data-h="#/deliveries">Back to Delivery History</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('imp-file').onchange = async e => { const f = e.target.files[0]; if (f) document.getElementById('imp-text').value = await f.text(); };
+  const existingDates = {};
+  try { groupDeliveries(await loadDeliveryRows()).forEach(x => { existingDates[x.date] = (existingDates[x.date] || 0) + x.total; }); } catch (e) { fail(e); }
   document.getElementById('imp-preview').onclick = () => {
     const { rows, errors } = validateImport(document.getElementById('imp-text').value);
+    const already = [...new Set(rows.filter(r => r.date && existingDates[r.date]).map(r => r.date))];
     const ok = rows.filter(r => !r.problems.length);
     const total = r2(ok.reduce((a, r) => a + r.boxes, 0));
     document.getElementById('imp-out').innerHTML = `
       ${errors.length ? `<div class="card err"><b>${errors.length} line(s) with problems. Fix them and preview again. Nothing will be saved.</b><br>${errors.map(esc).join('<br>')}</div>` : ''}
+      ${already.length ? `<div class="card err"><b>Already in the app on: ${already.map(d => esc(nice(d)) + ' (' + f2(existingDates[d]) + ' boxes)').join(', ')}.</b> Saving adds these as extra deliveries. Remove those lines if they are the same delivery.</div>` : ''}
       <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Line</th><th>Date</th><th>Product</th><th>Boxes</th><th>Source</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
       ${rows.map(r => `<tr${r.problems.length ? ' class="bad"' : ''}><td>${r.line}</td><td>${esc(r.date || r.dateText)}</td><td>${esc(r.product_id ? productName(r.product_id) : r.productText)}</td><td class="num">${r.boxes !== undefined ? f2(r.boxes) : esc(r.boxesText)}</td><td>${esc(r.sourceNote)}</td><td class="num">${r.cost !== '' ? money(r.cost) : ''}</td><td class="num">${r.paid !== '' ? money(r.paid) : ''}</td></tr>`).join('')}
       <tr class="total"><td colspan="3">Good lines: ${ok.length}</td><td class="num">${f2(total)}</td><td colspan="3"></td></tr>
@@ -1534,7 +1517,7 @@ async function route() {
     try { await loadRef(); } catch (e) { fail(e); }
     if (page === 'counted') await viewCounted(a, b);
     else if (page === 'count') await viewCount(a, b);
-    else if (page === 'restock') await viewRestock(a, b);
+    else if (page === 'restock') await viewRestock(/^\d{4}-\d{2}-\d{2}$/.test(a || '') ? a : null);
     else if (page === 'summary') await viewSummary(a, b);
     else if (page === 'estimates') { location.replace(location.pathname + location.search + '#/days' + (a ? '/' + a : '')); return; }   // old Daily estimates page removed (Dec 7 2026); renamed page is #/days
     else if (page === 'current') await viewCurrent();
