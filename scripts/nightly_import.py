@@ -283,7 +283,7 @@ def do_estimates(date, args, products, planned_day_rows):
 
 
 # ---------------------------------------------------------------- clear-out of finished cycles
-DAILY_OUT_TYPES = ('retail_out', 'wholesale_out', 'promo_out', 'trade_in', 'trade_out')   # restock_in / adjustment are NEVER cleared
+DAILY_OUT_TYPES = ('retail_out', 'wholesale_out', 'promo_out', 'trade_in', 'trade_out')   # restock_in / adjustment are NEVER cleared; trades dated before the latest full count are deleted (Lee, Dec 10 2026), a trade on the count day stays
 BACKUPS = os.path.join(NOTES, 'backups')
 
 def latest_complete_count():
@@ -306,18 +306,28 @@ def clear_old_cycles(dry_run, label):
     for d in sorted(by_day):
         print('   -', d, ', '.join(f'{t} {len(v)} rows {q2(sum(D(x["quantity_boxes"]) for x in v))} boxes' for t, v in sorted(by_day[d].items())))
     print(f'   kept: {len(keep_restock)} restock_in row(s) (reloads, any date), all counts, estimates dated {latest} or later')
-    if not est and not mov: print('   nothing to clear'); return 0
+    # Trades are deleted with no trace (Lee, Dec 10 2026): never backed up, and their copies in the change log (audit_log) are removed too.
+    TRADE = ('trade_in', 'trade_out')
+    audit_ids = set()
+    for col in ('old_row', 'new_row'):
+        for r in get_all(f'audit_log?select=id&table_name=eq.movements&{col}->>move_type=in.(trade_in,trade_out)&{col}->>move_date=lt.{latest}'):
+            audit_ids.add(r['id'])
+    print(f'   trades before {latest}: {sum(1 for m in mov if m["move_type"] in TRADE)} movement row(s); change-log copies to remove: {len(audit_ids)}')
+    if not est and not mov and not audit_ids: print('   nothing to clear'); return 0
     if dry_run: print('   (dry run: nothing backed up or deleted)'); return 0
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     folder = os.path.join(BACKUPS, f'clear-out-{latest}-{stamp}')
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    for name, rows in (('movements_deleted.json', mov), ('daily_estimates_deleted.json', est)):
+    mov_backup = [m for m in mov if m['move_type'] not in TRADE]
+    for name, rows in (('movements_deleted.json', mov_backup), ('daily_estimates_deleted.json', est)):
         with open(os.path.join(folder, name), 'w') as f: json.dump(rows, f, indent=1)
-    for name, rows in (('movements_deleted.json', mov), ('daily_estimates_deleted.json', est)):
+    for name, rows in (('movements_deleted.json', mov_backup), ('daily_estimates_deleted.json', est)):
         if len(json.load(open(os.path.join(folder, name)))) != len(rows): raise RuntimeError('backup verification failed; nothing deleted')
     print(f'   backed up to {folder}')
     if mov: api('DELETE', f'movements?move_date=lt.{latest}&move_type=in.({types})', prefer='return=minimal')
     if est: api('DELETE', f'daily_estimates?est_date=lt.{latest}', prefer='return=minimal')
+    for col in ('old_row', 'new_row'):
+        api('DELETE', f'audit_log?table_name=eq.movements&{col}->>move_type=in.(trade_in,trade_out)&{col}->>move_date=lt.{latest}', prefer='return=minimal')
     left_m = get_all(f'movements?select=id&move_date=lt.{latest}&move_type=in.({types})')
     try: left_e = get_all(f'daily_estimates?select=est_date&est_date=lt.{latest}')
     except NoTable: left_e = []

@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210h';
+const APP_VERSION = '20261210i';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -335,7 +335,7 @@ function dateChips(cur, extra = []) {
 // deleted. Counts, reloads/restocks (restock_in, any date) and the estimates dated on/after the count are never touched.
 // The delete trigger copies each removed row into audit_log. Old daily_estimates rows cannot be deleted from the app
 // (only the nightly import's secret key can); the app already ignores them and the next nightly run clears them.
-const DAILY_OUT_TYPES = ['retail_out', 'wholesale_out', 'promo_out'];   // trades are kept as a record; they are ignored in figures from the latest full count on (Dec 10 2026)
+const DAILY_OUT_TYPES = ['retail_out', 'wholesale_out', 'promo_out', 'trade_in', 'trade_out'];   // trades dated before the latest full count are deleted (Lee, Dec 10 2026); a trade on the count day stays (counts are mornings)
 async function clearFinishedCycles(savedDate) {
   try {
     const comp = await q(sb.from('complete_count_dates').select('count_date'));
@@ -1187,10 +1187,9 @@ const tradeText = l => l.map(x => `${r2(x.boxes)} ${productName(x.product_id)}`)
 async function viewTrades(sub) {
   if (sub === 'new') return viewTradeNew();
   setHead('Trades');
-  const [rows, customers, comp] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name')), q(sb.from('complete_count_dates').select('count_date'))]);
+  const [rows, customers] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name'))]);
   const groups = groupTrades(rows, customers);
-  const latestFull = comp.map(c => c.count_date).sort().pop() || '';
-  const cleared = g => !!latestFull && g.date < latestFull;
+
   $app.innerHTML = `<h2>Trades</h2>
     <p class="muted">A trade swaps boxes with a customer: some go out, others come in. It is not a sale and not a delivery.</p>
     <p><button class="big" data-h="#/trades/new">New Trade</button></p>
@@ -1198,7 +1197,6 @@ async function viewTrades(sub) {
       <div class="row"><span>Out</span><b>${esc(tradeText(g.out) || '-')}</b></div>
       <div class="row"><span>In</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
       ${g.note && !/^.+ trade .+ for /.test(g.note) ? `<div class="muted">${esc(g.note)}</div>` : ''}
-      ${cleared(g) ? `<div class="muted">Cleared by the ${esc(monDay(latestFull))} full count (kept as a record, not in the current count)</div>` : ''}
       ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">No trades yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
