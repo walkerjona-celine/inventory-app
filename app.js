@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210f';
+const APP_VERSION = '20261210g';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -532,8 +532,8 @@ async function viewCurrent() {
   if (dates.length) {
     const date = dates[0];
     cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
-    // Trades entered in the app after this snapshot was written feed the estimate right away (Dec 10 2026).
-    tradeNote = await applyPendingTrades(qty, cycle.filter(r => r.est_date === date), latestCount);
+    // Deliveries and app trades saved, edited or deleted after this snapshot was written feed the estimate right away (Dec 10 2026).
+    tradeNote = pendingNote(await applyPending(qty, cycle.filter(r => r.est_date === date)));
     const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
     // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
     basisLine = now && now.last_count_date
@@ -598,9 +598,9 @@ async function viewValue() {
   if (latestEst) {
     date = latestEst.est_date;
     const lines = await q(sb.from('daily_estimates').select('product_id, estimate_boxes').eq('est_date', date));
-    const vq = {}; const vrows = await q(sb.from('daily_estimates').select('product_id, estimate_boxes, updated_at').eq('est_date', date));
+    const vq = {}; const vrows = await q(sb.from('daily_estimates').select('est_date, basis_count_date, product_id, estimate_boxes, updated_at').eq('est_date', date));
     vrows.forEach(r => { vq[r.product_id] = Number(r.estimate_boxes); });
-    try { const lc = await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1)); await applyPendingTrades(vq, vrows, (lc[0] || {}).count_date || ''); } catch (e) { console.warn('trades', e); }
+    await applyPending(vq, vrows);
     Object.keys(vq).forEach(pid => { const l = lines.find(x => String(x.product_id) === String(pid)); if (l) l.estimate_boxes = vq[pid]; else lines.push({ product_id: +pid, estimate_boxes: vq[pid] }); });
     lines.forEach(r => {
       const f = (productById(r.product_id) || {}).family;
@@ -1056,6 +1056,81 @@ function viewPassword() {
   };
 }
 
+
+// Deliveries (and app trades) saved, edited or deleted after the latest nightly snapshot feed the Current Box Count and Current value
+// right away (Lee, Dec 10 2026). Snapshots only change in the nightly run, which includes every stored movement dated up to its date.
+// So the difference is worked out from the saved rows plus the change log (audit_log keeps each row as it was before it was edited or deleted):
+//   + live deliveries/app trades dated after the snapshot date, or created after the snapshot was written
+//   - deliveries/app trades deleted after the snapshot was written, if the snapshot held them
+//   +/- in-place edits after the snapshot was written (new value minus the value the snapshot held)
+// Once the nightly run rewrites the snapshot, everything is inside it and the difference is 0, so nothing is ever counted twice.
+const PENDING_TYPES = ['restock_in', 'trade_in', 'trade_out'];
+const tsOf = s => Date.parse(s || '') || 0;
+function pendingKind(row) {
+  if (!row || !PENDING_TYPES.includes(row.move_type)) return null;
+  if (row.move_type === 'restock_in') return 'delivery';
+  return row.source === 'app' ? 'trade' : null;
+}
+// diff = { total, delivery, trade } per product id, plus { deliveryLines, tradeLines, deletedLines }
+async function loadPendingChanges(snapRows) {
+  const out = { byProduct: {}, deliveryLines: 0, tradeLines: 0, deliveryBoxes: 0 };
+  if (!snapRows.length) return out;
+  const snapDate = snapRows[0].est_date;
+  const basis = snapRows[0].basis_count_date || snapDate;
+  const T = Math.max(...snapRows.map(r => tsOf(r.updated_at || r.created_at)));
+  if (!T) return out;
+  const [live, log] = await Promise.all([
+    q(sb.from('movements').select('id, move_date, product_id, move_type, stock_delta, source, created_at, updated_at').in('move_type', PENDING_TYPES)),
+    q(sb.from('audit_log').select('id, at, action, row_id, old_row, new_row').eq('table_name', 'movements').gt('at', new Date(T).toISOString()).order('at').order('id')),
+  ]);
+  const inWindow = d => d >= basis && d <= snapDate;
+  const add = (row, delta, kind, deleted) => {
+    if (!delta) return;
+    const pid = row.product_id;
+    out.byProduct[pid] = out.byProduct[pid] || { total: 0, delivery: 0, trade: 0 };
+    out.byProduct[pid].total = r2(out.byProduct[pid].total + delta);
+    out.byProduct[pid][kind] = r2(out.byProduct[pid][kind] + delta);
+    if (kind === 'delivery') { out.deliveryLines++; out.deliveryBoxes = r2(out.deliveryBoxes + delta); }
+    else out.tradeLines++;
+  };
+  // Was this row (as it was at time T) part of the snapshot?
+  const editsByRow = {};
+  log.forEach(e => { (editsByRow[e.row_id] = editsByRow[e.row_id] || []).push(e); });
+  const stateAtT = (rowId, fallback) => {
+    const ups = (editsByRow[String(rowId)] || []).filter(e => e.action === 'UPDATE' && e.old_row);
+    return ups.length ? ups[0].old_row : fallback;   // the row as it was before its first edit after T
+  };
+  live.forEach(m => {
+    const kind = pendingKind(m); if (!kind) return;
+    if (m.move_date < basis) return;
+    if (m.move_date > snapDate) return add(m, Number(m.stock_delta), kind);
+    if (tsOf(m.created_at) > T) return add(m, Number(m.stock_delta), kind);
+    if (tsOf(m.updated_at) > T) {
+      const old = stateAtT(m.id, m);
+      const oldHeld = inWindow(old.move_date) && !!pendingKind(old);
+      add(m, Number(m.stock_delta) - (oldHeld ? Number(old.stock_delta) : 0), kind);
+    }
+  });
+  log.filter(e => e.action === 'DELETE' && e.old_row).forEach(e => {
+    const old = stateAtT(e.row_id, e.old_row);   // value the snapshot held
+    const kind = pendingKind(old); if (!kind) return;
+    if (inWindow(old.move_date) && tsOf(old.created_at) <= T) add(old, -Number(old.stock_delta), kind);
+  });
+  return out;
+}
+async function applyPending(qty, snapRows) {
+  try {
+    const p = await loadPendingChanges(snapRows);
+    Object.keys(p.byProduct).forEach(pid => { qty[pid] = r2((qty[pid] || 0) + p.byProduct[pid].total); });
+    return p;
+  } catch (e) { console.warn('pending deliveries/trades', e); return { byProduct: {}, deliveryLines: 0, tradeLines: 0, deliveryBoxes: 0 }; }
+}
+function pendingNote(p) {
+  const parts = [];
+  if (p.deliveryLines) parts.push(`deliveries (${sgn(p.deliveryBoxes)} boxes)`);
+  if (p.tradeLines) parts.push('trades');
+  return parts.length ? `Includes ${parts.join(' and ')} entered since the last nightly update.` : '';
+}
 
 // ---------- Trades (Walker, Dec 10 2026) ----------
 // A trade swaps boxes with a customer: some products go OUT (minus), others come IN (plus). Stored as movements rows of type
