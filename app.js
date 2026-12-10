@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210a';
+const APP_VERSION = '20261210b';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1338,7 +1338,7 @@ const PRODUCT_ALIASES = {
   'dumont': 'dM Original', 'dumont original': 'dM Original', 'dm': 'dM Original',
   'playfair menthol': 'PFM', 'playfair full': 'PFF', 'playfair light': 'PFL',
   'rolled gold light': 'RGL', 'rolled gold full': 'RGF', 'goose blue': 'GB', 'goose red': 'GR',
-  'discount': 'Discount Lights', 'discount lights': 'Discount Lights', 'dl': 'Discount Lights',  // DL = short code for Discount Lights (Dec 9 2026)
+  'discount': 'DL', 'discount lights': 'DL', 'dl': 'DL',  // DL = Discount Lights; display name changed to DL Dec 10 2026
 };
 function findProduct(name) {
   const n = normName(name); if (!n) return null;
