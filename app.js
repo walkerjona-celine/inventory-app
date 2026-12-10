@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261209e';
+const APP_VERSION = '20261209f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -64,7 +64,7 @@ const activeLocs = () => S.locations.filter(l => l.active);
 
 // ---------- login ----------
 function viewLogin() {
-  setHead('Saskatoon Depot', false);
+  setHead('Depot', false);
   let pick = null;
   $app.innerHTML = `<h2>Sign in</h2><p class="muted">Tap your name, then type your password.</p>
     <div class="chips">${C.people.map((p, i) => `<button class="chip" data-i="${i}">${esc(p.name)}</button>`).join('')}</div>
@@ -86,7 +86,7 @@ function viewLogin() {
 // Home is just two big buttons (Dec 8 2026): Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
 async function viewHome() {
   lastHomeRefresh = Date.now();
-  setHead('Saskatoon Depot', false);
+  setHead('Depot', false);
   $app.innerHTML = `
     <button class="big" data-h="#/inventory">Inventory</button>
     <button class="big" data-h="#/retail">Retail Night End</button>
