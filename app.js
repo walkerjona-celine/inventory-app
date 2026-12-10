@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210b';
+const APP_VERSION = '20261210c';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1111,10 +1111,6 @@ function groupDeliveries(rows) {
   const list = [...map.values()];
   list.forEach(d => {
     d.total = r2(d.lines.reduce((a, l) => a + l.boxes, 0));
-    const costs = d.lines.filter(l => l.cost !== '' && l.cost !== null).map(l => Number(l.cost));
-    const paids = d.lines.filter(l => l.paid !== '' && l.paid !== null).map(l => Number(l.paid));
-    d.cost = costs.length ? r2(costs.reduce((a, n) => a + n, 0)) : null;
-    d.paid = paids.length ? r2(paids.reduce((a, n) => a + n, 0)) : null;
   });
   list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return list;
@@ -1123,6 +1119,18 @@ const deliveryKeyParam = key => encodeURIComponent(key);
 function newDeliveryGroup() { return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 const productName = id => (productById(id) || {}).display_name || ('Product ' + id);
 
+// Cost and paid were removed from the delivery screens (Dec 10 2026, owner: "Just boxes come in"). They are never shown or
+// entered, but a line kept while editing carries its stored cost/paid (columns, or the old note marker) so nothing is wiped.
+function keepStoredDeliveryMoney(l, o) {
+  if (deliveryCols) {
+    if (o.cost !== '' && o.cost !== null && o.cost !== undefined) l.keepCost = Number(o.cost);
+    if (o.paid !== '' && o.paid !== null && o.paid !== undefined) l.keepPaid = Number(o.paid);
+  } else {
+    const { meta } = parseDeliveryMeta(o.rawNote);
+    const km = {}; if ('cost' in meta) km.cost = meta.cost; if ('paid' in meta) km.paid = meta.paid;
+    if (Object.keys(km).length) l.keepMeta = km;
+  }
+}
 // Write one delivery (list of product lines). existing = rows of the delivery being edited (replaced), or [].
 async function saveDelivery(head, lines, existing) {
   await detectDeliveryStorage();
@@ -1131,14 +1139,17 @@ async function saveDelivery(head, lines, existing) {
   if (!deliveryCols) { meta.g = group; if (head.sourceNote) meta.src = head.sourceNote; }
   const rows = lines.map(l => {
     const m = { ...meta };
-    if (!deliveryCols) { if (l.cost !== '') m.cost = l.cost; if (l.paid !== '') m.paid = l.paid; }
+    if (!deliveryCols) { if (l.keepMeta && 'cost' in l.keepMeta) m.cost = l.keepMeta.cost; if (l.keepMeta && 'paid' in l.keepMeta) m.paid = l.keepMeta.paid; }
     const row = {
       move_date: head.date, product_id: l.product_id, move_type: 'restock_in', quantity_boxes: l.boxes, stock_delta: l.boxes,
       location_id: l.location_id ?? head.location_id ?? null, source: l.source || 'delivery', note: buildDeliveryNote(head.note, m),
     };
     if (deliveryCols) {
       row.delivery_group = group; row.source_note = head.sourceNote || null;
-      row.cost = l.cost === '' ? null : Number(l.cost); row.amount_paid = l.paid === '' ? null : Number(l.paid);
+      // Cost and paid are no longer shown or entered (Dec 10 2026). New lines store nothing; an edited line keeps what was stored.
+      // Always sent (null when nothing was stored) so every row of one insert has the same keys.
+      row.cost = l.keepCost !== undefined ? l.keepCost : null;
+      row.amount_paid = l.keepPaid !== undefined ? l.keepPaid : null;
     }
     return row;
   });
@@ -1187,8 +1198,8 @@ function shortNote(n) { const s = String(n || '').replace(/\s+/g, ' '); return s
 function csvCell(v) { const s = v === null || v === undefined ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportDeliveriesCsv(rows) {
   const sorted = rows.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
-  const head = ['date', 'product', 'boxes', 'location', 'source note', 'note', 'cost', 'amount paid'];
-  const lines = [head.join(',')].concat(sorted.map(r => [r.date, productName(r.product_id), f2(r.boxes), '', r.sourceNote, r.note, r.cost === '' ? '' : r.cost, r.paid === '' ? '' : r.paid].map(csvCell).join(',')));
+  const head = ['date', 'product', 'boxes', 'location', 'source note', 'note'];
+  const lines = [head.join(',')].concat(sorted.map(r => [r.date, productName(r.product_id), f2(r.boxes), '', r.sourceNote, r.note].map(csvCell).join(',')));
   const blob = new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'deliveries.csv';
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -1252,8 +1263,8 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
   const editBackHash = d ? `#/deliveries/view/${deliveryKeyParam(d.key)}${suffix}` : backHash;
   const editBackLabel = d ? 'Back to delivery' : backLabel;
   if (key && !d) { toast('That delivery was not found.'); return go(backHash); }
-  const vals = {}; const extra = {};
-  if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; extra[l.product_id] = { cost: l.cost, paid: l.paid }; });
+  const vals = {};
+  if (d) d.lines.forEach(l => { vals[l.product_id] = (vals[l.product_id] || 0) + l.boxes; });
   // Add a Missed Delivery (Dec 7 2026): only dates before today; defaults to yesterday.
   const yd = new Date(Date.now() - 864e5); const yesterday = new Date(yd.getTime() - yd.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const isNew = !d;
@@ -1269,14 +1280,12 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
     ${sameDay.length ? `<p class="card" id="dl-same">There ${sameDay.length === 1 ? 'is already 1 delivery' : 'are already ' + sameDay.length + ' deliveries'} on this date (${sameDay.map(x => f2(x.total) + ' boxes').join(', ')}). Saving adds another one. To change it, open it in Delivery History.</p>` : ''}
     <p class="muted">Where it came from (optional, any words; for example Edmonton or Found product). It is never our local Main storage.</p>
     <p><input type="text" id="dl-src" list="dl-src-list" value="${esc(d ? d.sourceNote : '')}" placeholder="Optional"><datalist id="dl-src-list"><option value="Edmonton"><option value="Found product"></datalist></p>
-    <p class="muted">Boxes per product. Cost and amount paid are optional, per product line.</p>
-    <table class="grid"><thead><tr><th>Product</th><th>Boxes</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
-    ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="4">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
+    <p class="muted">Boxes per product.</p>
+    <table class="grid"><thead><tr><th>Product</th><th>Boxes</th></tr></thead><tbody>
+    ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="2">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
       <td class="name">${esc(p.display_name)}</td>
-      <td class="num"><input data-p="${p.id}" data-k="b" inputmode="decimal" value="${vals[p.id] ? esc(r2(vals[p.id])) : ''}" aria-label="${esc(p.display_name)} boxes"></td>
-      <td class="num"><input data-p="${p.id}" data-k="cost" inputmode="decimal" value="${extra[p.id] && extra[p.id].cost !== '' ? esc(extra[p.id].cost) : ''}" aria-label="${esc(p.display_name)} cost"></td>
-      <td class="num"><input data-p="${p.id}" data-k="paid" inputmode="decimal" value="${extra[p.id] && extra[p.id].paid !== '' ? esc(extra[p.id].paid) : ''}" aria-label="${esc(p.display_name)} paid"></td></tr>`).join('')).join('')}
-    ${hiddenRetired.map(pid => `<input type="hidden" data-p="${pid}" data-k="b" value="${esc(r2(vals[pid]))}">${extra[pid] && extra[pid].cost !== '' && extra[pid].cost != null ? `<input type="hidden" data-p="${pid}" data-k="cost" value="${esc(extra[pid].cost)}">` : ''}${extra[pid] && extra[pid].paid !== '' && extra[pid].paid != null ? `<input type="hidden" data-p="${pid}" data-k="paid" value="${esc(extra[pid].paid)}">` : ''}`).join('')}
+      <td class="num"><input data-p="${p.id}" data-k="b" inputmode="decimal" value="${vals[p.id] ? esc(r2(vals[p.id])) : ''}" aria-label="${esc(p.display_name)} boxes"></td></tr>`).join('')).join('')}
+    ${hiddenRetired.map(pid => `<input type="hidden" data-p="${pid}" data-k="b" value="${esc(r2(vals[pid]))}">`).join('')}
     </tbody></table>
     ${d ? `<p style="margin-top:24px"><button class="big danger" id="dl-del">Delete this delivery</button></p>` : ''}
     <p><button class="big alt" data-h="${editBackHash}">${editBackLabel}</button></p>
@@ -1286,19 +1295,18 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
     const m = {}; let bad = null;
     $app.querySelectorAll('.grid input').forEach(el => {
       const n = numVal(el); if (isNaN(n)) { bad = bad || el; return; }
-      m[el.dataset.p] = m[el.dataset.p] || { b: 0, cost: '', paid: '' };
-      if (el.dataset.k === 'b') m[el.dataset.p].b = n; else if ((el.value || '').trim() !== '') m[el.dataset.p][el.dataset.k] = n;
+      m[el.dataset.p] = m[el.dataset.p] || { b: 0 };
+      if (el.dataset.k === 'b') m[el.dataset.p].b = n;
     });
-    const lines = Object.keys(m).filter(pid => m[pid].b > 0).map(pid => ({ product_id: +pid, boxes: r2(m[pid].b), cost: m[pid].cost, paid: m[pid].paid }));
-    const orphan = Object.keys(m).filter(pid => !(m[pid].b > 0) && (m[pid].cost !== '' || m[pid].paid !== ''));
-    return { lines, bad, orphan };
+    const lines = Object.keys(m).filter(pid => m[pid].b > 0).map(pid => ({ product_id: +pid, boxes: r2(m[pid].b) }));
+    return { lines, bad };
   };
   const upd = () => { const { lines } = readLines(); document.getElementById('dl-tot').innerHTML = `<b>${f2(lines.reduce((a, l) => a + l.boxes, 0))}</b> boxes`; };
   $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
   watchUnsaved('delivery');
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('dl-save').onclick = async () => {
-    const { lines, bad, orphan } = readLines();
+    const { lines, bad } = readLines();
     if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
     const dt = document.getElementById('dl-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
@@ -1306,14 +1314,13 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
     const srcText = document.getElementById('dl-src').value.trim();
     if (/^main(\s+(storage|depot|depot storage))?$/i.test(srcText)) return toast('Main is our local storage, not a source. Leave the source blank, or type where it really came from (for example Edmonton).');
     if (!lines.length) return toast('Type boxes for at least one product.');
-    if (orphan.length) return toast('A cost or paid amount is typed on a product with no boxes.');
     if (d && !confirm(`Replace this delivery (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
     if (!d) { const dup = sameDayAt(dt).find(x => x.total === r2(lines.reduce((a, l) => a + l.boxes, 0))); if (dup && !confirm(`A delivery of ${f2(dup.total)} boxes is already saved on ${nice(dt)}. Save this one as well?`)) return; }
     // The notes field was removed from the edit form (Walker, Dec 7 2026, t1967u): keep the stored note exactly as it is.
     const head = { date: dt, location_id: null, sourceNote: srcText, note: d ? (d.lines[0].rawNote ?? d.note ?? '') : '' };
     // keep each product line's original source (seed / app / delivery) and stored location when editing (t1966u: never change stored locations)
     // A product added while editing takes the delivery's own source, so a backfilled delivery keeps its backfill marker (source + group).
-    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) { l.source = o.source; l.location_id = o.location_id ?? null; } else if (d) { l.source = d.lines[0].source; l.location_id = d.lines[0].location_id ?? null; } });
+    lines.forEach(l => { const o = d && d.lines.find(x => x.product_id === l.product_id); if (o) { l.source = o.source; l.location_id = o.location_id ?? null; keepStoredDeliveryMoney(l, o); } else if (d) { l.source = d.lines[0].source; l.location_id = d.lines[0].location_id ?? null; } });
     try {
       document.getElementById('dl-save').disabled = true;
       await saveDelivery(head, lines, d ? d.lines : []);
@@ -1379,7 +1386,7 @@ function parseDeliveryDate(s) {
   if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
   return null;
 }
-const IMPORT_COLS = { date: ['date'], product: ['product', 'item'], boxes: ['boxes', 'quantity', 'qty'], location: ['location', 'place'], note: ['note', 'notes'], source: ['source', 'source note'], cost: ['cost'], paid: ['paid', 'amount paid', 'paid amount'] };
+const IMPORT_COLS = { date: ['date'], product: ['product', 'item'], boxes: ['boxes', 'quantity', 'qty'], location: ['location', 'place'], note: ['note', 'notes'], source: ['source', 'source note'], }
 function mapHeader(cells) {
   const map = {};
   cells.forEach((c, i) => {
@@ -1392,17 +1399,16 @@ function validateImport(text) {
   const raw = parseDelimited(text);
   if (!raw.length) return { rows: [], errors: ['Nothing pasted.'] };
   let map = mapHeader(raw[0]); let body = raw;
-  if (map) body = raw.slice(1); else map = { date: 0, product: 1, boxes: 2, note: 3, cost: 4, paid: 5 };   // no header: new order without location (t1966u)
+  if (map) body = raw.slice(1); else map = { date: 0, product: 1, boxes: 2, note: 3 };   // no header: new order without location (t1966u)
   const out = []; const errors = [];
   body.forEach((cells, idx) => {
     const get = k => (k in map && cells[map[k]] !== undefined) ? String(cells[map[k]]).trim() : '';
     const line = idx + (body === raw ? 1 : 2);
-    const r = { line, dateText: get('date'), productText: get('product'), boxesText: get('boxes'), locationText: get('location'), note: get('note'), sourceNote: get('source'), costText: get('cost').replace(/[$,]/g, ''), paidText: get('paid').replace(/[$,]/g, ''), problems: [] };
+    const r = { line, dateText: get('date'), productText: get('product'), boxesText: get('boxes'), locationText: get('location'), note: get('note'), sourceNote: get('source'), problems: [] };
     r.date = parseDeliveryDate(r.dateText); if (!r.date) r.problems.push(`bad date "${r.dateText}"`);
     const p = findProduct(r.productText); if (p) r.product_id = p.id; else r.problems.push(`unknown product "${r.productText}"`);
     const b = Number(r.boxesText); if (r.boxesText === '' || !isFinite(b) || b <= 0) r.problems.push(`bad boxes "${r.boxesText}"`); else r.boxes = r2(b);
     r.location_id = null;   // deliveries have no location (t1966u); a location column in the paste is ignored
-    for (const k of ['cost', 'paid']) { const v = r[k + 'Text']; if (v !== '') { const n = Number(v); if (!isFinite(n) || n < 0) r.problems.push(`bad ${k} "${v}"`); else r[k] = r2(n); } else r[k] = ''; }
     if (r.problems.length) errors.push(`Line ${line}: ${r.problems.join(', ')}`);
     out.push(r);
   });
@@ -1411,8 +1417,8 @@ function validateImport(text) {
 async function viewDeliveryImport() {
   setHead('Delivery History');
   $app.innerHTML = `<h2>Paste / CSV import</h2>
-    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, note, cost, paid (a header row is optional; add a "source" column for where it came from, such as Edmonton, or leave it out; an old "location" column is ignored). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
-    <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,note,cost,paid&#10;2026-11-15,CO,20,,,"></textarea>
+    <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, note (a header row is optional; add a "source" column for where it came from, such as Edmonton, or leave it out; an old "location" column is ignored). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
+    <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,note&#10;2026-11-15,CO,20,"></textarea>
     <p><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></p>
     <button class="big alt" id="imp-preview">Preview</button>
     <div id="imp-out"></div>
@@ -1429,9 +1435,9 @@ async function viewDeliveryImport() {
     document.getElementById('imp-out').innerHTML = `
       ${errors.length ? `<div class="card err"><b>${errors.length} line(s) with problems. Fix them and preview again. Nothing will be saved.</b><br>${errors.map(esc).join('<br>')}</div>` : ''}
       ${already.length ? `<div class="card err"><b>Already in the app on: ${already.map(d => esc(nice(d)) + ' (' + f2(existingDates[d]) + ' boxes)').join(', ')}.</b> Saving adds these as extra deliveries. Remove those lines if they are the same delivery.</div>` : ''}
-      <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Line</th><th>Date</th><th>Product</th><th>Boxes</th><th>Source</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
-      ${rows.map(r => `<tr${r.problems.length ? ' class="bad"' : ''}><td>${r.line}</td><td>${esc(r.date || r.dateText)}</td><td>${esc(r.product_id ? productName(r.product_id) : r.productText)}</td><td class="num">${r.boxes !== undefined ? f2(r.boxes) : esc(r.boxesText)}</td><td>${esc(r.sourceNote)}</td><td class="num">${r.cost !== '' ? money(r.cost) : ''}</td><td class="num">${r.paid !== '' ? money(r.paid) : ''}</td></tr>`).join('')}
-      <tr class="total"><td colspan="3">Good lines: ${ok.length}</td><td class="num">${f2(total)}</td><td colspan="3"></td></tr>
+      <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Line</th><th>Date</th><th>Product</th><th>Boxes</th><th>Source</th></tr></thead><tbody>
+      ${rows.map(r => `<tr${r.problems.length ? ' class="bad"' : ''}><td>${r.line}</td><td>${esc(r.date || r.dateText)}</td><td>${esc(r.product_id ? productName(r.product_id) : r.productText)}</td><td class="num">${r.boxes !== undefined ? f2(r.boxes) : esc(r.boxesText)}</td><td>${esc(r.sourceNote)}</td></tr>`).join('')}
+      <tr class="total"><td colspan="3">Good lines: ${ok.length}</td><td class="num">${f2(total)}</td><td></td></tr>
       </tbody></table></div>
       ${!errors.length && ok.length ? `<button class="big" id="imp-save">Save ${ok.length} line(s) as deliveries</button>` : ''}`;
     const sv = document.getElementById('imp-save');
@@ -1445,7 +1451,7 @@ async function viewDeliveryImport() {
         let n = 0;
         for (const lines of groups.values()) {
           const h = lines[0];
-          n += await saveDelivery({ date: h.date, location_id: null, note: h.note, sourceNote: h.sourceNote }, lines.map(r => ({ product_id: r.product_id, boxes: r.boxes, cost: r.cost, paid: r.paid })), []);
+          n += await saveDelivery({ date: h.date, location_id: null, note: h.note, sourceNote: h.sourceNote }, lines.map(r => ({ product_id: r.product_id, boxes: r.boxes })), []);
         }
         toast(`Saved ${n} delivery line(s)`); go('#/deliveries');
       } catch (e) { fail(e); sv.disabled = false; }

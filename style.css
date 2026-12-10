@@ -42,7 +42,6 @@ label { display: block; font-weight: 600; margin: 10px 0 6px; }
 .big.counted { background: #a9c9ea; color: #0f2540; }
 textarea { font: inherit; padding: 8px; border: 2px solid #b8c2cc; border-radius: 8px; box-sizing: border-box; }
 input[type="date"], input[type="text"] { font: inherit; padding: 8px; border: 2px solid #b8c2cc; border-radius: 8px; max-width: 100%; box-sizing: border-box; }
-.grid input[data-k="cost"], .grid input[data-k="paid"] { width: 64px; font-size: 16px; }
 tr.bad td { background: #fdecea; }
 
 /* Retail Night End (Dec 8 2026) */
