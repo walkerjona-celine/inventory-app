@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261209d';
+const APP_VERSION = '20261209e';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -802,7 +802,7 @@ function movedByProduct(data, cycle, current) {
 // Retail boxes out = sum of the Retail Night Ends inside the cycle's dates (same window rule as the cycle list).
 // Wholesale boxes moved = overall boxes moved (from the counts) minus retail boxes out, per category.
 // Wholesale value = wholesale boxes x cost per box (category_costs, or config.js until that table exists).
-// A shareholder-price column can be added later by adding one entry to the `priceCols` list below; the rows are already per category.
+// A shareholder-price total can be added later; the per-category math is still done below.
 async function retailWholesaleHtml(cycle, qty) {
   const [rows, costs] = await Promise.all([loadNightEndRows(), loadCategoryCosts()]);
   const ret = sumNightEnds(rows.filter(r => inCycleWindow(cycle, r.business_date)));
@@ -812,16 +812,18 @@ async function retailWholesaleHtml(cycle, qty) {
     if (!f) return;
     overall[f] = (overall[f] || 0) + Number(qty[id] || 0);
   });
-  const priceCols = [{ head: 'Wholesale cost of goods', price: f => costs[f] }];   // later: { head: 'Shareholder value', price: f => shareholderCosts[f] }
-  const cells = (f, boxes) => priceCols.map(c => { const p = c.price(f); return `<td class="num">${p == null || p === '' ? '—' : money(boxes * p)}</td>`; }).join('');
-  let oT = 0, rT = 0, wT = 0; const tot = priceCols.map(() => 0); const unpriced = []; let neg = false;
-  const body = FAMILIES.map(f => {
+  // Costs are still worked out per category (overall - retail, x cost per box) behind the scenes; only the totals are shown.
+  const priceOf = f => costs[f];
+  let oT = 0, rT = 0, wT = 0;
+  const tot = [0]; const unpriced = []; let neg = false;
+  FAMILIES.forEach(f => {
     const o = r2(overall[f] || 0), r = r2(ret.cat[f] || 0), w = r2(o - r);
     oT += o; rT += r; wT += w; if (w < -0.05) neg = true;
-    priceCols.forEach((c, i) => { const p = c.price(f); if (p != null && p !== '') tot[i] += w * p; else if (w) unpriced.push(f); });
-    return `<tr><td class="name">${esc(f)}</td><td class="num">${f2(o)}</td><td class="num">${f2(r)}</td><td class="num">${f2(w)}</td>${cells(f, w)}</tr>`;
-  }).join('');
-  const totCells = tot.map(v => `<td class="num">${money(v)}</td>`).join('');
+    const p = priceOf(f);
+    if (p != null && p !== '') tot[0] += w * p; else if (Math.abs(w) >= 0.05) unpriced.push(f);   // ignore sub-0.05 rounding leftovers
+  });
+  // later: a shareholder-price total can be added here the same way, e.g. tot[1] += w * shareholderPriceOf(f)
+  const unpricedNames = [...new Set(unpriced)];
   const open = cycle.open ? ' so far' : '';
   return `<h3>Retail and wholesale${open}</h3>
     <div class="card">
@@ -832,12 +834,8 @@ async function retailWholesaleHtml(cycle, qty) {
       <div class="row"><span>Wholesale cost of goods${open}</span><b>${money(tot[0])}</b></div>
       <div class="row"><span>Total cost of goods${open}</span><b>${money(r2(Number(ret.cost) + tot[0]))}</b></div>
     </div>
-    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Category</th><th>Overall</th><th>Retail</th><th>Wholesale</th>${priceCols.map(c => `<th>${esc(c.head)}</th>`).join('')}</tr></thead><tbody>
-    ${body}
-    <tr class="total"><td>Total</td><td class="num">${f2(oT)}</td><td class="num">${f2(rT)}</td><td class="num">${f2(wT)}</td>${totCells}</tr>
-    </tbody></table></div>
     <p class="muted">Wholesale = overall boxes moved \u2212 retail boxes out. Retail is from ${ret.days} Night End${ret.days === 1 ? '' : 's'} in this cycle${cycle.open ? ' (through the latest one saved)' : ''}.
-    Cost per box: ${FAMILIES.filter(f => costs[f] != null).map(f => f + ' ' + money(costs[f])).join(', ')}.${[...new Set(unpriced)].length ? ' ' + [...new Set(unpriced)].join(', ') + ' has no price yet, so its boxes show without a value and are left out of the value total.' : ''}${neg ? ' A negative wholesale figure means more retail boxes were posted than the counts show moving in that category; worth checking the counts or posts.' : ''}</p>`;
+    ${unpricedNames.length ? unpricedNames.join(', ') + ' has no price yet, so its boxes are left out of the wholesale cost of goods. ' : ''}${neg ? 'A negative wholesale figure means more retail boxes were posted than the counts show moving; worth checking the counts or posts.' : ''}</p>`;
 }
 
 async function viewMoved(start) {
