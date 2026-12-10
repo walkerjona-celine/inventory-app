@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210c';
+const APP_VERSION = '20261210d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -115,6 +115,7 @@ async function viewInventoryMenu() {
     <button class="big alt" data-h="#/moved">Boxes Moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
     <button class="big alt" data-h="#/deliveries">Delivery History</button>
+    <button class="big alt" data-h="#/trades">Trades</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
     <button class="big alt" data-h="#/password">Change Password</button>`;
@@ -454,7 +455,7 @@ async function viewSummary(date, sub) {
   lines.filter(l => l.count_date === date).forEach(l => { counted[l.product_id] = counted[l.product_id] || {}; counted[l.product_id][l.location_id] = (counted[l.product_id][l.location_id] || 0) + +l.decimal_boxes; });
   if (prev) {
     lines.filter(l => l.count_date === prev).forEach(l => prevBy[l.product_id] = (prevBy[l.product_id] || 0) + +l.decimal_boxes);
-    moves.filter(m => m.move_date >= prev && m.move_date < date).forEach(m => { mv[m.product_id] = (mv[m.product_id] || 0) + +m.stock_delta; mvTot += +m.stock_delta; if (+m.stock_delta > 0) mvIn += +m.stock_delta; else mvOut += +m.stock_delta; });
+    moves.filter(m => m.move_date >= prev && m.move_date < date).forEach(m => { mv[m.product_id] = (mv[m.product_id] || 0) + +m.stock_delta; mvTot += +m.stock_delta; if (TRADE_TYPES.includes(m.move_type)) return; if (+m.stock_delta > 0) mvIn += +m.stock_delta; else mvOut += +m.stock_delta; });   // trades move stock but are neither in nor out (Dec 10 2026)
   }
   const locTot = {}; let total = 0;
   for (const pid in counted) for (const lid in counted[pid]) { locTot[lid] = (locTot[lid] || 0) + counted[pid][lid]; total += counted[pid][lid]; }
@@ -510,9 +511,10 @@ async function viewCurrent() {
   setHead('Current Box Count');
   let rows = [], comp = [], now = null;
   let estimatesOk = true;
+  let tradeNote = '';
   try {
     [rows, comp, now] = await Promise.all([
-      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date').order('est_date')),
+      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date, updated_at').order('est_date')),
       q(sb.from('complete_count_dates').select('count_date')),
       q(sb.from('current_expected').select('*')).then(r => r[0] || null).catch(() => null),   // same source as the former Home "Expected on hand now" card
     ]);
@@ -530,11 +532,14 @@ async function viewCurrent() {
   if (dates.length) {
     const date = dates[0];
     cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
+    // Trades entered in the app after this snapshot was written feed the estimate right away (Dec 10 2026).
+    tradeNote = await applyPendingTrades(qty, cycle.filter(r => r.est_date === date), latestCount);
     const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
     // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
     basisLine = now && now.last_count_date
       ? `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(now.stock_in_since)} \u00b7 out ${f2(now.out_since)}`
       : await lastFullCountLine(latestCount);
+    basisLine = await tradeAdjustedBasis(basisLine, now, latestCount);
   } else if (latestCount) {
     const lines = await q(sb.from('count_line_boxes').select('product_id, decimal_boxes').eq('count_date', latestCount));
     lines.forEach(r => { qty[r.product_id] = Number(r.decimal_boxes); });
@@ -559,6 +564,7 @@ async function viewCurrent() {
       <div class="muted">Estimated on hand</div>
       <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
       <div class="muted">${esc(basisLine)}</div>
+      ${tradeNote ? `<div class="muted">${esc(tradeNote)}</div>` : ''}
     </div>
     <table class="grid plain"><thead><tr><th>Product</th><th>Boxes</th></tr></thead><tbody>
     ${body}
@@ -592,6 +598,10 @@ async function viewValue() {
   if (latestEst) {
     date = latestEst.est_date;
     const lines = await q(sb.from('daily_estimates').select('product_id, estimate_boxes').eq('est_date', date));
+    const vq = {}; const vrows = await q(sb.from('daily_estimates').select('product_id, estimate_boxes, updated_at').eq('est_date', date));
+    vrows.forEach(r => { vq[r.product_id] = Number(r.estimate_boxes); });
+    try { const lc = await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1)); await applyPendingTrades(vq, vrows, (lc[0] || {}).count_date || ''); } catch (e) { console.warn('trades', e); }
+    Object.keys(vq).forEach(pid => { const l = lines.find(x => String(x.product_id) === String(pid)); if (l) l.estimate_boxes = vq[pid]; else lines.push({ product_id: +pid, estimate_boxes: vq[pid] }); });
     lines.forEach(r => {
       const f = (productById(r.product_id) || {}).family;
       if (!f) return;
@@ -929,14 +939,15 @@ async function viewDays(date) {
   setHead("Daily Estimates");
   const byDay = {};
   rows.forEach(m => {
-    byDay[m.move_date] = byDay[m.move_date] || { r: 0, w: 0 };
-    if (DAY_RETAIL_TYPES.includes(m.move_type)) byDay[m.move_date].r += +m.quantity_boxes;
+    byDay[m.move_date] = byDay[m.move_date] || { r: 0, w: 0, t: 0 };
+    if (m.move_type === 'trade_in' || m.move_type === 'trade_out') byDay[m.move_date].t += 1;
+    else if (DAY_RETAIL_TYPES.includes(m.move_type)) byDay[m.move_date].r += +m.quantity_boxes;
     else if (DAY_WHOLESALE_TYPES.includes(m.move_type)) byDay[m.move_date].w += +m.quantity_boxes;
   });
   const days = Object.keys(byDay).sort().reverse();
   $app.innerHTML = `<h2>Daily Estimates</h2>
     <p class="muted">Days since the ${latest ? esc(monDay(latest)) : 'latest'} count, newest first. Tap a day.</p>
-    ${days.map(d => `<button class="big alt" data-h="#/days/${d}">${esc(nice(d))}<small>Retail ${f2(byDay[d].r)} &middot; Wholesale ${f2(byDay[d].w)} &middot; Total ${f2(byDay[d].r + byDay[d].w)} boxes</small></button>`).join('')
+    ${days.map(d => `<button class="big alt" data-h="#/days/${d}">${esc(nice(d))}<small>Retail ${f2(byDay[d].r)} &middot; Wholesale ${f2(byDay[d].w)} &middot; Total ${f2(byDay[d].r + byDay[d].w)} boxes${byDay[d].t ? ' &middot; Trades ' + byDay[d].t + ' line' + (byDay[d].t === 1 ? '' : 's') : ''}</small></button>`).join('')
       || `<p class="card">No daily estimates yet since the ${latest ? esc(monDay(latest)) : 'latest'} count.</p>`}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
@@ -948,9 +959,11 @@ async function viewDayDetail(date, latest, rows, customers) {
     return;
   }
   const day = rows.filter(m => m.move_date === date);
-  const ret = {}, wh = {}; const custs = {};
+  const ret = {}, wh = {}, trd = {}; const custs = {};
   day.forEach(m => {
-    if (DAY_RETAIL_TYPES.includes(m.move_type)) addQty(ret, m.product_id, m.quantity_boxes);
+    if (m.move_type === 'trade_in') addQty(trd, m.product_id, m.quantity_boxes);
+    else if (m.move_type === 'trade_out') addQty(trd, m.product_id, -m.quantity_boxes);
+    else if (DAY_RETAIL_TYPES.includes(m.move_type)) addQty(ret, m.product_id, m.quantity_boxes);
     else if (DAY_WHOLESALE_TYPES.includes(m.move_type)) {
       addQty(wh, m.product_id, m.quantity_boxes);
       const n = custName(customers, m.customer_id);
@@ -964,12 +977,14 @@ async function viewDayDetail(date, latest, rows, customers) {
   const body = groups.map(g => {
     const gR = r2(g.items.reduce((a, p) => a + (ret[p.id] || 0), 0));
     const gW = r2(g.items.reduce((a, p) => a + (wh[p.id] || 0), 0));
-    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(gR)}</td><td class="num">${f2(gW)}</td><td class="num">${f2(gR + gW)}</td></tr>` +
+    const gT = r2(g.items.reduce((a, p) => a + (trd[p.id] || 0), 0));
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(gR)}</td><td class="num">${f2(gW)}</td><td class="num">${f2(gR + gW)}</td><td class="num">${r2(gT) ? sgn(gT) : ''}</td></tr>` +
       g.items.map(p => {
-        const r = r2(ret[p.id] || 0), w = r2(wh[p.id] || 0);
-        return `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${r ? f2(r) : ''}</td><td class="num">${w ? f2(w) : ''}</td><td class="num"><b>${r2(r + w) ? f2(r + w) : ''}</b></td></tr>`;
+        const r = r2(ret[p.id] || 0), w = r2(wh[p.id] || 0), t = r2(trd[p.id] || 0);
+        return `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${r ? f2(r) : ''}</td><td class="num">${w ? f2(w) : ''}</td><td class="num"><b>${r2(r + w) ? f2(r + w) : ''}</b></td><td class="num">${t ? sgn(t) : ''}</td></tr>`;
       }).join('');
   }).join('');
+  const tT = r2(Object.values(trd).reduce((a, n) => a + Number(n || 0), 0));   // net of all trade lines (usually 0.00)
   tR = r2(tR); tW = r2(tW);
   const names = Object.keys(custs).sort();
   $app.innerHTML = `
@@ -978,10 +993,11 @@ async function viewDayDetail(date, latest, rows, customers) {
       <div style="font-size:30px;font-weight:700">${f2(tR + tW)} boxes</div>
       <div class="muted">Retail ${f2(tR)} &middot; Wholesale ${f2(tW)}</div>
     </div>
-    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th><th>Retail</th><th>Wholesale</th><th>Total</th></tr></thead><tbody>
+    <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th><th>Retail</th><th>Wholesale</th><th>Total</th><th>Trades</th></tr></thead><tbody>
     ${body}
-    <tr class="total"><td>Total</td><td class="num">${f2(tR)}</td><td class="num">${f2(tW)}</td><td class="num">${f2(tR + tW)}</td></tr>
+    <tr class="total"><td>Total</td><td class="num">${f2(tR)}</td><td class="num">${f2(tW)}</td><td class="num">${f2(tR + tW)}</td><td class="num">${r2(tT) ? sgn(tT) : ''}</td></tr>
     </tbody></table></div>
+    <p class="muted">Trades: boxes that went out (minus) and came in (plus) in swaps with customers. They are not sales or deliveries, so Retail, Wholesale and Total are unchanged; they still move the current count.</p>
     <h3>Wholesale customers</h3>
     <div class="card">${names.map(n => `<div class="row"><span>${esc(n)}</span><b>${f2(custs[n])}</b></div>`).join('') || '<p class="muted">No wholesale that day.</p>'}</div>
     <p><button class="big alt" data-h="#/days">All days</button></p>`;
@@ -1037,6 +1053,124 @@ function viewPassword() {
     document.getElementById('new-password').value = '';
     document.getElementById('confirm-password').value = '';
     msg.textContent = 'Password saved';
+  };
+}
+
+
+// ---------- Trades (Walker, Dec 10 2026) ----------
+// A trade swaps boxes with a customer: some products go OUT (minus), others come IN (plus). Stored as movements rows of type
+// trade_out / trade_in (source 'app', customer set, stock_delta signed). Not a sale, not a delivery: the Boxes Out, Retail Night End and
+// delivery pages never count them, but the nightly estimate and Current Box Count do. Trades entered in the app after the last
+// nightly snapshot are added on top of the snapshot on the Current Box Count page until the next nightly run rewrites it.
+const TRADE_TYPES = ['trade_in', 'trade_out'];
+async function loadTradeRows() {
+  return q(sb.from('movements').select('id, move_date, product_id, move_type, quantity_boxes, stock_delta, customer_id, note, source, created_at')
+    .in('move_type', TRADE_TYPES).order('move_date', { ascending: false }).order('id'));
+}
+// Add trades the snapshot does not hold yet (created after the snapshot rows were last written) to qty. Returns a short note or ''.
+async function applyPendingTrades(qty, snapRows, latestCount) {
+  if (!snapRows.length || !latestCount) return '';
+  const snapAt = Math.max(...snapRows.map(r => Date.parse(r.updated_at || r.created_at || 0) || 0));
+  if (!snapAt) return '';
+  const rows = (await loadTradeRows()).filter(t => t.source === 'app' && t.move_date >= latestCount && Date.parse(t.created_at) > snapAt);
+  if (!rows.length) return '';
+  rows.forEach(t => { qty[t.product_id] = r2((qty[t.product_id] || 0) + Number(t.stock_delta)); });
+  return `Includes ${rows.length} trade line${rows.length === 1 ? '' : 's'} entered since the last nightly update.`;
+}
+// current_expected counts trade rows as stock in / out. Trades are neither, so take them out of the in / out figures and show them apart.
+async function tradeAdjustedBasis(line, now, latestCount) {
+  try {
+    const t = (await loadTradeRows()).filter(x => x.move_date >= latestCount);
+    if (!t.length) return line;
+    const tin = r2(t.filter(x => x.move_type === 'trade_in').reduce((a, x) => a + Number(x.quantity_boxes), 0));
+    const tout = r2(t.filter(x => x.move_type === 'trade_out').reduce((a, x) => a + Number(x.quantity_boxes), 0));
+    return `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(Number(now.stock_in_since) - tin)} \u00b7 out ${f2(Number(now.out_since) + tout)} \u00b7 trades +${f2(tin)} / -${f2(tout)}`;
+  } catch (e) { console.warn('trades', e); return line; }
+}
+function groupTrades(rows, customers) {
+  const m = new Map();
+  rows.forEach(r => {
+    const k = [r.move_date, r.customer_id || '', String(r.created_at || '').slice(0, 19)].join('|');
+    if (!m.has(k)) m.set(k, { key: k, date: r.move_date, customer: (customers.find(c => c.id == r.customer_id) || {}).display_name || '', source: r.source, note: r.note, out: [], inn: [], ids: [] });
+    const g = m.get(k); g.ids.push(r.id);
+    (r.move_type === 'trade_out' ? g.out : g.inn).push({ product_id: r.product_id, boxes: Number(r.quantity_boxes) });
+  });
+  return [...m.values()];
+}
+const tradeText = l => l.map(x => `${r2(x.boxes)} ${productName(x.product_id)}`).join(', ');
+async function viewTrades(sub) {
+  if (sub === 'new') return viewTradeNew();
+  setHead('Trades');
+  const [rows, customers] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name'))]);
+  const groups = groupTrades(rows, customers);
+  $app.innerHTML = `<h2>Trades</h2>
+    <p class="muted">A trade swaps boxes with a customer: some go out, others come in. It is not a sale and not a delivery.</p>
+    <p><button class="big" data-h="#/trades/new">New Trade</button></p>
+    ${groups.map(g => `<div class="card"><div class="muted">${esc(nice(g.date))}${g.customer ? ' &middot; ' + esc(g.customer) : ''}</div>
+      <div class="row"><span>Out</span><b>${esc(tradeText(g.out) || '-')}</b></div>
+      <div class="row"><span>In</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
+      ${g.note && !/^.+ trade .+ for /.test(g.note) ? `<div class="muted">${esc(g.note)}</div>` : ''}
+      ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">No trades yet.</p>'}`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Delete this trade? If the nightly update already counted it, tell Celine so the estimate is redone.')) return;
+    try { await q(sb.from('movements').delete().in('id', b.dataset.del.split(',').map(Number)).in('move_type', TRADE_TYPES)); toast('Trade deleted'); viewTrades(); } catch (e) { fail(e); }
+  });
+}
+async function viewTradeNew() {
+  setHead('Trades');
+  const customers = await q(sb.from('customers').select('id, display_name').order('display_name'));
+  $app.innerHTML = `<h2>New Trade</h2>
+    <p class="muted">Date of the trade (today or any past date)</p>
+    <input type="date" id="tr-date" value="${today()}" max="${today()}">
+    <p class="muted">Customer</p>
+    <p><select id="tr-cust"><option value="">Choose customer</option>${customers.map(c => `<option value="${c.id}">${esc(c.display_name)}</option>`).join('')}<option value="other">Someone else (say who below)</option></select></p>
+    <p class="muted">Boxes per product. Out = boxes we gave. In = boxes we got back.</p>
+    <table class="grid"><thead><tr><th>Product</th><th>Out</th><th>In</th></tr></thead><tbody>
+    ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="3">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
+      <td class="name">${esc(p.display_name)}</td>
+      <td class="num"><input data-p="${p.id}" data-k="out" inputmode="decimal" aria-label="${esc(p.display_name)} out"></td>
+      <td class="num"><input data-p="${p.id}" data-k="in" inputmode="decimal" aria-label="${esc(p.display_name)} in"></td></tr>`).join('')).join('')}
+    </tbody></table>
+    <p class="muted">Optional note (who, why)</p>
+    <p><input type="text" id="note" placeholder="Optional"></p>
+    <p><button class="big alt" data-h="#/trades">Back to Trades</button></p>
+    <div style="height:90px"></div>
+    <div class="savebar"><div class="tot" id="tr-tot"></div><button id="tr-save">Save trade</button></div>`;
+  const read = () => {
+    const out = {}, inn = {}; let bad = null;
+    $app.querySelectorAll('.grid input').forEach(el => {
+      const n = numVal(el); if (isNaN(n)) { bad = bad || el; return; }
+      if (n > 0) (el.dataset.k === 'out' ? out : inn)[el.dataset.p] = r2(n);
+    });
+    return { out, inn, bad };
+  };
+  const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Out <b>${f2(o)}</b> &middot; In <b>${f2(i)}</b>`; };
+  $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
+  watchUnsaved('trade');
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('tr-save').onclick = async () => {
+    const { out, inn, bad } = read();
+    if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
+    const dt = document.getElementById('tr-date').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
+    if (dt > today()) return toast('A trade cannot be dated in the future.');
+    const cv = document.getElementById('tr-cust').value;
+    if (!cv) return toast('Choose the customer.');
+    const extra = document.getElementById('note').value.trim();
+    if (cv === 'other' && !extra) return toast('Say who the trade was with in the note.');
+    if (!Object.keys(out).length && !Object.keys(inn).length) return toast('Type boxes for at least one product.');
+    if (Object.keys(out).some(pid => inn[pid])) return toast('The same product cannot be both out and in.');
+    const cust = customers.find(c => String(c.id) === cv);
+    const name = cust ? cust.display_name : 'Other';
+    const txt = o => Object.keys(o).map(pid => `${o[pid]} ${productName(+pid)}`).join(', ') || 'nothing';
+    const note = `${name} trade ${txt(out)} for ${txt(inn)}` + (extra ? '. ' + extra : '');
+    if (!confirm(`Save this trade on ${nice(dt)}? Out: ${txt(out)}. In: ${txt(inn)}.`)) return;
+    const base = { move_date: dt, source: 'app', customer_id: cust ? cust.id : null, note };
+    const rows = Object.keys(out).map(pid => ({ ...base, product_id: +pid, move_type: 'trade_out', quantity_boxes: out[pid], stock_delta: -out[pid] }))
+      .concat(Object.keys(inn).map(pid => ({ ...base, product_id: +pid, move_type: 'trade_in', quantity_boxes: inn[pid], stock_delta: inn[pid] })));
+    try { document.getElementById('tr-save').disabled = true; await q(sb.from('movements').insert(rows)); toast('Trade saved'); leaveGuard = null; go('#/trades'); }
+    catch (e) { fail(e); document.getElementById('tr-save').disabled = false; }
   };
 }
 
@@ -1531,6 +1665,7 @@ async function route() {
     else if (page === 'past' || page === 'pastcount') { location.replace(location.pathname + location.search + '#/summary' + (page === 'pastcount' && a ? '/' + a : '')); return; }   // Past Entries merged into Count Summary (Dec 7 2026)
     else if (page === 'days') await viewDays(a);
     else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
+    else if (page === 'trades') await viewTrades(a);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
