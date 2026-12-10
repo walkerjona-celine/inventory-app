@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210d';
+const APP_VERSION = '20261210e';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1484,6 +1484,9 @@ const PRODUCT_ALIASES = {
 function findProduct(name) {
   const n = normName(name); if (!n) return null;
   const all = S.products;   // retired products are never matched by the paste/CSV import (Dec 10 2026)
+  // Dec 10 2026: new product code CS_REAL (display "CS R") sits before CS_R "CS R (25 pac)". The plain text "CS R"
+  // still means the 25 pac; only the exact code CS_REAL picks the new product. Change only if Lee says so.
+  if (n === 'cs r') { const pac = all.find(x => x.code === 'CS_R'); if (pac) return pac; }
   let p = all.find(x => normName(x.display_name) === n) || all.find(x => normName(x.code) === n);
   if (!p) { const aliasKey = Object.keys(PRODUCT_ALIASES).find(k => normName(k) === n); if (aliasKey) p = all.find(x => x.display_name === PRODUCT_ALIASES[aliasKey]); }
   return p || null;

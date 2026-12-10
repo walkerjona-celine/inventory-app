@@ -118,6 +118,12 @@ def resolve(products):
         by[norm(p['code'])] = p; by[norm(p['display_name'])] = p
     for old, new in PRODUCT_ALIASES.items():
         if norm(new) in by and norm(old) not in by: by[norm(old)] = by[norm(new)]
+    # Dec 10 2026: a second product, code CS_REAL, display "CS R", sits right before CS_R "CS R (25 pac)".
+    # The plain text "CS R" (and the code CS_R) keeps meaning the 25 pac, as before. Only the exact new code
+    # CS_REAL maps to the new product. Without this, the new row's display name would take over "cs r"
+    # depending on list order. Change only if Lee says so.
+    pac = next((p for p in products if p['code'] == 'CS_R'), None)
+    if pac is not None: by[norm('CS R')] = pac
     return by
 
 def plan_rows(date, o, products, customers):
