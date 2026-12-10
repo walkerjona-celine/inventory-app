@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210g';
+const APP_VERSION = '20261210h';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -335,7 +335,7 @@ function dateChips(cur, extra = []) {
 // deleted. Counts, reloads/restocks (restock_in, any date) and the estimates dated on/after the count are never touched.
 // The delete trigger copies each removed row into audit_log. Old daily_estimates rows cannot be deleted from the app
 // (only the nightly import's secret key can); the app already ignores them and the next nightly run clears them.
-const DAILY_OUT_TYPES = ['retail_out', 'wholesale_out', 'promo_out', 'trade_in', 'trade_out'];
+const DAILY_OUT_TYPES = ['retail_out', 'wholesale_out', 'promo_out'];   // trades are kept as a record; they are ignored in figures from the latest full count on (Dec 10 2026)
 async function clearFinishedCycles(savedDate) {
   try {
     const comp = await q(sb.from('complete_count_dates').select('count_date'));
@@ -533,7 +533,7 @@ async function viewCurrent() {
     const date = dates[0];
     cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
     // Deliveries and app trades saved, edited or deleted after this snapshot was written feed the estimate right away (Dec 10 2026).
-    tradeNote = pendingNote(await applyPending(qty, cycle.filter(r => r.est_date === date)));
+    tradeNote = pendingNote(await applyPending(qty, cycle.filter(r => r.est_date === date), latestCount));
     const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
     // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
     basisLine = now && now.last_count_date
@@ -543,6 +543,8 @@ async function viewCurrent() {
   } else if (latestCount) {
     const lines = await q(sb.from('count_line_boxes').select('product_id, decimal_boxes').eq('count_date', latestCount));
     lines.forEach(r => { qty[r.product_id] = Number(r.decimal_boxes); });
+    // Newer full count than the newest snapshot: deliveries and trades dated on/after the count (counts are mornings) are added on top.
+    tradeNote = pendingNote(await applyPending(qty, [], latestCount));
     // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
     basisLine = now && now.last_count_date
       ? `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(now.stock_in_since)} \u00b7 out ${f2(now.out_since)}`
@@ -600,7 +602,17 @@ async function viewValue() {
     const lines = await q(sb.from('daily_estimates').select('product_id, estimate_boxes').eq('est_date', date));
     const vq = {}; const vrows = await q(sb.from('daily_estimates').select('est_date, basis_count_date, product_id, estimate_boxes, updated_at').eq('est_date', date));
     vrows.forEach(r => { vq[r.product_id] = Number(r.estimate_boxes); });
-    await applyPending(vq, vrows);
+    const vLatest = ((await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1)))[0] || {}).count_date || '';
+    let vStale = false;
+    if (vLatest && date < vLatest) {
+      vStale = true;
+      // A newer full count exists than the newest snapshot (saved before the nightly run): start from that count, plus deliveries/trades after it.
+      date = vLatest; lines.length = 0;
+      (await q(sb.from('count_line_boxes').select('product_id, decimal_boxes').eq('count_date', vLatest))).forEach(l => { const x = lines.find(y => y.product_id === l.product_id); if (x) x.estimate_boxes = Number(x.estimate_boxes) + Number(l.decimal_boxes); else lines.push({ product_id: l.product_id, estimate_boxes: Number(l.decimal_boxes) }); });
+      Object.keys(vq).forEach(k => delete vq[k]); lines.forEach(l => { vq[l.product_id] = Number(l.estimate_boxes); });
+      basis = 'From ' + shortDate(vLatest) + ' count';
+    }
+    await applyPending(vq, vStale ? [] : vrows, vLatest);
     Object.keys(vq).forEach(pid => { const l = lines.find(x => String(x.product_id) === String(pid)); if (l) l.estimate_boxes = vq[pid]; else lines.push({ product_id: +pid, estimate_boxes: vq[pid] }); });
     lines.forEach(r => {
       const f = (productById(r.product_id) || {}).family;
@@ -608,7 +620,7 @@ async function viewValue() {
       if (!(f in byFam)) byFam[f] = 0;
       byFam[f] = r2(byFam[f] + Number(r.estimate_boxes));
     });
-    basis = 'Estimate for ' + shortDate(date);
+    if (!vStale) basis = 'Estimate for ' + shortDate(date);
   } else {
     const comp = await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1));
     if (!comp.length) { $app.innerHTML = '<p class="card">No complete count yet, so there is nothing to value.</p>'; return; }
@@ -1072,13 +1084,12 @@ function pendingKind(row) {
   return row.source === 'app' ? 'trade' : null;
 }
 // diff = { total, delivery, trade } per product id, plus { deliveryLines, tradeLines, deletedLines }
-async function loadPendingChanges(snapRows) {
+async function loadPendingChanges(snapRows, latestCount) {
   const out = { byProduct: {}, deliveryLines: 0, tradeLines: 0, deliveryBoxes: 0 };
-  if (!snapRows.length) return out;
-  const snapDate = snapRows[0].est_date;
-  const basis = snapRows[0].basis_count_date || snapDate;
-  const T = Math.max(...snapRows.map(r => tsOf(r.updated_at || r.created_at)));
-  if (!T) return out;
+  const snapDate = snapRows.length ? snapRows[0].est_date : '';
+  const basis = latestCount || (snapRows[0] || {}).basis_count_date || snapDate;
+  if (!basis) return out;
+  const T = Math.max(0, ...snapRows.map(r => tsOf(r.updated_at || r.created_at)));
   const [live, log] = await Promise.all([
     q(sb.from('movements').select('id, move_date, product_id, move_type, stock_delta, source, created_at, updated_at').in('move_type', PENDING_TYPES)),
     q(sb.from('audit_log').select('id, at, action, row_id, old_row, new_row').eq('table_name', 'movements').gt('at', new Date(T).toISOString()).order('at').order('id')),
@@ -1118,9 +1129,9 @@ async function loadPendingChanges(snapRows) {
   });
   return out;
 }
-async function applyPending(qty, snapRows) {
+async function applyPending(qty, snapRows, latestCount) {
   try {
-    const p = await loadPendingChanges(snapRows);
+    const p = await loadPendingChanges(snapRows, latestCount);
     Object.keys(p.byProduct).forEach(pid => { qty[pid] = r2((qty[pid] || 0) + p.byProduct[pid].total); });
     return p;
   } catch (e) { console.warn('pending deliveries/trades', e); return { byProduct: {}, deliveryLines: 0, tradeLines: 0, deliveryBoxes: 0 }; }
@@ -1176,8 +1187,10 @@ const tradeText = l => l.map(x => `${r2(x.boxes)} ${productName(x.product_id)}`)
 async function viewTrades(sub) {
   if (sub === 'new') return viewTradeNew();
   setHead('Trades');
-  const [rows, customers] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name'))]);
+  const [rows, customers, comp] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name')), q(sb.from('complete_count_dates').select('count_date'))]);
   const groups = groupTrades(rows, customers);
+  const latestFull = comp.map(c => c.count_date).sort().pop() || '';
+  const cleared = g => !!latestFull && g.date < latestFull;
   $app.innerHTML = `<h2>Trades</h2>
     <p class="muted">A trade swaps boxes with a customer: some go out, others come in. It is not a sale and not a delivery.</p>
     <p><button class="big" data-h="#/trades/new">New Trade</button></p>
@@ -1185,6 +1198,7 @@ async function viewTrades(sub) {
       <div class="row"><span>Out</span><b>${esc(tradeText(g.out) || '-')}</b></div>
       <div class="row"><span>In</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
       ${g.note && !/^.+ trade .+ for /.test(g.note) ? `<div class="muted">${esc(g.note)}</div>` : ''}
+      ${cleared(g) ? `<div class="muted">Cleared by the ${esc(monDay(latestFull))} full count (kept as a record, not in the current count)</div>` : ''}
       ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">No trades yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
