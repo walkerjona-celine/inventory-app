@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261209i';
+const APP_VERSION = '20261210a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -467,14 +467,14 @@ async function viewSummary(date, sub) {
   // Side-by-side table of all storages (was the Past Entries #/pastcount view), with category totals.
   const locsSorted = locsHere.slice().sort((a, b) => a.sort_order - b.sort_order);
   const isCounted = l => counts.some(c => c.count_date === date && c.location_id === l.id);
-  const body = famGroups(S.allProducts).map(g => {
+  const body = famGroups(S.products).map(g => {   // active products only; retired products are never listed (Dec 10 2026)
     const sums = locsSorted.map(l => r2(g.items.reduce((a, p) => a + ((counted[p.id] || {})[l.id] || 0), 0)));
     const gsum = r2(sums.reduce((a, n) => a + n, 0));
     return `<tr class="fam"><td>${esc(g.fam)}</td>${sums.map(n => `<td class="num">${n ? f2(n) : ''}</td>`).join('')}<td class="num">${f2(gsum)}</td></tr>` +
       g.items.map(p => {
         const c = counted[p.id] || {};
         const row = locsSorted.reduce((a, l) => a + (c[l.id] || 0), 0);
-        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td>${locsSorted.map(l => `<td class="num">${c[l.id] ? f2(c[l.id]) : ''}</td>`).join('')}<td class="num"><b>${f2(row)}</b></td></tr>`;
+        return `<tr><td class="name">${esc(p.display_name)}</td>${locsSorted.map(l => `<td class="num">${c[l.id] ? f2(c[l.id]) : ''}</td>`).join('')}<td class="num"><b>${f2(row)}</b></td></tr>`;
       }).join('');
   }).join('');
   $app.innerHTML = `
@@ -546,17 +546,14 @@ async function viewCurrent() {
     $app.innerHTML = '<p class="card">No complete count or daily estimate yet, so there is no current count to show.</p>';
     return;
   }
-  // Every active product (including zeros). Keep a retired product only if it still has boxes, so the total is not short.
-  const show = p => p.active || r2(qty[p.id] || 0);
-  const groups = famGroups(S.allProducts.filter(show));
-  let total = 0;
+  // Every active product (including zeros). Retired products are never listed (Dec 10 2026; the four retired placeholder products were deleted from the database).
+  const groups = famGroups(S.products);
   const body = groups.map(g => {
     const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
-    total += sum;
     return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
-      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
   }).join('');
-  total = r2(total);
+  total = r2(Object.values(qty).reduce((a, n) => a + Number(n || 0), 0));   // every product id with data, listed or not
   $app.innerHTML = `
     <div class="card">
       <div class="muted">Estimated on hand</div>
@@ -844,16 +841,13 @@ async function viewMoved(start) {
   const cycle = cycles.find(c => c.start === start);
   if (!cycle) return go('#/moved');
   const { qty } = movedByProduct(data, cycle, current);
-  const show = p => p.active || r2(qty[p.id] || 0);
-  const groups = famGroups(S.allProducts.filter(show));
-  let total = 0;
+  const groups = famGroups(S.products);
   const body = groups.map(g => {
     const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
-    total += sum;
     return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
-      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
   }).join('');
-  total = r2(total);
+  total = r2(Object.values(qty).reduce((a, n) => a + Number(n || 0), 0));   // every product id with data, listed or not
   const how = cycle.open
     ? 'So far: opening complete count + deliveries \u2212 the Current count figure.'
     : 'Opening complete count + deliveries \u2212 closing complete count.';
@@ -963,16 +957,17 @@ async function viewDayDetail(date, latest, rows, customers) {
       if (n) { custs[n] = custs[n] || 0; custs[n] += +m.quantity_boxes; }
     }
   });
-  const groups = famGroups(S.allProducts);
+  const groups = famGroups(S.products);   // active products only (Dec 10 2026)
   let tR = 0, tW = 0;
+  // Totals cover every product id with data, so a hidden retired product could never make the headline short.
+  new Set([...Object.keys(ret), ...Object.keys(wh)]).forEach(id => { tR += Number(ret[id] || 0); tW += Number(wh[id] || 0); });
   const body = groups.map(g => {
     const gR = r2(g.items.reduce((a, p) => a + (ret[p.id] || 0), 0));
     const gW = r2(g.items.reduce((a, p) => a + (wh[p.id] || 0), 0));
-    tR += gR; tW += gW;
     return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(gR)}</td><td class="num">${f2(gW)}</td><td class="num">${f2(gR + gW)}</td></tr>` +
       g.items.map(p => {
         const r = r2(ret[p.id] || 0), w = r2(wh[p.id] || 0);
-        return `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${r ? f2(r) : ''}</td><td class="num">${w ? f2(w) : ''}</td><td class="num"><b>${r2(r + w) ? f2(r + w) : ''}</b></td></tr>`;
+        return `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${r ? f2(r) : ''}</td><td class="num">${w ? f2(w) : ''}</td><td class="num"><b>${r2(r + w) ? f2(r + w) : ''}</b></td></tr>`;
       }).join('');
   }).join('');
   tR = r2(tR); tW = r2(tW);
@@ -1213,7 +1208,7 @@ async function viewDeliveryRead(key, from) {
   if (!d) { toast('That delivery was not found.'); return go(backHash); }
   const qty = {};
   d.lines.forEach(l => { qty[l.product_id] = (qty[l.product_id] || 0) + l.boxes; });
-  const items = S.allProducts.filter(p => r2(qty[p.id] || 0) > 0);
+  const items = S.products.filter(p => r2(qty[p.id] || 0) > 0);   // active products only (Dec 10 2026)
   // products not in the product list (shouldn't happen) still counted in the total
   const known = new Set(items.map(p => p.id));
   let total = 0;
@@ -1221,7 +1216,7 @@ async function viewDeliveryRead(key, from) {
     const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
     total += sum;
     return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
-      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
   }).join('');
   Object.keys(qty).forEach(id => { if (![...known].some(k => String(k) === String(id))) total += Number(qty[id]); });
   total = r2(total);
@@ -1266,6 +1261,8 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
   const title = d ? 'Edit delivery' : (mode === 'new' ? 'New Delivery' : 'Add a Missed Delivery');
   const sameDayAt = dt => groupDeliveries(rows).filter(x => x.date === dt);
   const sameDay = isNew ? groupDeliveries(rows).filter(x => x.date === date) : [];
+  // A retired product's line on this delivery is not shown, but is carried along (hidden) so saving never drops it (Dec 10 2026).
+  const hiddenRetired = Object.keys(vals).filter(pid => !S.products.some(p => String(p.id) === String(pid)) && r2(vals[pid]) > 0);
   $app.innerHTML = `<h2>${title}</h2>
     <p class="muted">Date it came in (today or any past date)</p>
     <input type="date" id="dl-date" value="${esc(date)}" max="${today()}">
@@ -1274,11 +1271,12 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
     <p><input type="text" id="dl-src" list="dl-src-list" value="${esc(d ? d.sourceNote : '')}" placeholder="Optional"><datalist id="dl-src-list"><option value="Edmonton"><option value="Found product"></datalist></p>
     <p class="muted">Boxes per product. Cost and amount paid are optional, per product line.</p>
     <table class="grid"><thead><tr><th>Product</th><th>Boxes</th><th>Cost</th><th>Paid</th></tr></thead><tbody>
-    ${famGroups(S.allProducts.filter(p => p.active || vals[p.id])).map(g => `<tr class="fam"><td colspan="4">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
-      <td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td>
+    ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="4">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
+      <td class="name">${esc(p.display_name)}</td>
       <td class="num"><input data-p="${p.id}" data-k="b" inputmode="decimal" value="${vals[p.id] ? esc(r2(vals[p.id])) : ''}" aria-label="${esc(p.display_name)} boxes"></td>
       <td class="num"><input data-p="${p.id}" data-k="cost" inputmode="decimal" value="${extra[p.id] && extra[p.id].cost !== '' ? esc(extra[p.id].cost) : ''}" aria-label="${esc(p.display_name)} cost"></td>
       <td class="num"><input data-p="${p.id}" data-k="paid" inputmode="decimal" value="${extra[p.id] && extra[p.id].paid !== '' ? esc(extra[p.id].paid) : ''}" aria-label="${esc(p.display_name)} paid"></td></tr>`).join('')).join('')}
+    ${hiddenRetired.map(pid => `<input type="hidden" data-p="${pid}" data-k="b" value="${esc(r2(vals[pid]))}">${extra[pid] && extra[pid].cost !== '' && extra[pid].cost != null ? `<input type="hidden" data-p="${pid}" data-k="cost" value="${esc(extra[pid].cost)}">` : ''}${extra[pid] && extra[pid].paid !== '' && extra[pid].paid != null ? `<input type="hidden" data-p="${pid}" data-k="paid" value="${esc(extra[pid].paid)}">` : ''}`).join('')}
     </tbody></table>
     ${d ? `<p style="margin-top:24px"><button class="big danger" id="dl-del">Delete this delivery</button></p>` : ''}
     <p><button class="big alt" data-h="${editBackHash}">${editBackLabel}</button></p>
@@ -1344,7 +1342,7 @@ const PRODUCT_ALIASES = {
 };
 function findProduct(name) {
   const n = normName(name); if (!n) return null;
-  const all = S.allProducts;
+  const all = S.products;   // retired products are never matched by the paste/CSV import (Dec 10 2026)
   let p = all.find(x => normName(x.display_name) === n) || all.find(x => normName(x.code) === n);
   if (!p) { const aliasKey = Object.keys(PRODUCT_ALIASES).find(k => normName(k) === n); if (aliasKey) p = all.find(x => x.display_name === PRODUCT_ALIASES[aliasKey]); }
   return p || null;
@@ -1469,14 +1467,15 @@ async function viewSinceStart() {
   const ids = new Set([...Object.keys(del), ...Object.keys(current.qty)]);
   const qty = {}, dl = {}, oh = {};
   ids.forEach(id => { dl[id] = Number(del[id] || 0); oh[id] = Number(current.qty[id] || 0); qty[id] = dl[id] - oh[id]; });
-  const groups = famGroups(S.allProducts);
+  const groups = famGroups(S.products);   // active products only (Dec 10 2026)
   let tD = 0, tO = 0;
+  // Totals cover every product id with data, so a hidden retired product could never make the headline short.
+  ids.forEach(id => { tD += Number(dl[id] || 0); tO += Number(oh[id] || 0); });
   const body = groups.map(g => {
     const gD = r2(g.items.reduce((a, p) => a + (dl[p.id] || 0), 0));
     const gO = r2(g.items.reduce((a, p) => a + (oh[p.id] || 0), 0));
-    tD += gD; tO += gO;
     return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(gD)}</td><td class="num">${f2(gO)}</td><td class="num">${f2(gD - gO)}</td></tr>` +
-      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}${p.active ? '' : ' <span class="muted">(retired)</span>'}</td><td class="num">${dl[p.id] ? f2(dl[p.id]) : ''}</td><td class="num">${oh[p.id] ? f2(oh[p.id]) : ''}</td><td class="num"><b>${r2((dl[p.id] || 0) - (oh[p.id] || 0)) ? f2((dl[p.id] || 0) - (oh[p.id] || 0)) : ''}</b></td></tr>`).join('');
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${dl[p.id] ? f2(dl[p.id]) : ''}</td><td class="num">${oh[p.id] ? f2(oh[p.id]) : ''}</td><td class="num"><b>${r2((dl[p.id] || 0) - (oh[p.id] || 0)) ? f2((dl[p.id] || 0) - (oh[p.id] || 0)) : ''}</b></td></tr>`).join('');
   }).join('');
   tD = r2(tD); tO = r2(tO);
   $app.innerHTML = `
