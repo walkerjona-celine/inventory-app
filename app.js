@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210n';
+const APP_VERSION = '20261210o';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -91,7 +91,7 @@ async function viewHome() {
   $app.innerHTML = `
     <button class="big" data-h="#/inventory">Inventory</button>
     <button class="big" data-h="#/retail">Retail Night End</button>
-    <button class="big" data-h="#/mainpay">Main Money Received</button>
+    <button class="big" data-h="#/mainpay">Main Money</button>
     <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
@@ -1303,13 +1303,13 @@ async function loadMainPayments() {
   return q(sb.from('main_payments').select('id, pay_date, amount, memo').order('pay_date', { ascending: false }).order('id'));
 }
 function mainPayNotReady() {
-  setHead('Main Money Received');
-  $app.innerHTML = `<h2>Main Money Received</h2><p class="card">This section is being set up and is not ready yet.</p>`;
+  setHead('Received');
+  $app.innerHTML = `<h2>Received</h2><p class="card">This section is being set up and is not ready yet.</p>`;
 }
 function viewMainPayMenu() {
-  setHead('Main Money Received');
+  setHead('Received');
   $app.innerHTML = `
-    <h2>Main Money Received</h2>
+    <h2>Received</h2>
     <button class="big alt" data-h="#/mainpay/new">Add a Payment</button>
     <button class="big alt" data-h="#/mainpay/history">Payment History</button>
     <button class="big alt" data-h="#/mainpay/totals">Totals</button>
@@ -1333,7 +1333,7 @@ async function viewMainPayHistory() {
     ${rows.map(r => `<div class="card"><div class="row"><span class="muted">${esc(nice(r.pay_date))}</span><b>${money(r.amount)}</b></div>
       ${r.memo ? `<div>${esc(r.memo)}</div>` : ''}
       <div class="chips"><button class="chip" data-h="#/mainpay/edit/${esc(r.id)}">Edit</button></div></div>`).join('') || '<p class="card">No payments yet.</p>'}
-    <p><button class="big alt" data-h="#/mainpay">Back to Main Money Received</button></p>`;
+    <p><button class="big alt" data-h="#/mainpay">Back to Received</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 async function viewMainPayTotals() {
@@ -1348,7 +1348,7 @@ async function viewMainPayTotals() {
       <div style="font-size:30px;font-weight:700">${money(total)}</div>
       <div class="muted">${rows.length} payment${rows.length === 1 ? '' : 's'}</div>
     </div>
-    <p><button class="big alt" data-h="#/mainpay">Back to Main Money Received</button></p>`;
+    <p><button class="big alt" data-h="#/mainpay">Back to Received</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 // Shared form for a new payment (r = null) and editing one (r = the saved row).
@@ -1364,7 +1364,7 @@ function mainPayForm(r) {
     <p><input type="text" id="mp-amt" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${editing ? esc(r2(r.amount)) : ''}"></p>
     <p class="muted">Optional memo</p>
     <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="Optional" value="${editing ? esc(r.memo || '') : ''}"></p>
-    <p><button class="big alt" data-h="${editing ? '#/mainpay/history' : '#/mainpay'}">${editing ? 'Back to Payment History' : 'Back to Main Money Received'}</button></p>
+    <p><button class="big alt" data-h="${editing ? '#/mainpay/history' : '#/mainpay'}">${editing ? 'Back to Payment History' : 'Back to Received'}</button></p>
     ${editing ? `<p style="margin-top:24px"><button class="big danger" id="mp-del">Delete payment</button></p>` : ''}
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="mp-tot"></div><button id="mp-save">${editing ? 'Save changes' : 'Save payment'}</button></div>`;
@@ -1397,7 +1397,7 @@ function mainPayForm(r) {
       leaveGuard = null; go('#/mainpay/history');
     } catch (e) {
       el('mp-save').disabled = false;
-      if (mainPayMissing(e)) toast('Main Money Received is not set up yet.'); else fail(e);
+      if (mainPayMissing(e)) toast('Received is not set up yet.'); else fail(e);
     }
   };
   if (editing) el('mp-del').onclick = async () => {
