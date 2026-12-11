@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210j';
+const APP_VERSION = '20261210k';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1221,6 +1221,12 @@ async function viewTradeNew() {
     </tbody></table>
     <p class="muted">Optional note (who, why)</p>
     <p><input type="text" id="note" placeholder="Optional"></p>
+    <div class="card calc" id="tr-calc">
+      <label for="tr-cartons">Cartons</label>
+      <input type="text" id="tr-cartons" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0">
+      <span class="calc-out" id="tr-cartons-out">= 0.00 boxes</span>
+      <div class="muted calc-hint">Calculator only, not saved. 50 cartons = 1 box.</div>
+    </div>
     <p><button class="big alt" data-h="#/trades">Back to Trades</button></p>
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="tr-tot"></div><button id="tr-save">Save trade</button></div>`;
@@ -1234,6 +1240,20 @@ async function viewTradeNew() {
   };
   const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Out <b>${f2(o)}</b> &middot; In <b>${f2(i)}</b>`; };
   $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
+  // Cartons calculator (display only, Dec 10 2026): 1 carton = 0.02 boxes. Never read by save or the unsaved check.
+  const calcIn = document.getElementById('tr-cartons'), calcOut = document.getElementById('tr-cartons-out');
+  calcIn.oninput = () => {
+    // Whole cartons only: once a decimal point is typed, later digits are ignored until the field is edited back.
+    if (/[.,]/.test(calcIn.value)) { calcIn.dataset.whole = calcIn.value.split(/[.,]/)[0].replace(/\D/g, ''); calcIn.dataset.dec = '1'; }
+    let digits = calcIn.value.replace(/\D/g, '');
+    if (calcIn.dataset.dec === '1') {
+      if (digits === '' || digits.length < (calcIn.dataset.whole || '').length) delete calcIn.dataset.dec;   // cleared or deleted back: accept input again
+      else digits = calcIn.dataset.whole || '';
+    }
+    if (calcIn.value !== digits) calcIn.value = digits;
+    const n = digits === '' ? 0 : parseInt(digits, 10);
+    calcOut.textContent = '= ' + (Math.round(n * 2) / 100).toFixed(2) + ' boxes';
+  };
   watchUnsaved('trade');
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('tr-save').onclick = async () => {
