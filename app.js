@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210m';
+const APP_VERSION = '20261210n';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1294,51 +1294,80 @@ async function viewTradeNew() {
 
 // ---------- Main Money Received (Dec 10 2026) ----------
 // Every payment sent to Main (the supplier). Table main_payments (supabase/migrations/011_main_payments.sql): pay_date, amount, memo, source.
-// Deleting a payment copies the row into audit_log (log_change trigger). This replaces the old Main Money Received Telegram channel and sheet tab.
+// Editing or deleting a payment copies the old row into audit_log (log_change trigger). This replaces the old Main Money Received Telegram channel and sheet tab.
+// #/mainpay = menu (Add a Payment, Payment History, Totals); #/mainpay/new; #/mainpay/history; #/mainpay/edit/<id>; #/mainpay/totals.
 const mainPayMissing = e => /main_payments|schema cache|does not exist|PGRST205|42P01/i.test(((e && e.message) || '') + ' ' + ((e && e.code) || ''));
 const todayRegina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Regina' });
 const parseMoney = str => { const t = String(str || '').trim().replace(/[$,\s]/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : NaN; };
-async function viewMainPay(sub) {
-  if (sub === 'new') return viewMainPayNew();
+async function loadMainPayments() {
+  return q(sb.from('main_payments').select('id, pay_date, amount, memo').order('pay_date', { ascending: false }).order('id'));
+}
+function mainPayNotReady() {
   setHead('Main Money Received');
+  $app.innerHTML = `<h2>Main Money Received</h2><p class="card">This section is being set up and is not ready yet.</p>`;
+}
+function viewMainPayMenu() {
+  setHead('Main Money Received');
+  $app.innerHTML = `
+    <h2>Main Money Received</h2>
+    <button class="big alt" data-h="#/mainpay/new">Add a Payment</button>
+    <button class="big alt" data-h="#/mainpay/history">Payment History</button>
+    <button class="big alt" data-h="#/mainpay/totals">Totals</button>
+    <p><button class="big alt" data-h="#/">Back to Home</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+async function viewMainPay(sub, id) {
+  if (sub === 'new') return viewMainPayNew();
+  if (sub === 'edit') return viewMainPayEdit(id);
+  if (sub === 'history') return viewMainPayHistory();
+  if (sub === 'totals') return viewMainPayTotals();
+  return viewMainPayMenu();
+}
+async function viewMainPayHistory() {
+  setHead('Payment History');
   let rows;
-  try { rows = await q(sb.from('main_payments').select('id, pay_date, amount, memo').order('pay_date', { ascending: false }).order('id')); }
-  catch (e) {
-    if (!mainPayMissing(e)) throw e;
-    $app.innerHTML = `<h2>Main Money Received</h2><p class="card">This section is being set up and is not ready yet.</p>`;
-    return;
-  }
+  try { rows = await loadMainPayments(); }
+  catch (e) { if (!mainPayMissing(e)) throw e; return mainPayNotReady(); }
+  $app.innerHTML = `<h2>Payment History</h2>
+    <p class="muted">Newest first. Tap Edit to fix or delete a payment.</p>
+    ${rows.map(r => `<div class="card"><div class="row"><span class="muted">${esc(nice(r.pay_date))}</span><b>${money(r.amount)}</b></div>
+      ${r.memo ? `<div>${esc(r.memo)}</div>` : ''}
+      <div class="chips"><button class="chip" data-h="#/mainpay/edit/${esc(r.id)}">Edit</button></div></div>`).join('') || '<p class="card">No payments yet.</p>'}
+    <p><button class="big alt" data-h="#/mainpay">Back to Main Money Received</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+async function viewMainPayTotals() {
+  setHead('Totals');
+  let rows;
+  try { rows = await loadMainPayments(); }
+  catch (e) { if (!mainPayMissing(e)) throw e; return mainPayNotReady(); }
   const total = r2(rows.reduce((a, r) => a + Number(r.amount), 0));
-  $app.innerHTML = `<h2>Main Money Received</h2>
+  $app.innerHTML = `<h2>Totals</h2>
     <div class="card">
       <div class="muted">Total paid to Main to date</div>
       <div style="font-size:30px;font-weight:700">${money(total)}</div>
       <div class="muted">${rows.length} payment${rows.length === 1 ? '' : 's'}</div>
     </div>
-    <p><button class="big" data-h="#/mainpay/new">Add a payment</button></p>
-    ${rows.map(r => `<div class="card"><div class="row"><span class="muted">${esc(nice(r.pay_date))}</span><b>${money(r.amount)}</b></div>
-      ${r.memo ? `<div>${esc(r.memo)}</div>` : ''}
-      <div class="chips"><button class="chip" data-del="${esc(r.id)}">Delete</button></div></div>`).join('') || '<p class="card">No payments yet.</p>'}`;
+    <p><button class="big alt" data-h="#/mainpay">Back to Main Money Received</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
-  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-    const r = rows.find(x => String(x.id) === b.dataset.del); if (!r) return;
-    if (!confirm(`Delete this payment of ${money(r.amount)} on ${nice(r.pay_date)}? A copy is kept in the change history.`)) return;
-    try { await q(sb.from('main_payments').delete().eq('id', r.id)); toast('Payment deleted'); viewMainPay(); } catch (e) { fail(e); }
-  });
 }
-function viewMainPayNew() {
-  setHead('Main Money Received');
+// Shared form for a new payment (r = null) and editing one (r = the saved row).
+function mainPayForm(r) {
   const t = todayRegina();
-  $app.innerHTML = `<h2>Add a payment</h2>
+  const editing = !!r;
+  const d = editing ? r.pay_date : t;
+  setHead(editing ? 'Edit payment' : 'Add a payment');
+  $app.innerHTML = `<h2>${editing ? 'Edit payment' : 'Add a payment'}</h2>
     <p class="muted">Date of the payment</p>
-    <input type="date" id="mp-date" value="${t}" max="${t}">
+    <input type="date" id="mp-date" value="${esc(d)}" max="${t}">
     <p class="muted">Amount ($)</p>
-    <p><input type="text" id="mp-amt" inputmode="decimal" autocomplete="off" placeholder="0.00"></p>
+    <p><input type="text" id="mp-amt" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${editing ? esc(r2(r.amount)) : ''}"></p>
     <p class="muted">Optional memo</p>
-    <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="Optional"></p>
-    <p><button class="big alt" data-h="#/mainpay">Back to Main Money Received</button></p>
+    <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="Optional" value="${editing ? esc(r.memo || '') : ''}"></p>
+    <p><button class="big alt" data-h="${editing ? '#/mainpay/history' : '#/mainpay'}">${editing ? 'Back to Payment History' : 'Back to Main Money Received'}</button></p>
+    ${editing ? `<p style="margin-top:24px"><button class="big danger" id="mp-del">Delete payment</button></p>` : ''}
     <div style="height:90px"></div>
-    <div class="savebar"><div class="tot" id="mp-tot"></div><button id="mp-save">Save payment</button></div>`;
+    <div class="savebar"><div class="tot" id="mp-tot"></div><button id="mp-save">${editing ? 'Save changes' : 'Save payment'}</button></div>`;
   const el = id => document.getElementById(id);
   const snap = () => [el('mp-date').value, el('mp-amt').value.trim(), el('mp-memo').value.trim()].join('|');
   const upd = () => { const a = parseMoney(el('mp-amt').value); el('mp-tot').innerHTML = a > 0 ? `Payment <b>${money(a)}</b>` : ''; };
@@ -1353,16 +1382,40 @@ function viewMainPayNew() {
     const amt = parseMoney(el('mp-amt').value);
     if (!(amt > 0)) { el('mp-amt').focus(); return toast('Type an amount greater than 0 (numbers only, up to 2 decimals).'); }
     const memo = el('mp-memo').value.trim();
-    if (!confirm(`Save a payment of ${money(amt)} to Main on ${nice(dt)}?`)) return;
+    if (editing && snap() === start) { leaveGuard = null; return go('#/mainpay/history'); }
+    if (!confirm(editing ? `Save these changes? Payment of ${money(amt)} to Main on ${nice(dt)}.` : `Save a payment of ${money(amt)} to Main on ${nice(dt)}?`)) return;
     try {
       el('mp-save').disabled = true;
-      await q(sb.from('main_payments').insert({ pay_date: dt, amount: r2(amt), memo: memo || null, source: 'app' }));
-      toast('Payment saved'); leaveGuard = null; go('#/mainpay');
+      if (editing) {
+        const saved = await q(sb.from('main_payments').update({ pay_date: dt, amount: r2(amt), memo: memo || null }).eq('id', r.id).select('id'));
+        if (!saved || !saved.length) { el('mp-save').disabled = false; return toast('This payment could not be changed (it may have been deleted, or there is no permission).'); }
+        toast('Payment updated');
+      } else {
+        await q(sb.from('main_payments').insert({ pay_date: dt, amount: r2(amt), memo: memo || null, source: 'app' }));
+        toast('Payment saved');
+      }
+      leaveGuard = null; go('#/mainpay/history');
     } catch (e) {
       el('mp-save').disabled = false;
       if (mainPayMissing(e)) toast('Main Money Received is not set up yet.'); else fail(e);
     }
   };
+  if (editing) el('mp-del').onclick = async () => {
+    if (!confirm(`Delete this payment of ${money(r.amount)} on ${nice(r.pay_date)}? A copy is kept in the change history.`)) return;
+    try {
+      const gone = await q(sb.from('main_payments').delete().eq('id', r.id).select('id'));
+      if (!gone || !gone.length) return toast('This payment could not be deleted (it may already be deleted, or there is no permission).');
+      toast('Payment deleted'); leaveGuard = null; go('#/mainpay/history');
+    } catch (e) { fail(e); }
+  };
+}
+function viewMainPayNew() { mainPayForm(null); }
+async function viewMainPayEdit(id) {
+  let rows;
+  try { rows = await q(sb.from('main_payments').select('id, pay_date, amount, memo').eq('id', id)); }
+  catch (e) { if (!mainPayMissing(e)) throw e; return mainPayNotReady(); }
+  if (!rows.length) { toast('That payment is no longer there.'); return go('#/mainpay/history'); }
+  mainPayForm(rows[0]);
 }
 
 // ---------- router ----------
@@ -1875,7 +1928,7 @@ async function route() {
     else if (page === 'days') await viewDays(a);
     else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
     else if (page === 'trades') await viewTrades(a);
-    else if (page === 'mainpay') await viewMainPay(a);
+    else if (page === 'mainpay') await viewMainPay(a, b);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
