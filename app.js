@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210l';
+const APP_VERSION = '20261210m';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -84,13 +84,14 @@ function viewLogin() {
 }
 
 // ---------- home ----------
-// Home is just two big buttons (Dec 8 2026): Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
+// Home is three big buttons (Dec 8 2026; Main Money Received added Dec 10 2026): Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
 async function viewHome() {
   lastHomeRefresh = Date.now();
   setHead('Depot', false);
   $app.innerHTML = `
     <button class="big" data-h="#/inventory">Inventory</button>
     <button class="big" data-h="#/retail">Retail Night End</button>
+    <button class="big" data-h="#/mainpay">Main Money Received</button>
     <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
@@ -1291,6 +1292,79 @@ async function viewTradeNew() {
   };
 }
 
+// ---------- Main Money Received (Dec 10 2026) ----------
+// Every payment sent to Main (the supplier). Table main_payments (supabase/migrations/011_main_payments.sql): pay_date, amount, memo, source.
+// Deleting a payment copies the row into audit_log (log_change trigger). This replaces the old Main Money Received Telegram channel and sheet tab.
+const mainPayMissing = e => /main_payments|schema cache|does not exist|PGRST205|42P01/i.test(((e && e.message) || '') + ' ' + ((e && e.code) || ''));
+const todayRegina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Regina' });
+const parseMoney = str => { const t = String(str || '').trim().replace(/[$,\s]/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : NaN; };
+async function viewMainPay(sub) {
+  if (sub === 'new') return viewMainPayNew();
+  setHead('Main Money Received');
+  let rows;
+  try { rows = await q(sb.from('main_payments').select('id, pay_date, amount, memo').order('pay_date', { ascending: false }).order('id')); }
+  catch (e) {
+    if (!mainPayMissing(e)) throw e;
+    $app.innerHTML = `<h2>Main Money Received</h2><p class="card">This section is being set up and is not ready yet.</p>`;
+    return;
+  }
+  const total = r2(rows.reduce((a, r) => a + Number(r.amount), 0));
+  $app.innerHTML = `<h2>Main Money Received</h2>
+    <div class="card">
+      <div class="muted">Total paid to Main to date</div>
+      <div style="font-size:30px;font-weight:700">${money(total)}</div>
+      <div class="muted">${rows.length} payment${rows.length === 1 ? '' : 's'}</div>
+    </div>
+    <p><button class="big" data-h="#/mainpay/new">Add a payment</button></p>
+    ${rows.map(r => `<div class="card"><div class="row"><span class="muted">${esc(nice(r.pay_date))}</span><b>${money(r.amount)}</b></div>
+      ${r.memo ? `<div>${esc(r.memo)}</div>` : ''}
+      <div class="chips"><button class="chip" data-del="${esc(r.id)}">Delete</button></div></div>`).join('') || '<p class="card">No payments yet.</p>'}`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const r = rows.find(x => String(x.id) === b.dataset.del); if (!r) return;
+    if (!confirm(`Delete this payment of ${money(r.amount)} on ${nice(r.pay_date)}? A copy is kept in the change history.`)) return;
+    try { await q(sb.from('main_payments').delete().eq('id', r.id)); toast('Payment deleted'); viewMainPay(); } catch (e) { fail(e); }
+  });
+}
+function viewMainPayNew() {
+  setHead('Main Money Received');
+  const t = todayRegina();
+  $app.innerHTML = `<h2>Add a payment</h2>
+    <p class="muted">Date of the payment</p>
+    <input type="date" id="mp-date" value="${t}" max="${t}">
+    <p class="muted">Amount ($)</p>
+    <p><input type="text" id="mp-amt" inputmode="decimal" autocomplete="off" placeholder="0.00"></p>
+    <p class="muted">Optional memo</p>
+    <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="Optional"></p>
+    <p><button class="big alt" data-h="#/mainpay">Back to Main Money Received</button></p>
+    <div style="height:90px"></div>
+    <div class="savebar"><div class="tot" id="mp-tot"></div><button id="mp-save">Save payment</button></div>`;
+  const el = id => document.getElementById(id);
+  const snap = () => [el('mp-date').value, el('mp-amt').value.trim(), el('mp-memo').value.trim()].join('|');
+  const upd = () => { const a = parseMoney(el('mp-amt').value); el('mp-tot').innerHTML = a > 0 ? `Payment <b>${money(a)}</b>` : ''; };
+  el('mp-amt').oninput = upd; upd();
+  const start = snap();
+  leaveGuard = () => snap() === start || confirm("You haven't saved this payment. Leave without saving?");
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  el('mp-save').onclick = async () => {
+    const dt = el('mp-date').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
+    if (dt > todayRegina()) return toast('A payment cannot be dated in the future.');
+    const amt = parseMoney(el('mp-amt').value);
+    if (!(amt > 0)) { el('mp-amt').focus(); return toast('Type an amount greater than 0 (numbers only, up to 2 decimals).'); }
+    const memo = el('mp-memo').value.trim();
+    if (!confirm(`Save a payment of ${money(amt)} to Main on ${nice(dt)}?`)) return;
+    try {
+      el('mp-save').disabled = true;
+      await q(sb.from('main_payments').insert({ pay_date: dt, amount: r2(amt), memo: memo || null, source: 'app' }));
+      toast('Payment saved'); leaveGuard = null; go('#/mainpay');
+    } catch (e) {
+      el('mp-save').disabled = false;
+      if (mainPayMissing(e)) toast('Main Money Received is not set up yet.'); else fail(e);
+    }
+  };
+}
+
 // ---------- router ----------
 
 // ---------- Deliveries (Walker approved Dec 7 2026, t1959u) ----------
@@ -1801,6 +1875,7 @@ async function route() {
     else if (page === 'days') await viewDays(a);
     else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
     else if (page === 'trades') await viewTrades(a);
+    else if (page === 'mainpay') await viewMainPay(a);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
