@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210o';
+const APP_VERSION = '20261211a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -159,6 +159,7 @@ async function viewNightEnd(date) {
   catch (e) { if (!nightendMissingTable(e)) throw e; }
   $app.innerHTML = `<h2>${esc(nice(date))}</h2>
     ${r ? `<div class="card ne-post">${esc(r.post_text)}</div>` : `<p class="card">No Night End for this day.</p>`}
+    ${r && /^\s*Trade memo:/mi.test(r.post_text) ? `<div class="card"><div class="row"><span>Trade memo: wholesale stock cost</span><b>${signedMoney(tradeMemoAmount(r.post_text))}</b></div><div class="muted">Retail figures, cash, boxes, stock cost and profit above are not changed by it.</div></div>` : ''}
     <p><button class="big alt" data-h="#/nightend">Back to History</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
@@ -175,7 +176,7 @@ async function viewRetailMenu() {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
-const NE_FIELDS = 'business_date, total_collected, e_transfer, cash_expenses_total, cash_picked_up_total, retail_boxes_out, retail_regular, retail_real, retail_pt, retail_crush, retail_slims, stock_cost';
+const NE_FIELDS = 'business_date, total_collected, e_transfer, cash_expenses_total, cash_picked_up_total, retail_boxes_out, retail_regular, retail_real, retail_pt, retail_crush, retail_slims, stock_cost, post_text';
 async function loadNightEndRows() {
   try { return await q(sb.from('retail_night_ends').select(NE_FIELDS).order('business_date', { ascending: false })); }
   catch (e) { if (!nightendMissingTable(e)) throw e; return []; }
@@ -183,7 +184,7 @@ async function loadNightEndRows() {
 // Adds up a list of Night End rows. Cash = Total Collected minus e-transfer. Retail profit = Total Collected minus cost of goods
 // (cash expenses are shown on their own line and are NOT subtracted again).
 function sumNightEnds(rows) {
-  const t = { days: rows.length, collected: 0, etransfer: 0, cash: 0, expenses: 0, pickedUp: 0, boxes: 0, cost: 0, cat: { Regular: 0, Real: 0, PT: 0, Crush: 0, Slims: 0 } };
+  const t = { days: rows.length, tradeAdj: 0, collected: 0, etransfer: 0, cash: 0, expenses: 0, pickedUp: 0, boxes: 0, cost: 0, cat: { Regular: 0, Real: 0, PT: 0, Crush: 0, Slims: 0 } };
   rows.forEach(r => {
     t.collected += Number(r.total_collected || 0);
     t.etransfer += Number(r.e_transfer || 0);
@@ -191,6 +192,7 @@ function sumNightEnds(rows) {
     t.pickedUp += Number(r.cash_picked_up_total || 0);
     t.boxes += Number(r.retail_boxes_out || 0);
     t.cost += Number(r.stock_cost || 0);
+    t.tradeAdj += tradeMemoAmount(r.post_text);
     t.cat.Regular += Number(r.retail_regular || 0); t.cat.Real += Number(r.retail_real || 0); t.cat.PT += Number(r.retail_pt || 0);
     t.cat.Crush += Number(r.retail_crush || 0); t.cat.Slims += Number(r.retail_slims || 0);
   });
@@ -816,6 +818,8 @@ async function retailWholesaleHtml(cycle, qty) {
   // later: a shareholder-price total can be added here the same way, e.g. tot[1] += w * shareholderPriceOf(f)
   const unpricedNames = [...new Set(unpriced)];
   const open = cycle.open ? ' so far' : '';
+  const tradeAdj = r2(ret.tradeAdj || 0);
+  if (TRADE_MEMO_ADDS_TO_WHOLESALE) tot[0] += tradeAdj;
   return `<h3>Retail and wholesale${open}</h3>
     <div class="card">
       <div class="row"><span>Overall boxes moved${open}</span><b>${f2(oT)}</b></div>
@@ -824,6 +828,7 @@ async function retailWholesaleHtml(cycle, qty) {
       <div class="row"><span>Retail cost of goods${open}</span><b>${money(ret.cost)}</b></div>
       <div class="row"><span>Wholesale cost of goods${open}</span><b>${money(tot[0])}</b></div>
       <div class="row"><span>Total cost of goods${open}</span><b>${money(r2(Number(ret.cost) + tot[0]))}</b></div>
+      ${tradeAdj ? `<div class="row"><span>Trade memos in this cycle${TRADE_MEMO_ADDS_TO_WHOLESALE ? ' (included above)' : ' (already in the counts above)'}</span><b>${signedMoney(tradeAdj)}</b></div>` : ''}
     </div>
     <p class="muted">Wholesale = overall boxes moved \u2212 retail boxes out. Retail is from ${ret.days} Night End${ret.days === 1 ? '' : 's'} in this cycle${cycle.open ? ' (through the latest one saved)' : ''}.
     ${unpricedNames.length ? unpricedNames.join(', ') + ' has no price yet, so its boxes are left out of the wholesale cost of goods. ' : ''}${neg ? 'A negative wholesale figure means more retail boxes were posted than the counts show moving; worth checking the counts or posts.' : ''}</p>`;
@@ -1145,7 +1150,43 @@ function pendingNote(p) {
   return parts.length ? `Includes ${parts.join(' and ')} entered since the last nightly update.` : '';
 }
 
-// ---------- Trades (Walker, Dec 10 2026) ----------
+
+// ---------- Trade memo (Lee, Dec 11 2026) ----------
+// On a day with a trade, that day's Retail Night End post carries ONE extra last line, e.g.
+//   Trade memo: 5 CS R out, 5 CS in (Moh Suri). Wholesale stock cost +$1,500.00
+// Amount = value of the boxes we gave minus value of the boxes we got, at the category stock cost rates (negative when the trade gains value).
+// The amount lives only in that saved post_text (no extra column, nothing to wipe: full counts clear the trade rows but never the Night End record).
+// Retail figures, cash, boxes, stock cost and profit on the Night End are not changed by it.
+const tradeMemoAmount = text => {
+  let sum = 0;
+  String(text || '').split('\n').forEach(line => {
+    if (!/^\s*Trade memo:/i.test(line)) return;
+    const m = /Wholesale stock cost\s*([+\-\u2212])\s*\$\s*([\d,]+(?:\.\d+)?)/i.exec(line);
+    if (m) sum += (m[1] === '+' ? 1 : -1) * Number(m[2].replace(/,/g, ''));
+  });
+  return r2(sum);
+};
+const signedMoney = n => (r2(n) < 0 ? '-' : '+') + money(Math.abs(r2(n)));
+// Counts say how many boxes moved, and a trade already shows up there (the boxes we gave leave the shelf, the boxes we got arrive), so the
+// per-cycle wholesale cost worked out from the counts already carries the trade amount. Flip to true only if that ever stops being so.
+const TRADE_MEMO_ADDS_TO_WHOLESALE = false;
+// lines: [{ product_id, boxes }]. Value = boxes x category cost per box. Returns { out, inn, diff, unpriced: [family names] }.
+function tradeValue(out, inn, costs) {
+  const unpriced = new Set();
+  const val = l => r2(l.reduce((a, x) => {
+    const f = (productById(x.product_id) || {}).family; const p = costs[f];
+    if (p == null || p === '') { if (f) unpriced.add(f); return a; }
+    return a + Number(x.boxes) * Number(p);
+  }, 0));
+  const o = val(out), i = val(inn);
+  return { out: o, inn: i, diff: r2(o - i), unpriced: [...unpriced] };
+}
+const tradeValueHtml = v => `<div class="row"><span>Value out</span><b>${money(v.out)}</b></div>
+  <div class="row"><span>Value in</span><b>${money(v.inn)}</b></div>
+  <div class="row"><span>Difference (stock cost)</span><b>${signedMoney(v.diff)}</b></div>
+  ${v.unpriced.length ? `<div class="muted">${esc(v.unpriced.join(', '))} has no price yet, so it is left out.</div>` : ''}`;
+
+// ---------- Trades (Lee, Dec 10 2026) ----------
 // A trade swaps boxes with a customer: some products go OUT (minus), others come IN (plus). Stored as movements rows of type
 // trade_out / trade_in (source 'app', customer set, stock_delta signed). Not a sale, not a delivery: the Boxes Out, Retail Night End and
 // delivery pages never count them, but the nightly estimate and Current Box Count do. Trades entered in the app after the last
@@ -1196,15 +1237,16 @@ const tradeText = l => l.map(x => `${r2(x.boxes)} ${productName(x.product_id)}`)
 async function viewTrades(sub) {
   if (sub === 'new') return viewTradeNew();
   setHead('Trades');
-  const [rows, customers] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name'))]);
+  const [rows, customers, costs] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name')), loadCategoryCosts()]);
   const groups = groupTrades(rows, customers);
 
   $app.innerHTML = `<h2>Trades</h2>
-    <p class="muted">A trade swaps boxes with a customer: some go out, others come in. It is not a sale and not a delivery.</p>
+    <p class="muted">A trade swaps boxes with a customer: some go out, others come in. It is not a sale and not a delivery. The difference in stock cost goes in that day's Night End as a Trade memo line.</p>
     <p><button class="big" data-h="#/trades/new">New Trade</button></p>
     ${groups.map(g => `<div class="card"><div class="muted">${esc(nice(g.date))}${g.customer ? ' &middot; ' + esc(g.customer) : ''}</div>
       <div class="row"><span>Out</span><b>${esc(tradeText(g.out) || '-')}</b></div>
       <div class="row"><span>In</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
+      ${tradeValueHtml(tradeValue(g.out, g.inn, costs))}
       ${g.note && !/^.+ trade .+ for /.test(g.note) ? `<div class="muted">${esc(g.note)}</div>` : ''}
       ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">No trades yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
@@ -1215,7 +1257,7 @@ async function viewTrades(sub) {
 }
 async function viewTradeNew() {
   setHead('Trades');
-  const customers = await q(sb.from('customers').select('id, display_name, aliases').order('display_name'));
+  const [customers, costs] = await Promise.all([q(sb.from('customers').select('id, display_name, aliases').order('display_name')), loadCategoryCosts()]);
   $app.innerHTML = `<h2>New Trade</h2>
     <p class="muted">Date of the trade (today or any past date)</p>
     <input type="date" id="tr-date" value="${today()}" max="${today()}">
@@ -1230,6 +1272,7 @@ async function viewTradeNew() {
     </tbody></table>
     <p class="muted">Optional notes</p>
     <p><input type="text" id="note" placeholder="Optional"></p>
+    <div class="card" id="tr-val"></div>
     <div class="card calc" id="tr-calc">
       <label for="tr-cartons">Cartons</label>
       <input type="text" id="tr-cartons" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0">
@@ -1247,7 +1290,9 @@ async function viewTradeNew() {
     });
     return { out, inn, bad };
   };
-  const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Out <b>${f2(o)}</b> &middot; In <b>${f2(i)}</b>`; };
+  const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Out <b>${f2(o)}</b> &middot; In <b>${f2(i)}</b>`;
+    const lines = d => Object.keys(d).map(pid => ({ product_id: +pid, boxes: d[pid] }));
+    document.getElementById('tr-val').innerHTML = tradeValueHtml(tradeValue(lines(out), lines(inn), costs)); };
   $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
   // Cartons calculator (display only, Dec 10 2026): 1 carton = 0.02 boxes. Never read by save or the unsaved check.
   const calcIn = document.getElementById('tr-cartons'), calcOut = document.getElementById('tr-cartons-out');

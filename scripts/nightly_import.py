@@ -201,7 +201,7 @@ def do_import(date, args, products, customers, label):
     rows, warns = plan_rows(date, o, products, customers)
     notes = check_close(date, rows, args.force, args.no_close_check)
     existing = get_all(f'movements?select=id,source,move_type,product_id,quantity_boxes,customer_id&move_date=eq.{date}')
-    other = sorted({r['source'] for r in existing} - {SRC, 'app'})
+    other = sorted({r['source'] for r in existing} - {SRC, 'app', 'delivery'})   # app deliveries (source 'delivery') are left alone like 'app' rows (Dec 10 2026)
     if args.replace_source: other = [s for s in other if s != args.replace_source]
     if other: raise Refuse(f'{date} already has rows from source {other} (not from this import). Not touching them. '
                            f'If they are the same data loaded another way, re-run with --replace-source {other[0]} after checking.')

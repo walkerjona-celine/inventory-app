@@ -23,6 +23,11 @@ What it does:
             and that date's lines in retail_night_end_lines are replaced. post_text keeps the post exactly
             (only trailing blank space at the very end is trimmed). Then reads it back and checks it.
  4. CHECK   Warns (does not refuse) if /workspace/telegram-sort/daily-close.json has different money figures for that day.
+ 5. TRADE MEMO (Lee, Dec 11 2026)  On a day with a trade the post ends with ONE extra line:
+              "Trade memo: 5 CS R out, 5 CS in (Moh Suri). Wholesale stock cost +$1,500.00"
+            It stays inside post_text (that is where the app reads the amount from; no extra column). Refuses a malformed memo line;
+            warns if the app's trades for that date give a different line or amount, or a trade day has no memo line.
+            Nothing else in the post changes. Build the line with scripts/trade_memo.py DATE.
 
 Days before Dec 1 2026 are refused unless --allow-before-dec1 (Dec 8 2026: "Let's only work with Dec 1 - present for now").
 Exit codes: 0 ok | 1 failed (rerun) | 2 refused, read the message | 3 tables missing (apply migration 010).
@@ -199,6 +204,35 @@ def close_check(r):
             warns.append(f'post value for {b} is not a number; skipped')
     return warns
 
+MEMO_RE = re.compile(r'^Trade memo:\s*(.+?)\.?\s+Wholesale stock cost\s+([+-])\$([\d,]+\.\d{2})\s*$')
+def trade_memo_lines(text):
+    """Returns (amount Decimal or None, [memo lines]). Refuses a 'Trade memo:' line that is not in the exact format."""
+    found = [l.strip() for l in text.split('\n') if re.match(r'^\s*Trade memo:', l, re.I)]
+    total = Decimal(0)
+    for l in found:
+        m = MEMO_RE.match(l)
+        if not m: raise Refuse(f'trade memo line is not in the format "Trade memo: <what>. Wholesale stock cost +$0.00": {l[:120]!r}')
+        total += (1 if m.group(2) == '+' else -1) * Decimal(m.group(3).replace(',', ''))
+    if len(found) > 1: raise Refuse('more than one Trade memo line; use ONE line with one combined amount')
+    if found and not text.rstrip().split('\n')[-1].lstrip().lower().startswith('trade memo:'):
+        raise Refuse('the Trade memo line must be the very last line of the post')
+    return (q2(total) if found else None), found
+
+def trade_memo_check(r):
+    """Warn only: compare the memo with the app's trades for the date (trades may already be wiped by a later full count)."""
+    amt, found = trade_memo_lines(r['post_text'])
+    warns = []
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import trade_memo
+        res = trade_memo.build(r['business_date'])
+    except SystemExit as e: return amt, [str(e)]
+    except Exception as e: return amt, [f'trade memo cross-check skipped ({type(e).__name__})']
+    if res and amt is None: warns.append(f'the app has trades on {r["business_date"]} but the post has no Trade memo line; expected: {res[1]}')
+    elif res and q2(res[0]) != amt: warns.append(f'Trade memo amount {amt} differs from the app trades ({res[0]}); expected: {res[1]}')
+    elif amt is not None and not res: warns.append('Trade memo line present but the app has no trades for this date (fine if a full count already wiped them)')
+    return amt, warns
+
 def jsonable(d): return {k: (float(v) if isinstance(v, Decimal) else v) for k, v in d.items()}
 
 def main():
@@ -215,6 +249,9 @@ def main():
         bad = verify(r, lines)
         if bad: raise Refuse('figures do not add up: ' + '; '.join(bad))
         for w in close_check(r): print('WARNING (daily-close.json differs, post wins):', w)
+        memo_amt, memo_warns = trade_memo_check(r)
+        if memo_amt is not None: print(f'trade memo: wholesale stock cost {memo_amt:+} (kept in the post text; no other figure changed)')
+        for w in memo_warns: print('WARNING (trade memo):', w)
         d = r['business_date']
         print(f'{d}: before {r["expected_before_expenses"]} expenses {r["cash_expenses_total"]} after {r["expected_after_expenses"]} '
               f'e-transfer {r["e_transfer"]} collected {r["total_collected"]} retail boxes {r["retail_boxes_out"]} '
