@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261210k';
+const APP_VERSION = '20261210l';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -34,7 +34,8 @@ function formSnap() {
     return isNaN(n) ? 'bad:' + (el.value || '') : String(n);
   }).join('|');
   const note = (document.getElementById('note')?.value || '').trim();
-  return grid + '#' + note;
+  const cust = (document.getElementById('tr-cust')?.value || '').trim();
+  return grid + '#' + note + '#' + cust;
 }
 function watchUnsaved(kind, loc) {
   const start = formSnap();
@@ -1173,11 +1174,18 @@ async function tradeAdjustedBasis(line, now, latestCount) {
     return `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(Number(now.stock_in_since) - tin)} \u00b7 out ${f2(Number(now.out_since) + tout)} \u00b7 trades +${f2(tin)} / -${f2(tout)}`;
   } catch (e) { console.warn('trades', e); return line; }
 }
+// Customer name kept in an app trade note ("<Customer> trade X for Y"), used when the typed customer is not in the customers table (Dec 10 2026).
+const TRADE_NOTE_RE = /^(.+?) trade .+ for /;
+function tradeNoteName(r) {
+  if (r.source !== 'app' || r.customer_id) return '';
+  const m = TRADE_NOTE_RE.exec(r.note || '');
+  return m && m[1] !== 'Other' ? m[1] : '';   // old "Someone else" trades were saved as "Other trade ..." and showed no name
+}
 function groupTrades(rows, customers) {
   const m = new Map();
   rows.forEach(r => {
-    const k = [r.move_date, r.customer_id || '', String(r.created_at || '').slice(0, 19)].join('|');
-    if (!m.has(k)) m.set(k, { key: k, date: r.move_date, customer: (customers.find(c => c.id == r.customer_id) || {}).display_name || '', source: r.source, note: r.note, out: [], inn: [], ids: [] });
+    const k = [r.move_date, r.customer_id || '', String(r.created_at || '').slice(0, 19), r.customer_id ? '' : tradeNoteName(r)].join('|');
+    if (!m.has(k)) m.set(k, { key: k, date: r.move_date, customer: (customers.find(c => c.id == r.customer_id) || {}).display_name || tradeNoteName(r), source: r.source, note: r.note, out: [], inn: [], ids: [] });
     const g = m.get(k); g.ids.push(r.id);
     (r.move_type === 'trade_out' ? g.out : g.inn).push({ product_id: r.product_id, boxes: Number(r.quantity_boxes) });
   });
@@ -1206,12 +1214,12 @@ async function viewTrades(sub) {
 }
 async function viewTradeNew() {
   setHead('Trades');
-  const customers = await q(sb.from('customers').select('id, display_name').order('display_name'));
+  const customers = await q(sb.from('customers').select('id, display_name, aliases').order('display_name'));
   $app.innerHTML = `<h2>New Trade</h2>
     <p class="muted">Date of the trade (today or any past date)</p>
     <input type="date" id="tr-date" value="${today()}" max="${today()}">
     <p class="muted">Customer</p>
-    <p><select id="tr-cust"><option value="">Choose customer</option>${customers.map(c => `<option value="${c.id}">${esc(c.display_name)}</option>`).join('')}<option value="other">Someone else (say who below)</option></select></p>
+    <p><input type="text" id="tr-cust" autocomplete="off"></p>
     <p class="muted">Boxes per product. Out = boxes we gave. In = boxes we got back.</p>
     <table class="grid"><thead><tr><th>Product</th><th>Out</th><th>In</th></tr></thead><tbody>
     ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="3">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
@@ -1219,7 +1227,7 @@ async function viewTradeNew() {
       <td class="num"><input data-p="${p.id}" data-k="out" inputmode="decimal" aria-label="${esc(p.display_name)} out"></td>
       <td class="num"><input data-p="${p.id}" data-k="in" inputmode="decimal" aria-label="${esc(p.display_name)} in"></td></tr>`).join('')).join('')}
     </tbody></table>
-    <p class="muted">Optional note (who, why)</p>
+    <p class="muted">Optional notes</p>
     <p><input type="text" id="note" placeholder="Optional"></p>
     <div class="card calc" id="tr-calc">
       <label for="tr-cartons">Cartons</label>
@@ -1262,14 +1270,16 @@ async function viewTradeNew() {
     const dt = document.getElementById('tr-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
     if (dt > today()) return toast('A trade cannot be dated in the future.');
-    const cv = document.getElementById('tr-cust').value;
-    if (!cv) return toast('Choose the customer.');
+    const typed = document.getElementById('tr-cust').value.trim().replace(/\s+/g, ' ');
+    if (!typed) { document.getElementById('tr-cust').focus(); return toast('Type the customer.'); }
     const extra = document.getElementById('note').value.trim();
-    if (cv === 'other' && !extra) return toast('Say who the trade was with in the note.');
     if (!Object.keys(out).length && !Object.keys(inn).length) return toast('Type boxes for at least one product.');
     if (Object.keys(out).some(pid => inn[pid])) return toast('The same product cannot be both out and in.');
-    const cust = customers.find(c => String(c.id) === cv);
-    const name = cust ? cust.display_name : 'Other';
+    // Typed customer (Dec 10 2026): link customer_id when it matches an existing customer name or alias; otherwise keep the typed name in the note.
+    const norm = x => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const cust = customers.find(c => norm(c.display_name) === norm(typed))
+      || customers.find(c => String(c.aliases || '').split(';').some(a => a.trim() && norm(a) === norm(typed)));
+    const name = cust ? cust.display_name : typed;
     const txt = o => Object.keys(o).map(pid => `${o[pid]} ${productName(+pid)}`).join(', ') || 'nothing';
     const note = `${name} trade ${txt(out)} for ${txt(inn)}` + (extra ? '. ' + extra : '');
     if (!confirm(`Save this trade on ${nice(dt)}? Out: ${txt(out)}. In: ${txt(inn)}.`)) return;
