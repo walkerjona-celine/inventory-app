@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261211a';
+const APP_VERSION = '20261211b';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -117,7 +117,7 @@ async function viewInventoryMenu() {
     <button class="big alt" data-h="#/summary">Count History</button>
     <button class="big alt" data-h="#/moved">Boxes Moved</button>
     <button class="big alt" data-h="#/days">Daily Estimates</button>
-    <button class="big alt" data-h="#/trades">Trades</button>
+    <button class="big alt" data-h="#/trades">Drop Offs &amp; Pick Ups</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
     <button class="big alt" data-h="#/password">Change Password</button>`;
@@ -1153,7 +1153,8 @@ function pendingNote(p) {
 
 // ---------- Trade memo (Lee, Dec 11 2026) ----------
 // On a day with a trade, that day's Retail Night End post carries ONE extra last line, e.g.
-//   Trade memo: 5 CS R out, 5 CS in (Moh Suri). Wholesale stock cost +$1,500.00
+//   Trade memo: dropped off 5 CS R, picked up 5 CS (Moh Suri). Wholesale stock cost +$1,500.00
+//   or one-sided, e.g. "Trade memo: dropped off 1 CS R (Swadesh). Wholesale stock cost +$800.00" (older lines said "5 CS R out, 5 CS in"; the amount is read the same way).
 // Amount = value of the boxes we gave minus value of the boxes we got, at the category stock cost rates (negative when the trade gains value).
 // The amount lives only in that saved post_text (no extra column, nothing to wipe: full counts clear the trade rows but never the Night End record).
 // Retail figures, cash, boxes, stock cost and profit on the Night End are not changed by it.
@@ -1236,39 +1237,39 @@ function groupTrades(rows, customers) {
 const tradeText = l => l.map(x => `${r2(x.boxes)} ${productName(x.product_id)}`).join(', ');
 async function viewTrades(sub) {
   if (sub === 'new') return viewTradeNew();
-  setHead('Trades');
+  setHead('Drop Offs & Pick Ups');
   const [rows, customers, costs] = await Promise.all([loadTradeRows(), q(sb.from('customers').select('id, display_name')), loadCategoryCosts()]);
   const groups = groupTrades(rows, customers);
 
-  $app.innerHTML = `<h2>Trades</h2>
-    <p class="muted">A trade swaps boxes with a customer: some go out, others come in. It is not a sale and not a delivery. The difference in stock cost goes in that day's Night End as a Trade memo line.</p>
-    <p><button class="big" data-h="#/trades/new">New Trade</button></p>
+  $app.innerHTML = `<h2>Drop Offs &amp; Pick Ups</h2>
+    <p class="muted">An exchange swaps boxes with a customer: some are dropped off, others are picked up. It is not a sale and not a delivery. One side can come on a later day; each side is recorded on the day it moves. The difference in stock cost goes in that day's Night End as a Trade memo line.</p>
+    <p><button class="big" data-h="#/trades/new">New Drop Off / Pick Up</button></p>
     ${groups.map(g => `<div class="card"><div class="muted">${esc(nice(g.date))}${g.customer ? ' &middot; ' + esc(g.customer) : ''}</div>
-      <div class="row"><span>Out</span><b>${esc(tradeText(g.out) || '-')}</b></div>
-      <div class="row"><span>In</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
+      <div class="row"><span>Dropped off</span><b>${esc(tradeText(g.out) || '-')}</b></div>
+      <div class="row"><span>Picked up</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
       ${tradeValueHtml(tradeValue(g.out, g.inn, costs))}
       ${g.note && !/^.+ trade .+ for /.test(g.note) ? `<div class="muted">${esc(g.note)}</div>` : ''}
-      ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">No trades yet.</p>'}`;
+      ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">Nothing yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-    if (!confirm('Delete this trade? If the nightly update already counted it, tell Celine so the estimate is redone.')) return;
-    try { await q(sb.from('movements').delete().in('id', b.dataset.del.split(',').map(Number)).in('move_type', TRADE_TYPES)); toast('Trade deleted'); viewTrades(); } catch (e) { fail(e); }
+    if (!confirm('Delete this entry? If the nightly update already counted it, tell Celine so the estimate is redone.')) return;
+    try { await q(sb.from('movements').delete().in('id', b.dataset.del.split(',').map(Number)).in('move_type', TRADE_TYPES)); toast('Deleted'); viewTrades(); } catch (e) { fail(e); }
   });
 }
 async function viewTradeNew() {
-  setHead('Trades');
+  setHead('Drop Offs & Pick Ups');
   const [customers, costs] = await Promise.all([q(sb.from('customers').select('id, display_name, aliases').order('display_name')), loadCategoryCosts()]);
-  $app.innerHTML = `<h2>New Trade</h2>
-    <p class="muted">Date of the trade (today or any past date)</p>
+  $app.innerHTML = `<h2>New Drop Off / Pick Up</h2>
+    <p class="muted">Date it moved (today or any past date)</p>
     <input type="date" id="tr-date" value="${today()}" max="${today()}">
     <p class="muted">Customer</p>
     <p><input type="text" id="tr-cust" autocomplete="off"></p>
-    <p class="muted">Boxes per product. Out = boxes we gave. In = boxes we got back.</p>
-    <table class="grid"><thead><tr><th>Product</th><th>Out</th><th>In</th></tr></thead><tbody>
+    <p class="muted">Boxes per product. Dropped off = boxes we gave. Picked up = boxes we got. Fill in only one side if the other side comes on another day.</p>
+    <table class="grid"><thead><tr><th>Product</th><th>Dropped off</th><th>Picked up</th></tr></thead><tbody>
     ${famGroups(S.products).map(g => `<tr class="fam"><td colspan="3">${esc(g.fam)}</td></tr>` + g.items.map(p => `<tr>
       <td class="name">${esc(p.display_name)}</td>
-      <td class="num"><input data-p="${p.id}" data-k="out" inputmode="decimal" aria-label="${esc(p.display_name)} out"></td>
-      <td class="num"><input data-p="${p.id}" data-k="in" inputmode="decimal" aria-label="${esc(p.display_name)} in"></td></tr>`).join('')).join('')}
+      <td class="num"><input data-p="${p.id}" data-k="out" inputmode="decimal" aria-label="${esc(p.display_name)} dropped off"></td>
+      <td class="num"><input data-p="${p.id}" data-k="in" inputmode="decimal" aria-label="${esc(p.display_name)} picked up"></td></tr>`).join('')).join('')}
     </tbody></table>
     <p class="muted">Optional notes</p>
     <p><input type="text" id="note" placeholder="Optional"></p>
@@ -1279,9 +1280,9 @@ async function viewTradeNew() {
       <span class="calc-out" id="tr-cartons-out">= 0.00 boxes</span>
       <div class="muted calc-hint">Calculator only, not saved. 50 cartons = 1 box.</div>
     </div>
-    <p><button class="big alt" data-h="#/trades">Back to Trades</button></p>
+    <p><button class="big alt" data-h="#/trades">Back to Drop Offs &amp; Pick Ups</button></p>
     <div style="height:90px"></div>
-    <div class="savebar"><div class="tot" id="tr-tot"></div><button id="tr-save">Save trade</button></div>`;
+    <div class="savebar"><div class="tot" id="tr-tot"></div><button id="tr-save">Save</button></div>`;
   const read = () => {
     const out = {}, inn = {}; let bad = null;
     $app.querySelectorAll('.grid input').forEach(el => {
@@ -1290,7 +1291,7 @@ async function viewTradeNew() {
     });
     return { out, inn, bad };
   };
-  const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Out <b>${f2(o)}</b> &middot; In <b>${f2(i)}</b>`;
+  const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Dropped off <b>${f2(o)}</b> &middot; Picked up <b>${f2(i)}</b>`;
     const lines = d => Object.keys(d).map(pid => ({ product_id: +pid, boxes: d[pid] }));
     document.getElementById('tr-val').innerHTML = tradeValueHtml(tradeValue(lines(out), lines(inn), costs)); };
   $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
@@ -1315,7 +1316,7 @@ async function viewTradeNew() {
     if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
     const dt = document.getElementById('tr-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
-    if (dt > today()) return toast('A trade cannot be dated in the future.');
+    if (dt > today()) return toast('The date cannot be in the future.');
     const typed = document.getElementById('tr-cust').value.trim().replace(/\s+/g, ' ');
     if (!typed) { document.getElementById('tr-cust').focus(); return toast('Type the customer.'); }
     const extra = document.getElementById('note').value.trim();
@@ -1328,11 +1329,11 @@ async function viewTradeNew() {
     const name = cust ? cust.display_name : typed;
     const txt = o => Object.keys(o).map(pid => `${o[pid]} ${productName(+pid)}`).join(', ') || 'nothing';
     const note = `${name} trade ${txt(out)} for ${txt(inn)}` + (extra ? '. ' + extra : '');
-    if (!confirm(`Save this trade on ${nice(dt)}? Out: ${txt(out)}. In: ${txt(inn)}.`)) return;
+    if (!confirm(`Save on ${nice(dt)}? Dropped off: ${txt(out)}. Picked up: ${txt(inn)}.`)) return;
     const base = { move_date: dt, source: 'app', customer_id: cust ? cust.id : null, note };
     const rows = Object.keys(out).map(pid => ({ ...base, product_id: +pid, move_type: 'trade_out', quantity_boxes: out[pid], stock_delta: -out[pid] }))
       .concat(Object.keys(inn).map(pid => ({ ...base, product_id: +pid, move_type: 'trade_in', quantity_boxes: inn[pid], stock_delta: inn[pid] })));
-    try { document.getElementById('tr-save').disabled = true; await q(sb.from('movements').insert(rows)); toast('Trade saved'); leaveGuard = null; go('#/trades'); }
+    try { document.getElementById('tr-save').disabled = true; await q(sb.from('movements').insert(rows)); toast('Saved'); leaveGuard = null; go('#/trades'); }
     catch (e) { fail(e); document.getElementById('tr-save').disabled = false; }
   };
 }

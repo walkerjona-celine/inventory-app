@@ -1,14 +1,17 @@
-#!/usr/bin/env python3
 """Trade memo line for one business day's Retail Night End (Lee, Dec 11 2026).
 
   trade_memo.py YYYY-MM-DD [--save] [--json]
 
-Reads that day's trades (movements rows trade_out / trade_in) and prints the ONE extra last line of the Night End post, e.g.
-  Trade memo: 5 CS R out, 5 CS in (Moh Suri). Wholesale stock cost +$1,500.00
-Amount = value of boxes we gave (trade_out) minus value of boxes we got (trade_in), at the category stock cost rates
-(Regular 500, Real 800, PT 800, Crush 900; category_costs table if it exists, else these). Negative when the trade gains value ("-$300.00").
-Several trades on one day: one line, trades joined with "; ", ONE combined amount. Prints nothing (exit 0) when the day has no trades.
-Exit 2 if a traded product's category has no price (Slims): fix the price, do not guess.
+Reads that day's drop offs / pick ups (movements rows trade_out / trade_in) and prints the ONE extra last line of the Night End post, e.g.
+  Trade memo: dropped off 3 CS R, picked up 3 CS (DQ). Wholesale stock cost +$900.00
+  Trade memo: dropped off 1 CS R (Swadesh). Wholesale stock cost +$800.00      (only dropped off that day)
+  Trade memo: picked up 1 CS (Swadesh). Wholesale stock cost -$500.00          (only picked up that day)
+Each day's entry is closed that day: a one-sided entry is a normal, complete entry for that day.
+"dropped off" = boxes we gave (trade_out), "picked up" = boxes we got (trade_in).
+Amount = value of boxes we gave minus value of boxes we got, at the category stock cost rates
+(Regular 500, Real 800, PT 800, Crush 900; category_costs table if it exists, else these). Negative when the pick up gains value ("-$500.00").
+Several entries on one day: one line, entries joined with "; ", ONE combined amount. Prints nothing (exit 0) when the day has no entries.
+Exit 2 if a product's category has no price (Slims): fix the price, do not guess.
 
 --save  also stores {"trade_memo": {"amount": "1500.00", "line": "..."}} on that day in daily-close.json (backup .prev-trade-memo first, once).
 The Night End post holds the record: nightend_import.py keeps the whole post text (memo line included) and the app reads the amount from it.
@@ -75,7 +78,7 @@ def build(date):
             return t
         diff += val(g['out']) - val(g['in'])
         txt = lambda side: ', '.join(f'{fmt_qty(q)} {prods[pid]["display_name"]}' for pid, q in side.items())
-        seg = ', '.join(x for x in ((txt(g['out']) + ' out') if g['out'] else '', (txt(g['in']) + ' in') if g['in'] else '') if x)
+        seg = ', '.join(x for x in (('dropped off ' + txt(g['out'])) if g['out'] else '', ('picked up ' + txt(g['in'])) if g['in'] else '') if x)
         parts.append(seg + (f' ({g["who"]})' if g['who'] else ''))
     if unpriced: raise SystemExit(f'REFUSED: no stock cost price for {", ".join(sorted(unpriced))}; set it first, then rerun.')
     diff = q2(diff)

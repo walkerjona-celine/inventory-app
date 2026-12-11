@@ -24,7 +24,9 @@ What it does:
             (only trailing blank space at the very end is trimmed). Then reads it back and checks it.
  4. CHECK   Warns (does not refuse) if /workspace/telegram-sort/daily-close.json has different money figures for that day.
  5. TRADE MEMO (Lee, Dec 11 2026)  On a day with a trade the post ends with ONE extra line:
-              "Trade memo: 5 CS R out, 5 CS in (Moh Suri). Wholesale stock cost +$1,500.00"
+              "Trade memo: dropped off 3 CS R, picked up 3 CS (DQ). Wholesale stock cost +$900.00"
+            or one-sided: "Trade memo: dropped off 1 CS R (Swadesh). Wholesale stock cost +$800.00" / "Trade memo: picked up 1 CS (Swadesh). Wholesale stock cost -$500.00".
+            Older wording ("5 CS R out, 5 CS in") is accepted too.
             It stays inside post_text (that is where the app reads the amount from; no extra column). Refuses a malformed memo line;
             warns if the app's trades for that date give a different line or amount, or a trade day has no memo line.
             Nothing else in the post changes. Build the line with scripts/trade_memo.py DATE.
