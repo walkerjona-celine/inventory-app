@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261211e';
+const APP_VERSION = '20261211f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1183,10 +1183,27 @@ function tradeValue(out, inn, costs) {
   const o = val(out), i = val(inn);
   return { out: o, inn: i, diff: r2(o - i), unpriced: [...unpriced] };
 }
-const tradeValueHtml = v => `<div class="row"><span>Value out</span><b>${money(v.out)}</b></div>
+// Result line in plain words (Lee, Dec 11 2026): value out more than value in = we lost; equal = broke even; less = we gained.
+// One-sided trade = "(for now)". A later half kept in the note ("later we get: 1 CS" / "later we give: 2 CO") shows under it.
+function tradeLater(note, costs) {
+  const m = /later we (get|give):\s*([\d.]+)\s+(.+?)\s*$/i.exec(note || '');
+  if (!m) return '';
+  const p = S.products.find(x => (x.display_name || '').toLowerCase() === m[3].toLowerCase());
+  const c = p ? costs[p.family] : null;
+  const v = c != null && c !== '' ? ` (${money(Number(m[2]) * Number(c))})` : '';
+  return m[1].toLowerCase() === 'get' ? `${esc(m[2] + ' ' + m[3])}${v} still coming back to us` : `${esc(m[2] + ' ' + m[3])}${v} still to give them`;
+}
+const tradeValueHtml = (v, oneSided, later) => {
+  const d = Number(v.diff), now = oneSided ? ' (for now)' : '';
+  const res = Math.abs(d) < 0.005 ? `<b style="color:#666">We broke even${now}</b>`
+    : d > 0 ? `<b style="color:#b3261e">We lost ${money(d)}${now}</b>`
+    : `<b style="color:#1e7d32">We gained ${money(-d)}${now}</b>`;
+  return `<div class="row"><span>Value out</span><b>${money(v.out)}</b></div>
   <div class="row"><span>Value in</span><b>${money(v.inn)}</b></div>
-  <div class="row"><span>Difference (stock cost)</span><b>${signedMoney(v.diff)}</b></div>
+  <div class="row"><span>Result</span>${res}</div>
+  ${later ? `<div class="muted">${later}</div>` : ''}
   ${v.unpriced.length ? `<div class="muted">${esc(v.unpriced.join(', '))} has no price yet, so it is left out.</div>` : ''}`;
+};
 
 // ---------- Trades (Lee, Dec 10 2026) ----------
 // A trade swaps boxes with a customer: some products go OUT (minus), others come IN (plus). Stored as movements rows of type
@@ -1243,12 +1260,12 @@ async function viewTrades(sub) {
   const groups = groupTrades(rows, customers);
 
   $app.innerHTML = `<h2>Drop Offs &amp; Pick Ups</h2>
-    <p class="muted">An exchange swaps boxes with a customer: some are dropped off, others are picked up. It is not a sale and not a delivery. One side can come on a later day; each side is recorded on the day it moves. The difference in stock cost goes in that day's Night End as a Trade memo line.</p>
+    <p class="muted">An exchange swaps boxes with a customer: some are dropped off, others are picked up. It is not a sale and not a delivery. One side can come on a later day; each side is recorded on the day it moves. Each card shows whether we lost, broke even or gained on the trade in stock value. That day's Night End ends with a Trade memo line saying the same.</p>
     <p><button class="big" data-h="#/trades/new">New Drop Off / Pick Up</button></p>
     ${groups.map(g => `<div class="card"><div class="muted">${esc(nice(g.date))}${g.customer ? ' &middot; ' + esc(g.customer) : ''}</div>
       <div class="row"><span>Dropped off</span><b>${esc(tradeText(g.out) || '-')}</b></div>
       <div class="row"><span>Picked up</span><b>${esc(tradeText(g.inn) || '-')}</b></div>
-      ${tradeValueHtml(tradeValue(g.out, g.inn, costs))}
+      ${tradeValueHtml(tradeValue(g.out, g.inn, costs), (g.out.length > 0) !== (g.inn.length > 0), tradeLater(g.note, costs))}
       ${g.note && !/^.+ trade .+ for /.test(g.note) ? `<div class="muted">${esc(g.note)}</div>` : ''}
       ${g.source === 'app' ? `<div class="chips"><button class="chip" data-del="${esc(g.ids.join(','))}">Delete</button></div>` : '<div class="muted">From the nightly import</div>'}</div>`).join('') || '<p class="card">Nothing yet.</p>'}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
@@ -1294,7 +1311,7 @@ async function viewTradeNew() {
   };
   const upd = () => { const { out, inn } = read(); const o = r2(Object.values(out).reduce((a, n) => a + n, 0)), i = r2(Object.values(inn).reduce((a, n) => a + n, 0)); document.getElementById('tr-tot').innerHTML = `Dropped off <b>${f2(o)}</b> &middot; Picked up <b>${f2(i)}</b>`;
     const lines = d => Object.keys(d).map(pid => ({ product_id: +pid, boxes: d[pid] }));
-    document.getElementById('tr-val').innerHTML = tradeValueHtml(tradeValue(lines(out), lines(inn), costs)); };
+    document.getElementById('tr-val').innerHTML = tradeValueHtml(tradeValue(lines(out), lines(inn), costs), (lines(out).length > 0) !== (lines(inn).length > 0), ''); };
   $app.querySelectorAll('.grid input').forEach(el => el.oninput = upd); upd();
   // Cartons calculator (display only, Dec 10 2026): 1 carton = 0.02 boxes. Never read by save or the unsaved check.
   const calcIn = document.getElementById('tr-cartons'), calcOut = document.getElementById('tr-cartons-out');
