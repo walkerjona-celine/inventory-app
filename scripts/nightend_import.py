@@ -23,7 +23,9 @@ What it does:
             and that date's lines in retail_night_end_lines are replaced. post_text keeps the post exactly
             (only trailing blank space at the very end is trimmed). Then reads it back and checks it.
  4. CHECK   Warns (does not refuse) if /workspace/telegram-sort/daily-close.json has different money figures for that day.
- 5. TRADE MEMO (Lee, Dec 11 2026)  On a day with a trade the post ends with ONE extra line:
+ 5. TRADE MEMO (Lee, Dec 11 2026; sentence style approved 9:14 PM)  On a day with a trade the post ends with ONE extra line:
+              "Trade memo: DQ took 3 CS R and gave us 3 CS back, a $900.00 loss in stock value. Swadesh took 1 CS R, an $800.00 loss for now, and we get a CS box ($500.00) back later. Today's trade loss: $1,700.00 (not included in wholesale cost)."
+            The older style below is still accepted for posts already saved:
               "Trade memo: dropped off 3 CS R, picked up 3 CS (DQ). Wholesale stock cost +$900.00"
             or one-sided: "Trade memo: dropped off 1 CS R (Swadesh). Wholesale stock cost +$800.00" / "Trade memo: picked up 1 CS (Swadesh). Wholesale stock cost -$500.00".
             Older wording ("5 CS R out, 5 CS in") is accepted too.
@@ -206,15 +208,18 @@ def close_check(r):
             warns.append(f'post value for {b} is not a number; skipped')
     return warns
 
+# New sentence style (Lee approved Dec 11 2026 9:14 PM): ends "Today's trade loss|gain: $X.XX (not included in wholesale cost)." (loss = positive, gain = negative)
+MEMO_NEW_RE = re.compile(r"^Trade memo:\s*.+\.\s+Today's trade (?:(loss|gain):\s*\$([\d,]+\.\d{2})|no change in stock value:\s*\$0\.00)\s*\(not included in wholesale cost\)\.?\s*$", re.I)
 MEMO_RE = re.compile(r'^Trade memo:\s*(.+?)\.?\s+Wholesale stock cost\s+([+-])\$([\d,]+\.\d{2})\s*$')
 def trade_memo_lines(text):
     """Returns (amount Decimal or None, [memo lines]). Refuses a 'Trade memo:' line that is not in the exact format."""
     found = [l.strip() for l in text.split('\n') if re.match(r'^\s*Trade memo:', l, re.I)]
     total = Decimal(0)
     for l in found:
-        m = MEMO_RE.match(l)
-        if not m: raise Refuse(f'trade memo line is not in the format "Trade memo: <what>. Wholesale stock cost +$0.00": {l[:120]!r}')
-        total += (1 if m.group(2) == '+' else -1) * Decimal(m.group(3).replace(',', ''))
+        m = MEMO_RE.match(l); n = MEMO_NEW_RE.match(l)
+        if m: total += (1 if m.group(2) == '+' else -1) * Decimal(m.group(3).replace(',', ''))
+        elif n: total += (1 if n.group(1).lower() == 'loss' else -1) * Decimal(n.group(2).replace(',', '')) if n.group(1) else Decimal(0)
+        else: raise Refuse(f'trade memo line is not in the format "Trade memo: <partner> took ... . Today\'s trade loss: $0.00 (not included in wholesale cost)." (or the older "... Wholesale stock cost +$0.00"): {l[:160]!r}')
     if len(found) > 1: raise Refuse('more than one Trade memo line; use ONE line with one combined amount')
     if found and not text.rstrip().split('\n')[-1].lstrip().lower().startswith('trade memo:'):
         raise Refuse('the Trade memo line must be the very last line of the post')

@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261211c';
+const APP_VERSION = '20261211d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1163,7 +1163,10 @@ const tradeMemoAmount = text => {
   String(text || '').split('\n').forEach(line => {
     if (!/^\s*Trade memo:/i.test(line)) return;
     const m = /Wholesale stock cost\s*([+\-\u2212])\s*\$\s*([\d,]+(?:\.\d+)?)/i.exec(line);
-    if (m) sum += (m[1] === '+' ? 1 : -1) * Number(m[2].replace(/,/g, ''));
+    if (m) { sum += (m[1] === '+' ? 1 : -1) * Number(m[2].replace(/,/g, '')); return; }
+    // New sentence style (Lee approved Dec 11 2026 9:14 PM): "... Today's trade loss: $1,700.00 (not included in wholesale cost)." (a gain counts as negative)
+    const n = /Today's trade (loss|gain):\s*\$\s*([\d,]+(?:\.\d+)?)/i.exec(line);
+    if (n) sum += (n[1].toLowerCase() === 'loss' ? 1 : -1) * Number(n[2].replace(/,/g, ''));
   });
   return r2(sum);
 };
