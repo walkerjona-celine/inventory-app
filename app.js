@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261211d';
+const APP_VERSION = '20261211e';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -159,7 +159,6 @@ async function viewNightEnd(date) {
   catch (e) { if (!nightendMissingTable(e)) throw e; }
   $app.innerHTML = `<h2>${esc(nice(date))}</h2>
     ${r ? `<div class="card ne-post">${esc(r.post_text)}</div>` : `<p class="card">No Night End for this day.</p>`}
-    ${r && /^\s*Trade memo:/mi.test(r.post_text) ? `<div class="card"><div class="row"><span>Trade memo: wholesale stock cost</span><b>${signedMoney(tradeMemoAmount(r.post_text))}</b></div><div class="muted">Retail figures, cash, boxes, stock cost and profit above are not changed by it.</div></div>` : ''}
     <p><button class="big alt" data-h="#/nightend">Back to History</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
@@ -828,7 +827,6 @@ async function retailWholesaleHtml(cycle, qty) {
       <div class="row"><span>Retail cost of goods${open}</span><b>${money(ret.cost)}</b></div>
       <div class="row"><span>Wholesale cost of goods${open}</span><b>${money(tot[0])}</b></div>
       <div class="row"><span>Total cost of goods${open}</span><b>${money(r2(Number(ret.cost) + tot[0]))}</b></div>
-      ${tradeAdj ? `<div class="row"><span>Trade memos in this cycle${TRADE_MEMO_ADDS_TO_WHOLESALE ? ' (included above)' : ' (already in the counts above)'}</span><b>${signedMoney(tradeAdj)}</b></div>` : ''}
     </div>
     <p class="muted">Wholesale = overall boxes moved \u2212 retail boxes out. Retail is from ${ret.days} Night End${ret.days === 1 ? '' : 's'} in this cycle${cycle.open ? ' (through the latest one saved)' : ''}.
     ${unpricedNames.length ? unpricedNames.join(', ') + ' has no price yet, so its boxes are left out of the wholesale cost of goods. ' : ''}${neg ? 'A negative wholesale figure means more retail boxes were posted than the counts show moving; worth checking the counts or posts.' : ''}</p>`;
