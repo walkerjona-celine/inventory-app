@@ -94,3 +94,5 @@ table.sheet tr.total .pin { background: #fafbfc; }
 table.sheet tr.start td { color: #5b6672; }
 table.sheet .cats { font-weight: 500; font-size: 12px; }
 table.sheet td .flagtag { font-size: 11px; padding: 0 5px; }
+table.sheet small.ldays { display: block; font-weight: 400; font-size: 11px; white-space: nowrap; }
+table.sheet td.pin { white-space: normal; min-width: 92px; max-width: 150px; }

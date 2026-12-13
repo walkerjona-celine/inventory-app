@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261213d';
+const APP_VERSION = '20261213e';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -165,6 +165,102 @@ async function viewNightEnd(date) {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
+
+// ---------- Monthly Totals Ledger and Cycle Totals Ledger (Dec 13 2026) ----------
+// Display only. Every figure is worked out live from the saved Retail Night End records, the complete physical counts,
+// reloads and the current count figure each time the page opens; nothing is saved as a snapshot.
+const LEDGER_CATS = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
+function ledgerSum(rows) {
+  const t = { days: rows.length, before: 0, expenses: 0, after: 0, etransfer: 0, cost: 0, profit: 0, boxes: 0, cat: {} };
+  LEDGER_CATS.forEach(c => t.cat[c] = 0);
+  rows.forEach(r => {
+    t.before += Number(r.expected_before_expenses || 0);
+    t.expenses += Number(r.cash_expenses_total || 0);
+    t.after += Number(r.expected_after_expenses || 0);
+    t.etransfer += Number(r.e_transfer || 0);
+    t.cost += Number(r.stock_cost || 0);
+    t.profit += r.estimated_profit != null ? Number(r.estimated_profit) : Number(r.total_collected || 0) - Number(r.stock_cost || 0) - Number(r.cash_expenses_total || 0);
+    t.boxes += Number(r.retail_boxes_out || 0);
+    t.cat.Regular += Number(r.retail_regular || 0); t.cat.Real += Number(r.retail_real || 0); t.cat.PT += Number(r.retail_pt || 0);
+    t.cat.Crush += Number(r.retail_crush || 0); t.cat.Slims += Number(r.retail_slims || 0);
+  });
+  return t;
+}
+const lm = v => '<span class="' + (v < 0 ? 'neg' : '') + '">' + money(v) + '</span>';
+function ledgerTableHtml(lines, firstHead, showCogs) {
+  const head = '<tr><th class="pin">' + firstHead + '</th><th>Cash before expenses</th><th>Expenses</th><th>Cash after expenses</th><th>E-transfer</th>' + LEDGER_CATS.map(c => '<th>' + c + '</th>').join('') + '<th>Boxes out</th><th>Stock cost</th><th>Profit</th>' + (showCogs ? '<th>Count-based cost of goods</th>' : '') + '</tr>';
+  const cells = (t, cogs) => '<td class="num">' + lm(t.before) + '</td><td class="num">' + lm(t.expenses) + '</td><td class="num">' + lm(t.after) + '</td><td class="num">' + lm(t.etransfer) + '</td>' + LEDGER_CATS.map(c => '<td class="num">' + f2(t.cat[c]) + '</td>').join('') + '<td class="num">' + f2(t.boxes) + '</td><td class="num">' + lm(t.cost) + '</td><td class="num">' + lm(t.profit) + '</td>' + (showCogs ? '<td class="num">' + cogs + '</td>' : '') + '</tr>';
+  const body = lines.map(l => '<tr class="tap" data-h="' + l.href + '"><td class="pin">' + esc(l.label) + (l.sofar ? ' <span class="up">so far</span>' : '') + (l.daily ? '' : '<small class="muted ldays">' + l.days + ' day' + (l.days === 1 ? '' : 's') + '</small>') + '</td>' + cells(l.t, l.cogs)).join('');
+  const all = ledgerSum(lines.flatMap(l => l.rows));
+  const cogsTot = showCogs ? (lines.some(l => l.cogsNum != null) ? lm(r2(lines.reduce((a, l) => a + (l.cogsNum || 0), 0))) : '') : '';
+  return '<div class="tscroll"><table class="grid plain ledger sheet">' + head + (body || '<tr><td colspan="' + (showCogs ? 14 : 13) + '" class="muted">No Night Ends yet.</td></tr>') + '<tr class="total"><td class="pin">Total</td>' + cells(all, cogsTot) + '</table></div>';
+}
+function ledgerDaysHtml(rows, title, backHref, backText, note) {
+  const mine = rows.slice().sort((a, b) => a.business_date < b.business_date ? -1 : 1);
+  const lines = mine.map(r => ({ label: shortDate(r.business_date), daily: true, days: 1, t: ledgerSum([r]), rows: [r], href: '#/nightend/' + r.business_date, cogs: '' }));
+  return '<h2>' + esc(title) + '</h2>' + (note || '') + ledgerTableHtml(lines, 'Date', false) +
+    '<p class="muted">Retail only, from the saved daily Night Ends. Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column. Tap a day to open its Night End.</p>' +
+    '<p><button class="big alt" data-h="' + backHref + '">' + backText + '</button></p>';
+}
+async function viewMonthLedger(ym) {
+  setHead('Monthly Totals Ledger');
+  const rows = await loadNightEndRows();
+  if (ym && !/^\d{4}-\d{2}$/.test(ym)) return go('#/monthledger');
+  if (ym) {
+    const mine = rows.filter(r => r.business_date.startsWith(ym));
+    if (!mine.length) return go('#/monthledger');
+    $app.innerHTML = ledgerDaysHtml(mine, monthName(ym) + (ym === today().slice(0, 7) ? ' (so far)' : ''), '#/monthledger', 'Back to Monthly Totals Ledger');
+    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+    return;
+  }
+  const months = [...new Set(rows.map(r => r.business_date.slice(0, 7)))].sort();
+  const lines = months.map(m => { const mine = rows.filter(r => r.business_date.startsWith(m)); return { label: monthName(m), sofar: m === today().slice(0, 7), days: mine.length, t: ledgerSum(mine), rows: mine, href: '#/monthledger/' + m }; });
+  $app.innerHTML = '<h2>Monthly Totals Ledger</h2><p class="muted">Retail only, one line per month, added up live from the saved daily Night Ends. Oldest at top. Tap a month to see its days.</p>' +
+    ledgerTableHtml(lines, 'Month', false) +
+    '<p class="muted">Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column.</p>' +
+    '<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>';
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+// Count-based cost of goods for one cycle: (opening complete count + reloads) - closing count, at the stock rates.
+// The open cycle uses the current count figure as its closing count, the same as Boxes Moved.
+async function cycleCountCogs(cycle) {
+  const [data, costs] = await Promise.all([loadMovedData(), loadCategoryCosts()]);
+  const current = currentFigure(data.estimates, data.counted, data.cycles.length ? data.cycles[0].start : cycle.start);
+  const { qty } = movedByProduct(data, cycle, current);
+  let total = 0; const unpriced = [];
+  Object.keys(qty).forEach(id => {
+    const f = (S.allProducts.find(x => String(x.id) === String(id)) || productById(id) || {}).family;
+    const p = f ? costs[f] : null;
+    if (p == null || p === '') { if (Math.abs(Number(qty[id])) >= 0.05 && f) unpriced.push(f); return; }
+    total += Number(qty[id] || 0) * Number(p);
+  });
+  return { total: r2(total), unpriced: [...new Set(unpriced)] };
+}
+async function viewCycleLedger(key) {
+  setHead('Cycle Totals Ledger');
+  const [{ cycles }, rows] = await Promise.all([loadCycles(), loadNightEndRows()]);
+  const groups = cyclesWithNightEnds(cycles, rows).slice().reverse();   // oldest first
+  if (key) {
+    const g = groups.find(x => x.key === key);
+    if (!g) return go('#/cycleledger');
+    $app.innerHTML = ledgerDaysHtml(g.rows, g.label + (g.cycle && g.cycle.open ? ' (so far)' : ''), '#/cycleledger', 'Back to Cycle Totals Ledger',
+      g.cycle ? '' : '<p class="muted">These days are before the first complete physical count.</p>');
+    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+    return;
+  }
+  const lines = [];
+  for (const g of groups) {
+    let cogs = '', cogsNum = null;
+    if (g.cycle) { const c = await cycleCountCogs(g.cycle); cogsNum = c.total; cogs = lm(c.total) + (g.cycle.open ? ' <span class="up">so far</span>' : '') + (c.unpriced.length ? '<small class="muted ldays">' + esc(c.unpriced.join(', ')) + ' not priced</small>' : ''); }
+    lines.push({ label: g.label, sofar: !!(g.cycle && g.cycle.open), days: g.rows.length, t: ledgerSum(g.rows), rows: g.rows, href: '#/cycleledger/' + g.key, cogs, cogsNum });
+  }
+  $app.innerHTML = '<h2>Cycle Totals Ledger</h2><p class="muted">Retail money, one line per inventory cycle between complete physical counts (the same cycles as Boxes Moved and Cycle Totals), added up live from the saved daily Night Ends. Oldest at top. Tap a cycle to see its days.</p>' +
+    ledgerTableHtml(lines, 'Cycle', true) +
+    '<p class="muted">Profit = Total Collected - stock cost - cash expenses. Count-based cost of goods = (opening count + reloads) - closing count, at the stock rates; it covers all boxes moved, retail and wholesale. A count date\'s own Night End is in the cycle that count opens. Swipe the table sideways to see every column.</p>' +
+    '<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>';
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+
 // ---------- Retail Night End menu, Monthly Totals, Cycle Totals (Dec 9 2026, retail money only) ----------
 // Everything here is plain addition of the saved daily Night End records. Nothing wholesale, nothing estimated on the
 // monthly side. Stock figures (boxes moved, wholesale) live only on Boxes Moved, which is built on real physical counts.
@@ -173,11 +269,13 @@ async function viewRetailMenu() {
   $app.innerHTML = `
     <button class="big" data-h="#/nightend">History<small>Every day's Night End</small></button>
     <button class="big" data-h="#/monthly">Monthly Totals<small>Retail money added up by month</small></button>
-    <button class="big" data-h="#/cycletotals">Cycle Totals<small>Retail money added up between physical counts</small></button>`;
+    <button class="big" data-h="#/cycletotals">Cycle Totals<small>Retail money added up between physical counts</small></button>
+    <button class="big" data-h="#/monthledger">Monthly Totals Ledger<small>One line per month</small></button>
+    <button class="big" data-h="#/cycleledger">Cycle Totals Ledger<small>One line per inventory cycle</small></button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
-const NE_FIELDS = 'business_date, total_collected, e_transfer, cash_expenses_total, cash_picked_up_total, retail_boxes_out, retail_regular, retail_real, retail_pt, retail_crush, retail_slims, stock_cost, post_text';
+const NE_FIELDS = 'business_date, total_collected, e_transfer, cash_expenses_total, cash_picked_up_total, retail_boxes_out, retail_regular, retail_real, retail_pt, retail_crush, retail_slims, stock_cost, post_text, expected_before_expenses, expected_after_expenses, estimated_profit';
 async function loadNightEndRows() {
   try { return await q(sb.from('retail_night_ends').select(NE_FIELDS).order('business_date', { ascending: false })); }
   catch (e) { if (!nightendMissingTable(e)) throw e; return []; }
@@ -1291,8 +1389,8 @@ async function viewTradeNew() {
       <td class="num"><input data-p="${p.id}" data-k="out" inputmode="decimal" aria-label="${esc(p.display_name)} dropped off"></td>
       <td class="num"><input data-p="${p.id}" data-k="in" inputmode="decimal" aria-label="${esc(p.display_name)} picked up"></td></tr>`).join('')).join('')}
     </tbody></table>
-    <p class="muted">Optional notes</p>
-    <p><input type="text" id="note" placeholder="Optional"></p>
+    <p class="muted">Memo / Notes</p>
+    <p><input type="text" id="note" placeholder=""></p>
     <div class="card" id="tr-val"></div>
     <div class="card calc" id="tr-calc">
       <label for="tr-cartons">Cartons</label>
@@ -1369,13 +1467,13 @@ async function loadMainPayments() {
   return q(sb.from('main_payments').select('id, pay_date, amount, memo').order('pay_date', { ascending: false }).order('id'));
 }
 function mainPayNotReady() {
-  setHead('Received');
-  $app.innerHTML = `<h2>Received</h2><p class="card">This section is being set up and is not ready yet.</p>`;
+  setHead('Paid to Main');
+  $app.innerHTML = `<h2>Paid to Main</h2><p class="card">This section is being set up and is not ready yet.</p>`;
 }
 function viewMainPayMenu() {
-  setHead('Received');
+  setHead('Paid to Main');
   $app.innerHTML = `
-    <h2>Received</h2>
+    <h2>Paid to Main</h2>
     <button class="big alt" data-h="#/mainpay/new">Add a Payment</button>
     <button class="big alt" data-h="#/mainpay/history">Payment History</button>
     <button class="big alt" data-h="#/mainpay/totals">Totals</button>
@@ -1399,7 +1497,7 @@ async function viewMainPayHistory() {
     ${rows.map(r => `<div class="card"><div class="row"><span class="muted">${esc(nice(r.pay_date))}</span><b>${money(r.amount)}</b></div>
       ${r.memo ? `<div>${esc(r.memo)}</div>` : ''}
       <div class="chips"><button class="chip" data-h="#/mainpay/edit/${esc(r.id)}">Edit</button></div></div>`).join('') || '<p class="card">No payments yet.</p>'}
-    <p><button class="big alt" data-h="#/mainpay">Back to Received</button></p>`;
+    <p><button class="big alt" data-h="#/mainpay">Back to Paid to Main</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 async function viewMainPayTotals() {
@@ -1414,7 +1512,7 @@ async function viewMainPayTotals() {
       <div style="font-size:30px;font-weight:700">${money(total)}</div>
       <div class="muted">${rows.length} payment${rows.length === 1 ? '' : 's'}</div>
     </div>
-    <p><button class="big alt" data-h="#/mainpay">Back to Received</button></p>`;
+    <p><button class="big alt" data-h="#/mainpay">Back to Paid to Main</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 // Shared form for a new payment (r = null) and editing one (r = the saved row).
@@ -1428,9 +1526,9 @@ function mainPayForm(r) {
     <input type="date" id="mp-date" value="${esc(d)}" max="${t}">
     <p class="muted">Amount ($)</p>
     <p><input type="text" id="mp-amt" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${editing ? esc(r2(r.amount)) : ''}"></p>
-    <p class="muted">Optional memo</p>
-    <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="Optional" value="${editing ? esc(r.memo || '') : ''}"></p>
-    <p><button class="big alt" data-h="${editing ? '#/mainpay/history' : '#/mainpay'}">${editing ? 'Back to Payment History' : 'Back to Received'}</button></p>
+    <p class="muted">Memo / Notes</p>
+    <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="" value="${editing ? esc(r.memo || '') : ''}"></p>
+    <p><button class="big alt" data-h="${editing ? '#/mainpay/history' : '#/mainpay'}">${editing ? 'Back to Payment History' : 'Back to Paid to Main'}</button></p>
     ${editing ? `<p style="margin-top:24px"><button class="big danger" id="mp-del">Delete payment</button></p>` : ''}
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="mp-tot"></div><button id="mp-save">${editing ? 'Save changes' : 'Save payment'}</button></div>`;
@@ -1463,7 +1561,7 @@ function mainPayForm(r) {
       leaveGuard = null; go('#/mainpay/history');
     } catch (e) {
       el('mp-save').disabled = false;
-      if (mainPayMissing(e)) toast('Received is not set up yet.'); else fail(e);
+      if (mainPayMissing(e)) toast('Paid to Main is not set up yet.'); else fail(e);
     }
   };
   if (editing) el('mp-del').onclick = async () => {
@@ -2003,6 +2101,8 @@ async function route() {
     else if (page === 'retail') await viewRetailMenu();
     else if (page === 'monthly') await viewMonthly(a);
     else if (page === 'cycletotals') await viewCycleTotals(a);
+    else if (page === 'monthledger') await viewMonthLedger(a);
+    else if (page === 'cycleledger') await viewCycleLedger(a);
     else await viewHome();
   } catch (e) { fail(e); $app.innerHTML = `<p class="err">Could not load this page.</p><button class="big" onclick="location.reload()">Try again</button>`; }
 }

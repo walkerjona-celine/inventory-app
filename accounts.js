@@ -10,7 +10,7 @@ const amtTxt = n => Number(n) < 0 ? '-' + money(-Number(n)) : money(n);
 const parts4 = () => ((location.hash || '').split('?')[1] || '').replace(/^back=/, '');
 const noQ = x => x === undefined ? x : String(x).split('?')[0];
 const ACCT_CATS = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
-const PAID_TO = ['Saskatoon Depot', 'Main', 'Other'];   // choices for a new payment (old entries with nothing recorded show "Not recorded")
+const PAID_TO = ['Saskatoon Depot', 'Main', 'Other'];   // choices for a new payment (old entries with nothing recorded show blank)
 const A = { accts: [], entries: [] };
 const acctMissing = e => /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
 const acctRand = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -39,7 +39,7 @@ const entryOrderTotal = e => {
   if (!ls.length || ls.some(l => l.price === null || l.price === undefined || l.price === '')) return null;
   return r2(ls.reduce((s, l) => s + Number(l.boxes || 0) * Number(l.price), 0));
 };
-const paidToLabel = e => e.paid_to === 'Other' ? (e.paid_to_other ? e.paid_to_other : 'Other') : ((!e.paid_to || e.paid_to === "Don't know") ? 'Not recorded' : e.paid_to);
+const paidToLabel = e => e.paid_to === 'Other' ? (e.paid_to_other ? e.paid_to_other : 'Other') : ((!e.paid_to || e.paid_to === "Don't know") ? '' : e.paid_to);
 // Entries that need a look: a possible duplicate, or a ledger-only entry with no Telegram post behind it.
 const needsLook = e => /possible duplicate|from the business ledger|no supporting telegram post|ledger[- ]only/i.test(e.notes || '') || /business ledger .*only \(no .* post/i.test(e.source || '');
 const flagTag = e => needsLook(e) ? '<span class="flagtag" title="Needs a look">Needs a look</span>' : '';
@@ -218,7 +218,7 @@ function entrySummary(e) {
   const bits = [];
   if ((e.lines || []).length) bits.push((isUpcoming(e) ? 'Upcoming: ' : 'Delivery: ') + (e.kind === 'trade' ? 'Exchange: ' : '') + linesTxt(e.lines) + ' (' + boxTxt(entryBoxes(e)) + ' bxs)' + (e.where ? ' · ' + e.where : ''));
   else if (entryPaid(e) > 0) bits.push('Payment');
-  if (entryPaid(e) > 0) bits.push('Paid ' + amtTxt(entryPaid(e)) + ' to ' + paidToLabel(e));
+  if (entryPaid(e) > 0) bits.push('Paid ' + amtTxt(entryPaid(e)) + (paidToLabel(e) ? ' to ' + paidToLabel(e) : ''));
   if (!bits.length && e.notes) bits.push(e.notes);
   return bits.join(' · ');
 }
@@ -338,7 +338,7 @@ function viewPayPosts(id) {
     '<div class="card"><div class="muted">Total paid (every payment on file)</div><div style="font-size:30px;font-weight:700">' + amtTxt(total) + '</div><div class="muted">' + ps.length + ' payment' + (ps.length === 1 ? '' : 's') + '</div>' +
     Object.entries(split).map(([k, v]) => '<div class="row"><span class="muted">Paid to ' + esc(k) + '</span><span>' + amtTxt(v) + '</span></div>').join('') + '</div>' +
     es.map(e => '<div class="card" id="entry-' + esc(e.id) + '"><div class="row"><span class="muted">' + esc(nice(e.date)) + ' ' + flagTag(e) + '</span>' + (entryPaid(e) > 0 ? '<b>' + amtTxt(entryPaid(e)) + '</b>' : '') + '</div>' +
-      (e.kind === 'balance_edit' || e.kind === 'statement' ? '<div>' + esc(entrySummary(e)) + '</div>' : '<div>Paid to ' + esc(paidToLabel(e)) + '</div>') +
+      (e.kind === 'balance_edit' || e.kind === 'statement' ? '<div>' + esc(entrySummary(e)) + '</div>' : (paidToLabel(e) ? '<div>Paid to ' + esc(paidToLabel(e)) + '</div>' : '')) +
       memoHtml(e) + (e.source ? '<div class="muted">Source: ' + esc(e.source) + '</div>' : '') + editBtn(a, e, 'payposts') + '</div>').join('') +
     (es.length ? '' : '<p class="card">No payments yet.</p>') + postsBack(a);
   acctWire(); scrollToEntry();
@@ -433,7 +433,7 @@ function viewAcctDelivery(id, entryId) {
     '<div id="ae-lines"></div>' +
     '<label><input type="checkbox" id="ae-trade"' + (old && old.kind === 'trade' ? ' checked' : '') + '> This is an exchange (boxes back to us are typed as negative boxes)</label>' +
     '<div class="card" id="ae-math"></div>' +
-    '<label>Memo / notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
+    '<label>Memo / Notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
     (old && old.source ? '<p class="muted">Source: ' + esc(old.source) + '</p>' : '') +
     '<h3>Telegram post</h3><p class="muted">For preparing a delivery post: customer, products, boxes, destination, total.</p><textarea id="ae-post" rows="9" style="width:100%" readonly></textarea><button class="chip" id="ae-copy">Copy post</button>' +
     '<p><button class="big alt" data-h="' + (backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + backTo + '/' + esc(a.id)) + '">Back</button></p>' +
@@ -562,7 +562,7 @@ function viewAcctPayment(id, entryId) {
     '<label>Payment received ($)</label><input type="text" id="ae-pay" inputmode="decimal" autocomplete="off" placeholder="0.00" value="' + (old && old.payment ? esc(r2(old.payment)) : '') + '">' +
     '<label>Paid to</label><select id="ae-paidto"><option value="">Choose&hellip;</option>' + PAID_TO.map(v => opt(v, old ? old.paid_to : '')).join('') + '</select>' +
     '<input type="text" id="ae-paidother" placeholder="Name (e.g. Alex)" autocomplete="off" value="' + esc(old ? old.paid_to_other || '' : '') + '" style="margin-top:8px">') +
-    '<label>Memo / notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
+    '<label>Memo / Notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
     (old && old.source ? '<p class="muted">Source: ' + esc(old.source) + '</p>' : '') +
     (isBal ? '' : '<div class="card" id="ae-math"></div><h3>Telegram post</h3><textarea id="ae-post" rows="6" style="width:100%" readonly></textarea><button class="chip" id="ae-copy">Copy post</button>') +
     '<p><button class="big alt" data-h="' + (backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + backTo + '/' + esc(a.id)) + '">Back</button></p>' +
@@ -582,7 +582,7 @@ function viewAcctPayment(id, entryId) {
     const pt = el('ae-paidto').value;
     const out = [nice(el('ae-date').value || todayRegina()), a.name, ''];
     out.push('Payment received: ' + (pay > 0 ? amtTxt(pay) : '-'));
-    out.push('Paid to: ' + (pt === 'Other' ? (el('ae-paidother').value.trim() || 'Other') : (pt || '-')));
+    if (pt === 'Other' || pt) out.push('Paid to: ' + (pt === 'Other' ? (el('ae-paidother').value.trim() || 'Other') : pt));
     el('ae-post').value = out.join('\n');
   };
   upd();
@@ -606,10 +606,10 @@ function viewAcctPayment(id, entryId) {
       if (isNaN(pay)) return toast('Payment must be a number (up to 2 decimals).');
       if (!(pay > 0) && !notes) return toast('Type the payment amount.');
       const pt = el('ae-paidto').value;
-      if (!pt && pay > 0 && !(old && (old.paid_to === "Don't know" || !old.paid_to))) return toast('Choose who it was paid to.');
+      // No choice = saved blank (Dec 13 2026).
       if (pt === 'Other' && !el('ae-paidother').value.trim()) return toast('Type the name for Other.');
       e = Object.assign({}, old || { id: 'p' + acctRand(), acct: a.id, by: S.name, at: new Date().toISOString(), source: 'app' }, {
-        type: 'payment', date: dt, lines: [], payment: pay || null, paid_to: pt || (old ? old.paid_to || null : null), paid_to_other: pt === 'Other' ? el('ae-paidother').value.trim() : '', notes });
+        type: 'payment', date: dt, lines: [], payment: pay || null, paid_to: pt || null, paid_to_other: pt === 'Other' ? el('ae-paidother').value.trim() : '', notes });
     }
     if (old) { e.edited_by = S.name; e.edited_at = new Date().toISOString(); }
     const dup = !old && !isBal && A.entries.find(x => x.acct === a.id && x.date === dt && entryPaid(x) === Number(e.payment || 0) && entryPaid(x) > 0);
@@ -643,7 +643,7 @@ function viewAcctForm(id, type) {
     (hasStart ? '' : '<label>Starting balance ($, optional; use - for a credit)</label><input type="text" id="af-bal" inputmode="decimal" autocomplete="off" value="">' +
     '<label>Balance as of (date)</label><input type="date" id="af-date" value="' + esc(todayRegina()) + '">' +
     '<label>Where the starting balance came from</label><input type="text" id="af-src" autocomplete="off" value="">') +
-    '<label>Notes</label><textarea id="af-notes" rows="3" style="width:100%">' + esc(a ? a.notes || '' : '') + '</textarea>' +
+    '<label>Memo / Notes</label><textarea id="af-notes" rows="3" style="width:100%">' + esc(a ? a.notes || '' : '') + '</textarea>' +
     '<p><button class="big alt" data-h="' + (a ? '#/accounts/acct/' + esc(a.id) : '#/accounts/' + t) + '">Back</button></p>' +
     (a ? '<p style="margin-top:24px"><button class="big danger" id="af-del">Delete account</button></p>' : '') +
     '<div style="height:90px"></div><div class="savebar"><div class="tot"></div><button id="af-save">' + (a ? 'Save changes' : 'Add account') + '</button></div>';
