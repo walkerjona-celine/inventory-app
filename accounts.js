@@ -78,8 +78,8 @@ function acctPricesSeen(acct) {
   }
   return out;
 }
-// Label for the account's balance: 'Running balance' only on payments-only accounts (no entered balance), 'Balance' on all others.
-const balLabel = a => a.mode === 'payments_only' ? 'Running balance' : 'Balance';
+// Label for an account's balance: 'Balance' on every account.
+const balLabel = a => 'Balance';
 const balTxt = b => b === null || b === undefined ? 'Not set' : amtTxt(b);
 const balCls = b => b === null || b === undefined ? 'muted' : (b < 0 ? 'neg' : '');
 function acctWire() { $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h)); }
