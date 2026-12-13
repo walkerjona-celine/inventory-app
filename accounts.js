@@ -78,6 +78,8 @@ function acctPricesSeen(acct) {
   }
   return out;
 }
+// Label for the account's balance: 'Running balance' only on payments-only accounts (no entered balance), 'Balance' on all others.
+const balLabel = a => a.mode === 'payments_only' ? 'Running balance' : 'Balance';
 const balTxt = b => b === null || b === undefined ? 'Not set' : amtTxt(b);
 const balCls = b => b === null || b === undefined ? 'muted' : (b < 0 ? 'neg' : '');
 function acctWire() { $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h)); }
@@ -253,11 +255,11 @@ function viewPaySummary(id) {
   const balCell = b => b === null || b === undefined ? '' : '<span class="' + (b < 0 ? 'neg' : '') + '">' + amtTxt(b) + '</span>';
   $app.innerHTML = '<h2>' + esc(a.name) + ': Payments Summary</h2>' +
     (po ? '<p class="muted">Payments only.</p>' : '') +
-    '<div class="tscroll"><table class="grid plain ledger"><tr><th>Date</th><th>What</th><th>Paid</th><th>Paid to</th><th>Running balance</th></tr>' +
+    '<div class="tscroll"><table class="grid plain ledger"><tr><th>Date</th><th>What</th><th>Paid</th><th>Paid to</th><th>' + balLabel(a) + '</th></tr>' +
     lines.map(l => '<tr' + (l.start ? '' : ' class="tap" data-h="#/accounts/' + l.target + '/' + esc(a.id) + '?e=' + esc(l.e.id) + '"') + '><td>' + esc(shortD(l.e.date)) + '</td><td>' + esc(l.what) + memoMark(l.e) + (needsLook(l.e) ? ' <span class="flagtag">Check</span>' : '') + '</td><td class="num">' + l.paid + '</td><td class="wrap">' + esc(l.to) + '</td><td class="num">' + balCell(l.bal) + '</td></tr>').join('') +
     '<tr class="total"><td></td><td>Total paid</td><td class="num">' + amtTxt(totalPaid) + '</td><td></td><td class="num">' + balCell(s.balance) + '</td></tr>' +
     '</table></div>' +
-    '<div class="card"><div class="row"><span>Running balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div></div>' +
+    '<div class="card"><div class="row"><span>' + balLabel(a) + '</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div></div>' +
     (lines.length ? '<p class="muted">Oldest at top. &#9998; = has a memo. Tap a line to open it.</p>' : '<p class="card">No payments yet.</p>') +
     postsBack(a);
   acctWire();
@@ -493,7 +495,7 @@ function viewAcctPayment(id, entryId) {
   const opt = (v, cur) => '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>';
   $app.innerHTML = '<h2>' + (isEdit ? 'Edit ' + (isBal ? 'Balance Edit' : 'Payment') + ' (' + esc(nice(old.date)) + ')' : 'New Payment') + '</h2>' +
     '<label>Account</label><select id="ae-acct"' + (isEdit ? ' disabled' : '') + '>' + acctGroups(a) + '</select>' +
-    '<div class="card"><div class="muted">Running balance' + (a.mode === 'payments_only' ? ' (payments only)' : '') + '</div><div class="row"><b class="' + balCls(balNow) + '" style="font-size:26px">' + balTxt(balNow) + '</b></div></div>' +
+    '<div class="card"><div class="muted">' + balLabel(a) + (a.mode === 'payments_only' ? ' (payments only)' : '') + '</div><div class="row"><b class="' + balCls(balNow) + '" style="font-size:26px">' + balTxt(balNow) + '</b></div></div>' +
     '<label>Date</label><input type="date" id="ae-date" value="' + esc(old ? old.date : todayRegina()) + '"><div class="muted">Today by default. Change it to add an older payment; the lists stay in date order.</div>' +
     (isBal ? '<p class="card">' + esc(entrySummary(old)) + '</p>' :
     '<label>Payment received ($)</label><input type="text" id="ae-pay" inputmode="decimal" autocomplete="off" placeholder="0.00" value="' + (old && old.payment ? esc(r2(old.payment)) : '') + '">' +
@@ -514,8 +516,8 @@ function viewAcctPayment(id, entryId) {
     const pay = payVal() || 0;
     const after = balBefore === null ? null : r2(balBefore - pay);
     el('ae-math').innerHTML = (balBefore === null ? '<div class="muted">No balance set yet.</div>' :
-      '<div class="row"><span>Running balance before this payment</span><span>' + amtTxt(balBefore) + '</span></div><div class="row"><span>- Payment</span><span>' + amtTxt(pay) + '</span></div><div class="row"><span>Running balance after this payment</span><b>' + amtTxt(after) + '</b></div>');
-    el('ae-tot').innerHTML = after === null ? '' : 'Running balance after <b>' + amtTxt(after) + '</b>';
+      '<div class="row"><span>' + balLabel(a) + ' before this payment</span><span>' + amtTxt(balBefore) + '</span></div><div class="row"><span>- Payment</span><span>' + amtTxt(pay) + '</span></div><div class="row"><span>' + balLabel(a) + ' after this payment</span><b>' + amtTxt(after) + '</b></div>');
+    el('ae-tot').innerHTML = after === null ? '' : balLabel(a) + ' after <b>' + amtTxt(after) + '</b>';
     const pt = el('ae-paidto').value;
     const out = [nice(el('ae-date').value || todayRegina()), a.name, ''];
     out.push('Payment received: ' + (pay > 0 ? amtTxt(pay) : '-'));
