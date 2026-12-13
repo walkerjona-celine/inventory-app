@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261211f';
+const APP_VERSION = '20261212a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -84,7 +84,7 @@ function viewLogin() {
 }
 
 // ---------- home ----------
-// Home is three big buttons (Dec 8 2026; Main Money Received added Dec 10 2026): Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
+// Home buttons (Dec 8 2026; Main Money Received added Dec 10 2026; Wholesale and Retail Accounts added Dec 12 2026, see accounts.js): Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
 async function viewHome() {
   lastHomeRefresh = Date.now();
   setHead('Depot', false);
@@ -92,6 +92,8 @@ async function viewHome() {
     <button class="big" data-h="#/inventory">Inventory</button>
     <button class="big" data-h="#/retail">Retail Night End</button>
     <button class="big" data-h="#/mainpay">Main Money</button>
+    <button class="big" data-h="#/accounts/wholesale">Wholesale Accounts</button>
+    <button class="big" data-h="#/accounts/retail">Retail Accounts</button>
     <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
@@ -332,7 +334,7 @@ function dateChips(cur, extra = []) {
 
 // ---------- count page ----------
 
-// ---------- clear-out of finished cycles (Walker, Dec 7 2026) ----------
+// ---------- clear-out of finished cycles (Lee, Dec 7 2026) ----------
 // "I really don't care about old estimates. Just the physical counts and today's current box estimate."
 // When a complete count (every active place) exists, the daily retail/wholesale/promo/trade move rows dated before it are
 // deleted. Counts, reloads/restocks (restock_in, any date) and the estimates dated on/after the count are never touched.
@@ -464,7 +466,7 @@ async function viewSummary(date, sub) {
   for (const pid in counted) for (const lid in counted[pid]) { locTot[lid] = (locTot[lid] || 0) + counted[pid][lid]; total += counted[pid][lid]; }
   const prevTotal = Object.values(prevBy).reduce((a, b) => a + b, 0);
   const expected = prev ? r2(prevTotal + mvTot) : null;
-  // Finished cycles' daily outs are cleared once a newer complete count exists (Walker, Dec 7 2026), so the old
+  // Finished cycles' daily outs are cleared once a newer complete count exists (Lee, Dec 7 2026), so the old
   // expected/difference can no longer be worked out. Only compare while the outs of that period are still stored.
   const cmp = !!prev && mvOut < 0;
   const missing = activeLocs().filter(l => !counts.some(c => c.count_date === date && c.location_id === l.id));
@@ -538,7 +540,7 @@ async function viewCurrent() {
     // Deliveries and app trades saved, edited or deleted after this snapshot was written feed the estimate right away (Dec 10 2026).
     tradeNote = pendingNote(await applyPending(qty, cycle.filter(r => r.est_date === date), latestCount));
     const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
-    // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
+    // Former Home card wording (Lee, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
     basisLine = now && now.last_count_date
       ? `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(now.stock_in_since)} \u00b7 out ${f2(now.out_since)}`
       : await lastFullCountLine(latestCount);
@@ -548,7 +550,7 @@ async function viewCurrent() {
     lines.forEach(r => { qty[r.product_id] = Number(r.decimal_boxes); });
     // Newer full count than the newest snapshot: deliveries and trades dated on/after the count (counts are mornings) are added on top.
     tradeNote = pendingNote(await applyPending(qty, [], latestCount));
-    // Former Home card wording (Walker, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
+    // Former Home card wording (Lee, Dec 7 2026, t1992u/t1993u): same data and formatting (out keeps its minus sign via f2).
     basisLine = now && now.last_count_date
       ? `Last full count ${nice(now.last_count_date)}: ${f2(now.last_count_total)} \u00b7 in ${sgn(now.stock_in_since)} \u00b7 out ${f2(now.out_since)}`
       : await lastFullCountLine(latestCount);
@@ -662,7 +664,7 @@ async function viewValue() {
 
 
 // ---------- boxes moved between complete counts (read-only) ----------
-// Walker, Dec 7 2026: finished-cycle daily estimates and daily retail/wholesale
+// Lee, Dec 7 2026: finished-cycle daily estimates and daily retail/wholesale
 // moves will eventually be deleted. Only counts and reloads are kept.
 // Boxes moved for a finished cycle = opening complete count + reloads in that cycle
 //   − closing complete count.
@@ -895,7 +897,7 @@ async function viewMoved(start) {
 }
 
 // ---------- past entries ----------
-// Edit choices for a count date (Walker, Dec 7 2026, t1976u): the count-date page is read-only with one Edit button;
+// Edit choices for a count date (Lee, Dec 7 2026, t1976u): the count-date page is read-only with one Edit button;
 // Edit lists each storage, which opens the existing fix-count form for that storage and date.
 async function viewSummaryEdit(date) {
   setHead('Count History');
@@ -907,7 +909,7 @@ async function viewSummaryEdit(date) {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
-// Count Summary list (Walker approved Dec 7 2026, t1973u/t1974u): Past Entries merged into Count Summary.
+// Count Summary list (Lee approved Dec 7 2026, t1973u/t1974u): Past Entries merged into Count Summary.
 // One button per complete count date (every active storage counted), newest first, in the old Past Entries style.
 // Tapping a date opens #/summary/<date> (the side-by-side table of all storages with the summary figures on top).
 async function viewSummaryList() {
@@ -930,7 +932,7 @@ async function viewSummaryList() {
 }
 
 // ---------- Daily Estimates (was Day's moves; current cycle only) ----------
-// Walker approved Dec 7 2026 (t1953u). Each day since the latest complete count that has daily move records, newest first.
+// Lee approved Dec 7 2026 (t1953u). Each day since the latest complete count that has daily move records, newest first.
 // The clear-out deletes daily move records dated before the latest complete count, so after a new count this list is empty
 // until the next day's records come in.
 const DAY_RETAIL_TYPES = ['retail_out', 'promo_out'];
@@ -1484,7 +1486,7 @@ async function viewMainPayEdit(id) {
 
 // ---------- router ----------
 
-// ---------- Deliveries (Walker approved Dec 7 2026, t1959u) ----------
+// ---------- Deliveries (Lee approved Dec 7 2026, t1959u) ----------
 // Deliveries are the restock_in rows in movements (restocks / reloads). The DB type is unchanged.
 // One delivery = the per-product rows that share a date and a delivery group.
 // Optional details (group, source note, cost, amount paid) use additive columns from
@@ -1627,7 +1629,7 @@ async function viewDeliveries(sub, key, from) {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('export').onclick = () => exportDeliveriesCsv(rows);
 }
-// Short source label for the Delivery History list (Walker, Dec 7 2026, t1964u): the source note if set,
+// Short source label for the Delivery History list (Lee, Dec 7 2026, t1964u): the source note if set,
 // otherwise "Found product" when the stored note starts with "Found product reload". Never the long note.
 // Display only: stored note text is not changed.
 function shortSourceLabel(d) {
@@ -1647,7 +1649,7 @@ function exportDeliveriesCsv(rows) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
-// Read-only delivery view (Walker, Dec 7 2026, t1967u): styled like the Current count page.
+// Read-only delivery view (Lee, Dec 7 2026, t1967u): styled like the Current count page.
 // Only products with boxes > 0, grouped by category with category totals and an overall total. No notes, no inputs,
 // no delete/save. Bottom: Edit (opens the edit form) + Back.
 async function viewDeliveryRead(key, from) {
@@ -1693,7 +1695,7 @@ async function viewDeliveryRead(key, from) {
 
 // Add / edit one delivery
 async function viewDeliveryEdit(key, from, newDate, mode) {
-  // Opened from Past entries (Walker approved Dec 7 2026): back / after save / after delete returns to Past entries.
+  // Opened from Past entries (Lee approved Dec 7 2026): back / after save / after delete returns to Past entries.
   // Past Entries no longer lists deliveries (Dec 7 2026, t1973u): old .../past links behave like Delivery History.
   const suffix = '';
   const backHash = '#/deliveries';
@@ -1758,7 +1760,7 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
     if (!lines.length) return toast('Type boxes for at least one product.');
     if (d && !confirm(`Replace this delivery (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
     if (!d) { const dup = sameDayAt(dt).find(x => x.total === r2(lines.reduce((a, l) => a + l.boxes, 0))); if (dup && !confirm(`A delivery of ${f2(dup.total)} boxes is already saved on ${nice(dt)}. Save this one as well?`)) return; }
-    // The notes field was removed from the edit form (Walker, Dec 7 2026, t1967u): keep the stored note exactly as it is.
+    // The notes field was removed from the edit form (Lee, Dec 7 2026, t1967u): keep the stored note exactly as it is.
     const head = { date: dt, location_id: null, sourceNote: srcText, note: d ? (d.lines[0].rawNote ?? d.note ?? '') : '' };
     // keep each product line's original source (seed / app / delivery) and stored location when editing (t1966u: never change stored locations)
     // A product added while editing takes the delivery's own source, so a backfilled delivery keeps its backfill marker (source + group).
@@ -1927,7 +1929,7 @@ async function viewSinceStart() {
   const latestCount = cycles.length ? cycles[0].start : null;
   const current = currentFigure(data.estimates, data.counted, latestCount);
   const rows = await loadDeliveryRows();
-  // Always from the very beginning, opening stock 0 (Walker, Dec 7 2026, t1972u: start-date setting removed).
+  // Always from the very beginning, opening stock 0 (Lee, Dec 7 2026, t1972u: start-date setting removed).
   const del = {};
   rows.forEach(r => addQty(del, r.product_id, r.boxes));
   const ids = new Set([...Object.keys(del), ...Object.keys(current.qty)]);
@@ -1993,6 +1995,7 @@ async function route() {
     else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
     else if (page === 'trades') await viewTrades(a);
     else if (page === 'mainpay') await viewMainPay(a, b);
+    else if (page === 'accounts') await viewAccounts(a, b, parts[4]);
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
