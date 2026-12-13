@@ -115,9 +115,7 @@ function viewAcctList(type) {
   const title = type === 'wholesale' ? 'Wholesale Accounts' : 'Retail Accounts';
   setHead(title);
   const list = A.accts.filter(a => a.type === type);
-  const mc = type === 'wholesale' ? mainCollected() : null;
   $app.innerHTML = '<h2>' + title + '</h2>' +
-    (mc ? '<div class="card"><div class="muted">Money collected for Main (all wholesale accounts, all payments on file)</div><div style="font-size:26px;font-weight:700">' + amtTxt(mc.total) + '</div><div class="chips"><button class="chip" data-h="#/accounts/main">By account</button></div></div>' : '') +
     '<button class="big" data-h="#/accounts/delivery/' + esc(list[0] ? list[0].id : '') + '?back=' + type + '">New Delivery</button>' +
     '<button class="big" data-h="#/accounts/payment/' + esc(list[0] ? list[0].id : '') + '?back=' + type + '">New Payment</button>' +
     list.map(a => { const s = acctSheet(a); const last = acctEntries(a.id).slice(-1)[0];
@@ -133,7 +131,6 @@ function viewAcctMain() {
   setHead('Money for Main');
   const mc = mainCollected();
   $app.innerHTML = '<h2>Money collected for Main</h2><p class="muted">Every payment on file from the wholesale accounts (they are all Main\'s accounts), split by who it was paid to.</p>' +
-    '<div class="card"><div class="muted">Overall</div><div style="font-size:30px;font-weight:700">' + amtTxt(mc.total) + '</div></div>' +
     mc.byAcct.map(x => '<div class="card"><div class="row"><b>' + esc(x.a.name) + '</b><b>' + amtTxt(x.t) + '</b></div>' +
       Object.entries(x.split).map(([k, v]) => '<div class="row"><span class="muted">Paid to ' + esc(k) + '</span><span>' + amtTxt(v) + '</span></div>').join('') +
       '<div class="muted">' + x.n + ' payment' + (x.n === 1 ? '' : 's') + '</div></div>').join('') +
