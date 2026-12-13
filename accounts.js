@@ -10,8 +10,7 @@ const amtTxt = n => Number(n) < 0 ? '-' + money(-Number(n)) : money(n);
 const parts4 = () => ((location.hash || '').split('?')[1] || '').replace(/^back=/, '');
 const noQ = x => x === undefined ? x : String(x).split('?')[0];
 const ACCT_CATS = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
-const PAID_TO = ["Don't know", 'Saskatoon Depot', 'Main', 'Other'];
-const WHO_COLLECTS = ["Don't know", 'Saskatoon Depot', 'Main', 'Deferred by Main'];
+const PAID_TO = ['Saskatoon Depot', 'Main', 'Other'];   // choices for a new payment (old entries with nothing recorded show "Not recorded")
 const A = { accts: [], entries: [] };
 const acctMissing = e => /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
 const acctRand = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -40,7 +39,13 @@ const entryOrderTotal = e => {
   if (!ls.length || ls.some(l => l.price === null || l.price === undefined || l.price === '')) return null;
   return r2(ls.reduce((s, l) => s + Number(l.boxes || 0) * Number(l.price), 0));
 };
-const paidToLabel = e => e.paid_to === 'Other' ? (e.paid_to_other ? e.paid_to_other : 'Other') : (e.paid_to || "Don't know");
+const paidToLabel = e => e.paid_to === 'Other' ? (e.paid_to_other ? e.paid_to_other : 'Other') : ((!e.paid_to || e.paid_to === "Don't know") ? 'Not recorded' : e.paid_to);
+// Entries that need a look: a possible duplicate, or a ledger-only entry with no Telegram post behind it.
+const needsLook = e => /possible duplicate|from the business ledger|no supporting telegram post|ledger[- ]only/i.test(e.notes || '') || /business ledger .*only \(no .* post/i.test(e.source || '');
+const flagTag = e => needsLook(e) ? '<span class="flagtag" title="Needs a look">Needs a look</span>' : '';
+// Usual Prices (per box, by category) live on the account row: usual_prices {Regular:{price,since}, ...}. CS Miles counts as Real.
+const usualOf = a => a.usual_prices || {};
+const usualPrice = (a, c) => { const u = usualOf(a)[c]; return u && u.price !== null && u.price !== undefined && u.price !== '' ? Number(u.price) : null; };
 const boxTxt = n => { const v = r2(n); return (Number.isInteger(v) ? String(v) : v.toFixed(2)); };
 const linesTxt = ls => (ls || []).map(l => (Number(l.boxes) < 0 ? 'back to us: ' + boxTxt(-l.boxes) : boxTxt(l.boxes)) + ' ' + (l.name || '?')).join(', ');
 
@@ -89,6 +94,7 @@ async function viewAccounts(a, b, c) {
     const e = c ? A.entries.find(x => x.id === c) : null;
     return (e && entryType(e) !== 'delivery') ? viewAcctPayment(b, c) : viewAcctDelivery(b, c);
   }
+  if (a === 'usual') return viewUsualPrices(b);
   if (a === 'paysum') return viewPaySummary(b);
   if (a === 'payposts') return viewPayPosts(b);
   if (a === 'invsum') return viewInvSummary(b);
@@ -147,31 +153,59 @@ function acctGone() { toast('That account is no longer there.'); go('#/accounts/
 function viewAcctHome(id) {
   const a = acctById(id); if (!a) return acctGone();
   setHead(a.name);
-  const s = acctSheet(a); const es = acctEntries(a.id);
-  const paid = r2(es.reduce((t, e) => t + entryPaid(e), 0));
-  const boxes = r2(es.reduce((t, e) => t + entryBoxes(e), 0));
-  const seen = acctPricesSeen(a);
-  $app.innerHTML = '<h2>' + esc(a.name) + '</h2><p class="muted">' + (a.type === 'wholesale' ? 'Wholesale (Main\'s account)' : 'Retail') + (a.mode === 'payments_only' ? ' · payments only, orders do not change the balance' : '') + '</p>' +
-    '<div class="card"><div class="muted">Current balance</div><div class="row"><b class="' + balCls(s.balance) + '" style="font-size:30px;font-weight:700">' + balTxt(s.balance) + '</b><button class="chip" id="ah-editbal">Edit</button></div>' +
-    (a.start_date ? '<div class="muted">Balance sheet starts ' + esc(shortDate(a.start_date)) + ' at ' + balTxt(a.start_balance) + (a.start_source ? ' (' + esc(a.start_source) + ')' : '') + '</div>' : '<div class="muted">No starting balance yet. Use Edit to set one.</div>') + '</div>' +
-    '<div class="card"><div class="row"><span>Payments made (all on file)</span><b>' + amtTxt(paid) + '</b></div><div class="row"><span>Boxes delivered (all on file)</span><b>' + boxTxt(boxes) + '</b></div>' +
-    '<div class="row"><span>Prices seen</span><span>' + (ACCT_CATS.filter(c => seen[c]).map(c => esc(c) + ' ' + amtTxt(seen[c].price)).join(' · ') || 'none yet') + '</span></div></div>' +
-    (a.notes ? '<p class="muted">' + esc(a.notes) + '</p>' : '') +
+  $app.innerHTML =
     '<button class="big" data-h="#/accounts/delivery/' + esc(a.id) + '?back=acct">New Delivery</button>' +
     '<button class="big" data-h="#/accounts/payment/' + esc(a.id) + '?back=acct">New Payment</button>' +
     '<button class="big alt" data-h="#/accounts/paysum/' + esc(a.id) + '">Payments Summary</button>' +
     '<button class="big alt" data-h="#/accounts/payposts/' + esc(a.id) + '">Payment Posts</button>' +
     '<button class="big alt" data-h="#/accounts/invsum/' + esc(a.id) + '">Inventory Summary</button>' +
     '<button class="big alt" data-h="#/accounts/invposts/' + esc(a.id) + '">Inventory Posts</button>' +
+    '<button class="big alt" data-h="#/accounts/usual/' + esc(a.id) + '">Usual Prices</button>' +
     '<button class="big alt" data-h="#/accounts/edit/' + esc(a.id) + '">Account details / Delete</button>' +
     '<p><button class="big alt" data-h="#/accounts/' + esc(a.type) + '">Back to ' + (a.type === 'wholesale' ? 'Wholesale' : 'Retail') + ' Accounts</button></p>';
   acctWire();
-  document.getElementById('ah-editbal').onclick = () => acctEditBalance(a);
+}
+
+// Usual Prices: per-box price by category. Changed only here (Edit / Save) or by the "make this his usual price" pop-up on a delivery.
+// Saved deliveries are never touched by a change here.
+function viewUsualPrices(id) {
+  const a = acctById(id); if (!a) return acctGone();
+  setHead('Usual Prices');
+  let editing = false;
+  const draw = () => {
+    const u = usualOf(a);
+    $app.innerHTML = '<h2>' + esc(a.name) + ': Usual Prices</h2>' +
+      '<p class="muted">Price per box by category. New Delivery fills these in as a suggestion you can type over. CS Miles counts as Real. Changing these never changes a saved delivery.</p>' +
+      '<div class="card">' + ACCT_CATS.map(c => '<div class="row"><span>' + esc(c) + '</span>' + (editing
+        ? '<input type="text" inputmode="decimal" class="up-in" data-c="' + c + '" placeholder="Not set" value="' + esc(usualPrice(a, c) === null ? '' : usualPrice(a, c)) + '" style="width:130px;text-align:right">'
+        : '<b>' + (usualPrice(a, c) === null ? '<span class="muted">Not set</span>' : amtTxt(usualPrice(a, c))) + '</b>') + '</div>' +
+        (!editing && usualPrice(a, c) !== null && u[c].since ? '<div class="muted" style="text-align:right;margin-top:-4px">since ' + esc(shortD(u[c].since)) + '</div>' : '')).join('') + '</div>' +
+      (editing ? '<button class="big" id="up-save">Save</button><button class="big alt" id="up-cancel">Cancel</button>' : '<button class="big" id="up-edit">Edit</button>') +
+      postsBack(a);
+    acctWire();
+    if (editing) {
+      document.getElementById('up-cancel').onclick = () => { editing = false; draw(); };
+      document.getElementById('up-save').onclick = async () => {
+        const next = Object.assign({}, usualOf(a)); let changed = false;
+        for (const i of document.querySelectorAll('.up-in')) {
+          const c = i.dataset.c; const raw = i.value.trim(); const cur = usualPrice(a, c);
+          if (raw === '') { if (cur !== null) { delete next[c]; changed = true; } continue; }
+          const n = parseMoney(raw); if (isNaN(n)) return toast(c + ' must be a number.');
+          if (n !== cur) { next[c] = { price: n, since: todayRegina() }; changed = true; }
+        }
+        if (!changed) { editing = false; return draw(); }
+        if (!confirm('Save the usual prices for ' + a.name + '? Saved deliveries stay as they are.')) return;
+        try { const na = Object.assign({}, a, { usual_prices: next }); await acctPut('acct:' + a.id, na); a.usual_prices = next; toast('Usual prices saved'); editing = false; draw(); }
+        catch (err) { fail(err); }
+      };
+    } else document.getElementById('up-edit').onclick = () => { editing = true; draw(); };
+  };
+  draw();
 }
 
 const editBtn = (a, e, back) => '<div class="chips"><button class="chip edit" data-h="#/accounts/' + (entryType(e) === 'delivery' ? 'delivery' : 'payment') + '/' + esc(a.id) + '/' + esc(e.id) + '?back=' + back + '">Edit</button></div>';
 const upcomingTag = e => isUpcoming(e) ? '<span class="memo flag" style="display:inline-block">Upcoming (not delivered yet)</span> ' : '';
-const memoHtml = e => e.notes ? '<div class="memo' + (/possible duplicate|not paid yet|no supporting/i.test(e.notes) ? ' flag' : '') + '">Memo: ' + esc(e.notes) + '</div>' : '';
+const memoHtml = e => e.notes ? '<div class="memo' + (/possible duplicate|not paid yet|no supporting|from the business ledger/i.test(e.notes) ? ' flag' : '') + '">Memo: ' + esc(e.notes) + '</div>' : '';
 const addBtn = (a, back, kinds) => (kinds.includes('d') ? '<button class="big" data-h="#/accounts/delivery/' + esc(a.id) + '?back=' + back + '">+ Add Delivery</button>' : '') +
     (kinds.includes('p') ? '<button class="big" data-h="#/accounts/payment/' + esc(a.id) + '?back=' + back + '">+ Add Payment</button>' : '');
 function entrySummary(e) {
@@ -219,11 +253,11 @@ function viewPaySummary(id) {
   const balCell = b => b === null || b === undefined ? '' : '<span class="' + (b < 0 ? 'neg' : '') + '">' + amtTxt(b) + '</span>';
   $app.innerHTML = '<h2>' + esc(a.name) + ': Payments Summary</h2>' +
     (po ? '<p class="muted">Payments only.</p>' : '') +
-    '<div class="tscroll"><table class="grid plain ledger"><tr><th>Date</th><th>What</th><th>Paid</th><th>Paid to</th><th>Balance</th></tr>' +
-    lines.map(l => '<tr' + (l.start ? '' : ' class="tap" data-h="#/accounts/' + l.target + '/' + esc(a.id) + '?e=' + esc(l.e.id) + '"') + '><td>' + esc(shortD(l.e.date)) + '</td><td>' + esc(l.what) + memoMark(l.e) + '</td><td class="num">' + l.paid + '</td><td class="wrap">' + esc(l.to) + '</td><td class="num">' + balCell(l.bal) + '</td></tr>').join('') +
+    '<div class="tscroll"><table class="grid plain ledger"><tr><th>Date</th><th>What</th><th>Paid</th><th>Paid to</th><th>Running balance</th></tr>' +
+    lines.map(l => '<tr' + (l.start ? '' : ' class="tap" data-h="#/accounts/' + l.target + '/' + esc(a.id) + '?e=' + esc(l.e.id) + '"') + '><td>' + esc(shortD(l.e.date)) + '</td><td>' + esc(l.what) + memoMark(l.e) + (needsLook(l.e) ? ' <span class="flagtag">Check</span>' : '') + '</td><td class="num">' + l.paid + '</td><td class="wrap">' + esc(l.to) + '</td><td class="num">' + balCell(l.bal) + '</td></tr>').join('') +
     '<tr class="total"><td></td><td>Total paid</td><td class="num">' + amtTxt(totalPaid) + '</td><td></td><td class="num">' + balCell(s.balance) + '</td></tr>' +
     '</table></div>' +
-    '<div class="card"><div class="row"><span>Current balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div></div>' +
+    '<div class="card"><div class="row"><span>Running balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div></div>' +
     (lines.length ? '<p class="muted">Oldest at top. &#9998; = has a memo. Tap a line to open it.</p>' : '<p class="card">No payments yet.</p>') +
     postsBack(a);
   acctWire();
@@ -240,7 +274,7 @@ function viewPayPosts(id) {
   $app.innerHTML = '<h2>' + esc(a.name) + ': Payment Posts</h2>' +
     '<div class="card"><div class="muted">Total paid (every payment on file)</div><div style="font-size:30px;font-weight:700">' + amtTxt(total) + '</div><div class="muted">' + ps.length + ' payment' + (ps.length === 1 ? '' : 's') + '</div>' +
     Object.entries(split).map(([k, v]) => '<div class="row"><span class="muted">Paid to ' + esc(k) + '</span><span>' + amtTxt(v) + '</span></div>').join('') + '</div>' +
-    es.map(e => '<div class="card" id="entry-' + esc(e.id) + '"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span>' + (entryPaid(e) > 0 ? '<b>' + amtTxt(entryPaid(e)) + '</b>' : '') + '</div>' +
+    es.map(e => '<div class="card" id="entry-' + esc(e.id) + '"><div class="row"><span class="muted">' + esc(nice(e.date)) + ' ' + flagTag(e) + '</span>' + (entryPaid(e) > 0 ? '<b>' + amtTxt(entryPaid(e)) + '</b>' : '') + '</div>' +
       (e.kind === 'balance_edit' || e.kind === 'statement' ? '<div>' + esc(entrySummary(e)) + '</div>' : '<div>Paid to ' + esc(paidToLabel(e)) + '</div>') +
       memoHtml(e) + (e.source ? '<div class="muted">Source: ' + esc(e.source) + '</div>' : '') + editBtn(a, e, 'payposts') + '</div>').join('') +
     (es.length ? '' : '<p class="card">No payments yet.</p>') + postsBack(a);
@@ -266,7 +300,7 @@ function viewInvSummary(id) {
   const anyUp = ds.some(isUpcoming);
   $app.innerHTML = '<h2>' + esc(a.name) + ': Inventory Summary</h2>' +
     (ds.length ? '<div class="card invs">' + ds.map(e => '<div class="irow tap" data-h="#/accounts/invposts/' + esc(a.id) + '?e=' + esc(e.id) + '">' +
-      '<div class="itop"><span class="idate">' + esc(shortD(e.date)) + '</span><span class="iwhere">' + (e.where ? 'Delivered to ' + esc(e.where) : '') + memoMark(e) + '</span><span class="istat">' + stTxt(e) + '</span></div>' +
+      '<div class="itop"><span class="idate">' + esc(shortD(e.date)) + '</span><span class="iwhere">' + (e.where ? 'Delivered to ' + esc(e.where) : '') + memoMark(e) + (needsLook(e) ? ' <span class="flagtag">Check</span>' : '') + '</span><span class="istat">' + stTxt(e) + '</span></div>' +
       '<div class="icats">' + (catLine(catBoxes(e)) || 'No boxes') + '</div></div>').join('') + '</div>' : '<p class="card">No deliveries yet.</p>') +
     '<div class="card"><div class="row"><span>Total delivered</span><b>' + totLine(tot, totOther) + '</b></div>' +
     (anyUp ? '<div class="row"><span>Upcoming</span><b class="up">' + totLine(up, upOther) + '</b></div>' : '') + '</div>' +
@@ -284,9 +318,9 @@ function viewInvPosts(id) {
     '<div class="card"><div class="muted">Boxes delivered (all on file, exchanges net)</div><div style="font-size:30px;font-weight:700">' + boxTxt(total) + '</div></div>' +
     ds.slice().reverse().map(e => { const ot = entryOrderTotal(e);
       const lp = (e.lines || []).map(l => (Number(l.boxes) < 0 ? 'back to us: ' + boxTxt(-l.boxes) : boxTxt(l.boxes)) + ' ' + (l.name || '?') + (l.price ? ' @ ' + amtTxt(l.price) : '')).join(', ');
-      return '<div class="card" id="entry-' + esc(e.id) + '"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + boxTxt(entryBoxes(e)) + ' bxs</b></div><div>' + upcomingTag(e) + (e.kind === 'trade' ? 'Exchange: ' : '') + esc(lp) + '</div>' +
+      return '<div class="card" id="entry-' + esc(e.id) + '"><div class="row"><span class="muted">' + esc(nice(e.date)) + ' ' + flagTag(e) + '</span><b>' + boxTxt(entryBoxes(e)) + ' bxs</b></div><div>' + upcomingTag(e) + (e.kind === 'trade' ? 'Exchange: ' : '') + esc(lp) + '</div>' +
         (e.where ? '<div>Delivered to: ' + esc(e.where) + '</div>' : '') +
-        '<div class="muted">' + [ot ? 'Order ' + amtTxt(ot) : '', e.who_collects && e.who_collects !== "Don't know" ? 'collects: ' + e.who_collects : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
+        '<div class="muted">' + [ot ? 'Order ' + amtTxt(ot) : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
         memoHtml(e) + (e.source ? '<div class="muted">Source: ' + esc(e.source) + '</div>' : '') + editBtn(a, e, 'invposts') + '</div>'; }).join('') +
     (ds.length ? '' : '<p class="card">No deliveries yet.</p>') + postsBack(a);
   acctWire(); scrollToEntry();
@@ -297,6 +331,18 @@ const acctGroups = a => [a.type === 'retail' ? 'retail' : 'wholesale'].map(t => 
 const backOf = () => ['paysum', 'payposts', 'invsum', 'invposts', 'acct', 'wholesale', 'retail'].includes(parts4()) ? parts4() : 'acct';
 const copyBtn = () => { const b = document.getElementById('ae-copy'); b.onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById('ae-post').value); toast('Post copied'); } catch (e) { document.getElementById('ae-post').select(); toast('Select the text and copy it.'); } }; };
 
+// Pop-up for a price that differs from the usual one. Resolves true = "Usual price", false = "Just this once".
+function askUsualPrice(cat, price, usual) {
+  return new Promise(res => {
+    const w = document.createElement('div'); w.className = 'popwrap'; w.id = 'usual-pop';
+    w.innerHTML = '<div class="pop"><p><b>Make this his usual price, or just this once?</b></p><p class="muted">' + esc(cat) + ': ' + amtTxt(price) + ' per box on this delivery' + (usual === null ? ' (no usual price set yet)' : ' (usual price is ' + amtTxt(usual) + ')') + '</p>' +
+      '<button class="big" id="pp-usual">Usual price</button><button class="big alt" id="pp-once">Just this once</button></div>';
+    document.body.appendChild(w);
+    const done = v => { w.remove(); res(v); };
+    w.querySelector('#pp-usual').onclick = () => done(true);
+    w.querySelector('#pp-once').onclick = () => done(false);
+  });
+}
 function viewAcctDelivery(id, entryId) {
   if (!A.accts.length) { setHead('New Delivery'); $app.innerHTML = '<p class="card">Add an account first.</p>'; return; }
   const a = acctById(id) || A.accts[0];
@@ -306,7 +352,6 @@ function viewAcctDelivery(id, entryId) {
   if (old && entryType(old) !== 'delivery') return viewAcctPayment(id, entryId);
   const isEdit = !!old;
   setHead(isEdit ? 'Edit Delivery' : 'New Delivery');
-  const seen = acctPricesSeen(a);
   const lines = old ? JSON.parse(JSON.stringify(old.lines || [])) : [];
   // New delivery: Upcoming (a planned future delivery) unless its date is before today. Existing ones without a status are Delivered.
   let status = old ? (old.status === 'upcoming' ? 'upcoming' : 'delivered') : 'upcoming';
@@ -325,8 +370,6 @@ function viewAcctDelivery(id, entryId) {
     '<div id="ae-lines"></div>' +
     '<label><input type="checkbox" id="ae-trade"' + (old && old.kind === 'trade' ? ' checked' : '') + '> This is an exchange (boxes back to us are typed as negative boxes)</label>' +
     '<div class="card" id="ae-math"></div>' +
-    '<label>Price per box clues (optional)</label><div class="calc">' + ACCT_CATS.map(c => '<label>' + c + ' <input type="text" inputmode="decimal" class="ae-clue" data-c="' + c + '" placeholder="' + (seen[c] ? esc(seen[c].price) : '?') + '" value="' + esc(old && old.clues && old.clues[c] ? old.clues[c] : '') + '"></label>').join('') + '</div>' +
-    (a.type === 'wholesale' ? '<label>Who collects for these boxes</label><select id="ae-who">' + WHO_COLLECTS.map(v => opt(v, old ? (old.who_collects || "Don't know") : "Don't know")).join('') + '</select>' : '') +
     '<label>Memo / notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
     (old && old.source ? '<p class="muted">Source: ' + esc(old.source) + '</p>' : '') +
     '<h3>Telegram post</h3><p class="muted">For preparing a delivery post: customer, products, boxes, destination, total.</p><textarea id="ae-post" rows="9" style="width:100%" readonly></textarea><button class="chip" id="ae-copy">Copy post</button>' +
@@ -342,8 +385,11 @@ function viewAcctDelivery(id, entryId) {
   el('ae-st-del').onclick = () => { status = 'delivered'; statusTouched = true; drawStatus(); upd(); };
   drawStatus();
   const catOf = pid => (productById(pid) || {}).family || null;
-  const fillPrice = () => { const c = catOf(el('ae-prod').value); const clueEl = c && document.querySelector('.ae-clue[data-c="' + c + '"]'); const clue = clueEl && clueEl.value.trim(); el('ae-pr').value = clue || (c && seen[c] ? seen[c].price : ''); };
-  el('ae-prod').onchange = fillPrice; fillPrice();
+  // Suggested price per box = this account's Usual Price for the product's category (type over it freely).
+  let prTouched = false;
+  const fillPrice = () => { if (prTouched) return; const c = catOf(el('ae-prod').value); const u = c ? usualPrice(a, c) : null; el('ae-pr').value = u === null ? '' : u; };
+  el('ae-pr').oninput = () => { prTouched = true; };
+  el('ae-prod').onchange = () => { prTouched = false; fillPrice(); }; fillPrice();
   const orderTotal = () => lines.length && lines.every(l => l.price !== null && l.price !== '' && l.price !== undefined) ? r2(lines.reduce((s, l) => s + l.boxes * l.price, 0)) : null;
   const postText = () => {
     const ot = orderTotal(); const bx = r2(lines.reduce((s, l) => s + l.boxes, 0));
@@ -373,7 +419,6 @@ function viewAcctDelivery(id, entryId) {
   ['ae-where', 'ae-notes'].forEach(x => el(x).oninput = upd);
   el('ae-date').onchange = () => { autoStatus(); upd(); };
   el('ae-trade').onchange = upd;
-  document.querySelectorAll('.ae-clue').forEach(i => i.oninput = () => { fillPrice(); upd(); });
   el('ae-add').onclick = () => {
     const pid = el('ae-prod').value; const p = pid ? productById(pid) : null;
     const bxRaw = (el('ae-bx').value || '').trim(); const bx = bxRaw === '' ? 0 : Number(bxRaw.replace(',', '.'));
@@ -385,32 +430,44 @@ function viewAcctDelivery(id, entryId) {
     const prRaw = el('ae-pr').value.trim(); const pr = prRaw === '' ? null : parseMoney(prRaw);
     if (prRaw !== '' && isNaN(pr)) return toast('Price must be a number.');
     lines.push({ pid: p ? p.id : null, name: p ? p.display_name : 'Not known', cat: p ? p.family : null, boxes: n, price: pr });
-    el('ae-bx').value = ''; el('ae-ct').value = ''; drawLines(); upd();
+    el('ae-bx').value = ''; el('ae-ct').value = ''; prTouched = false; fillPrice(); drawLines(); upd();
   };
   copyBtn();
-  const snap = () => JSON.stringify([el('ae-date').value, status, el('ae-where').value, el('ae-notes').value, lines, [...document.querySelectorAll('.ae-clue')].map(i => i.value)]);
+  const snap = () => JSON.stringify([el('ae-date').value, status, el('ae-where').value, el('ae-notes').value, lines]);
   const startSnap = snap();
   leaveGuard = () => snap() === startSnap || confirm("You haven't saved this delivery. Leave without saving?");
   el('ae-save').onclick = async () => {
     const dt = el('ae-date').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
-    const clues = {}; let badClue = false;
-    document.querySelectorAll('.ae-clue').forEach(i => { const v = i.value.trim(); if (v) { const n = parseMoney(v); if (isNaN(n)) badClue = true; else clues[i.dataset.c] = n; } });
-    if (badClue) return toast('Price clues must be numbers.');
+    const clues = old && old.clues ? old.clues : {};   // stored price clues are kept as they were
     const notes = el('ae-notes').value.trim();
     if (!lines.length && !notes && !Object.keys(clues).length && !el('ae-where').value.trim()) return toast('Add the boxes first.');
     const linesChanged = old && JSON.stringify(old.lines || []) !== JSON.stringify(lines);
     const e = Object.assign({}, old || { id: 'd' + acctRand(), acct: a.id, by: S.name, at: new Date().toISOString(), source: 'app' }, {
       type: 'delivery', date: dt, status, lines, order_total: old && !linesChanged ? (old.order_total ?? null) : null, payment: null,
-      who_collects: el('ae-who') ? el('ae-who').value : (old ? old.who_collects || null : null), where: el('ae-where').value.trim(), clues, notes,
+      who_collects: old ? old.who_collects || null : null, where: el('ae-where').value.trim(), clues, notes,
       kind: el('ae-trade').checked ? 'trade' : (old && old.kind === 'trade' ? null : (old ? old.kind || null : null))
     });
     if (old) { e.edited_by = S.name; e.edited_at = new Date().toISOString(); }
     const dup = !old && A.entries.find(x => x.acct === a.id && x.date === dt && entryType(x) === 'delivery' && entryBoxes(x) === r2(lines.reduce((s, l) => s + l.boxes, 0)));
     if (dup && !confirm('A delivery with the same date and boxes is already saved. Save this one too?')) return;
     if (!confirm((old ? 'Save changes to this delivery for ' : 'Save this delivery for ') + a.name + ' on ' + nice(dt) + ' (' + (status === 'upcoming' ? 'Upcoming' : 'Delivered') + ')?')) return;
+    // Usual Price check: a price on this delivery that differs from the account's usual price for the category.
+    const newUsual = Object.assign({}, usualOf(a)); let usualChanged = false;
+    if (!el('ae-trade').checked) {
+      for (const c of ACCT_CATS) {
+        const ls = lines.filter(l => l.cat === c && l.price !== null && l.price !== undefined && l.price !== '' && l.boxes > 0);
+        if (!ls.length) continue;
+        const price = Number(ls[ls.length - 1].price); const cur = usualPrice(a, c); const since = (usualOf(a)[c] || {}).since;
+        if (cur !== null && cur === price) continue;
+        if (cur !== null && since && dt < since) continue;   // older than the current usual price: does not change it
+        const yes = await askUsualPrice(c, price, cur);
+        if (yes) { newUsual[c] = { price, since: dt }; usualChanged = true; }
+      }
+    }
     try {
       el('ae-save').disabled = true;
       await acctPut('acctentry:' + a.id + ':' + e.id, e);
+      if (usualChanged) await acctPut('acct:' + a.id, Object.assign({}, a, { usual_prices: newUsual }));
       toast(old ? 'Delivery updated' : 'Delivery saved'); leaveGuard = null; go(backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + (backTo === 'acct' || backTo === 'paysum' || backTo === 'payposts' || backTo === 'invsum' || backTo === 'invposts' ? backTo : 'invposts') + '/' + a.id);
     } catch (err) { el('ae-save').disabled = false; fail(err); }
   };
@@ -436,11 +493,11 @@ function viewAcctPayment(id, entryId) {
   const opt = (v, cur) => '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>';
   $app.innerHTML = '<h2>' + (isEdit ? 'Edit ' + (isBal ? 'Balance Edit' : 'Payment') + ' (' + esc(nice(old.date)) + ')' : 'New Payment') + '</h2>' +
     '<label>Account</label><select id="ae-acct"' + (isEdit ? ' disabled' : '') + '>' + acctGroups(a) + '</select>' +
-    '<div class="card"><div class="muted">Current balance' + (a.mode === 'payments_only' ? ' (payments only)' : '') + '</div><div class="row"><b class="' + balCls(balNow) + '" style="font-size:26px">' + balTxt(balNow) + '</b><button class="chip" id="ae-editbal">Edit</button></div></div>' +
+    '<div class="card"><div class="muted">Running balance' + (a.mode === 'payments_only' ? ' (payments only)' : '') + '</div><div class="row"><b class="' + balCls(balNow) + '" style="font-size:26px">' + balTxt(balNow) + '</b></div></div>' +
     '<label>Date</label><input type="date" id="ae-date" value="' + esc(old ? old.date : todayRegina()) + '"><div class="muted">Today by default. Change it to add an older payment; the lists stay in date order.</div>' +
     (isBal ? '<p class="card">' + esc(entrySummary(old)) + '</p>' :
     '<label>Payment received ($)</label><input type="text" id="ae-pay" inputmode="decimal" autocomplete="off" placeholder="0.00" value="' + (old && old.payment ? esc(r2(old.payment)) : '') + '">' +
-    '<label>Paid to</label><select id="ae-paidto">' + PAID_TO.map(v => opt(v, old ? (old.paid_to || "Don't know") : "Don't know")).join('') + '</select>' +
+    '<label>Paid to</label><select id="ae-paidto"><option value="">Choose&hellip;</option>' + PAID_TO.map(v => opt(v, old ? old.paid_to : '')).join('') + '</select>' +
     '<input type="text" id="ae-paidother" placeholder="Name (e.g. Alex)" autocomplete="off" value="' + esc(old ? old.paid_to_other || '' : '') + '" style="margin-top:8px">') +
     '<label>Memo / notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
     (old && old.source ? '<p class="muted">Source: ' + esc(old.source) + '</p>' : '') +
@@ -457,15 +514,12 @@ function viewAcctPayment(id, entryId) {
     const pay = payVal() || 0;
     const after = balBefore === null ? null : r2(balBefore - pay);
     el('ae-math').innerHTML = (balBefore === null ? '<div class="muted">No balance set yet.</div>' :
-      '<div class="row"><span>Balance before this payment</span><span>' + amtTxt(balBefore) + '</span></div><div class="row"><span>- Payment</span><span>' + amtTxt(pay) + '</span></div><div class="row"><span>Balance after this payment</span><b>' + amtTxt(after) + '</b></div>');
-    el('ae-tot').innerHTML = after === null ? '' : 'Balance after <b>' + amtTxt(after) + '</b>';
+      '<div class="row"><span>Running balance before this payment</span><span>' + amtTxt(balBefore) + '</span></div><div class="row"><span>- Payment</span><span>' + amtTxt(pay) + '</span></div><div class="row"><span>Running balance after this payment</span><b>' + amtTxt(after) + '</b></div>');
+    el('ae-tot').innerHTML = after === null ? '' : 'Running balance after <b>' + amtTxt(after) + '</b>';
     const pt = el('ae-paidto').value;
     const out = [nice(el('ae-date').value || todayRegina()), a.name, ''];
     out.push('Payment received: ' + (pay > 0 ? amtTxt(pay) : '-'));
-    out.push('Paid to: ' + (pt === 'Other' ? (el('ae-paidother').value.trim() || 'Other') : pt));
-    if (balBefore !== null) out.push('Balance before: ' + amtTxt(balBefore));
-    if (after !== null) out.push('Balance after: ' + amtTxt(after));
-    if (el('ae-notes').value.trim()) out.push(el('ae-notes').value.trim());
+    out.push('Paid to: ' + (pt === 'Other' ? (el('ae-paidother').value.trim() || 'Other') : (pt || '-')));
     el('ae-post').value = out.join('\n');
   };
   upd();
@@ -475,7 +529,6 @@ function viewAcctPayment(id, entryId) {
     el('ae-paidto').onchange = () => { showOther(); upd(); }; showOther();
     copyBtn();
   }
-  el('ae-editbal').onclick = () => acctEditBalance(a);
   const snap = () => JSON.stringify([el('ae-date').value, el('ae-pay') ? el('ae-pay').value : '', el('ae-paidto') ? el('ae-paidto').value : '', el('ae-notes').value]);
   const startSnap = snap();
   leaveGuard = () => snap() === startSnap || confirm("You haven't saved this payment. Leave without saving?");
@@ -489,8 +542,11 @@ function viewAcctPayment(id, entryId) {
       const pay = payVal();
       if (isNaN(pay)) return toast('Payment must be a number (up to 2 decimals).');
       if (!(pay > 0) && !notes) return toast('Type the payment amount.');
+      const pt = el('ae-paidto').value;
+      if (!pt && pay > 0 && !(old && (old.paid_to === "Don't know" || !old.paid_to))) return toast('Choose who it was paid to.');
+      if (pt === 'Other' && !el('ae-paidother').value.trim()) return toast('Type the name for Other.');
       e = Object.assign({}, old || { id: 'p' + acctRand(), acct: a.id, by: S.name, at: new Date().toISOString(), source: 'app' }, {
-        type: 'payment', date: dt, lines: [], payment: pay || null, paid_to: el('ae-paidto').value, paid_to_other: el('ae-paidto').value === 'Other' ? el('ae-paidother').value.trim() : '', notes });
+        type: 'payment', date: dt, lines: [], payment: pay || null, paid_to: pt || (old ? old.paid_to || null : null), paid_to_other: pt === 'Other' ? el('ae-paidother').value.trim() : '', notes });
     }
     if (old) { e.edited_by = S.name; e.edited_at = new Date().toISOString(); }
     const dup = !old && !isBal && A.entries.find(x => x.acct === a.id && x.date === dt && entryPaid(x) === Number(e.payment || 0) && entryPaid(x) > 0);
@@ -509,35 +565,21 @@ function viewAcctPayment(id, entryId) {
   };
 }
 
-// Balance Edit (payment side): saved as a balance_edit entry so Payments Summary shows it.
-async function acctEditBalance(a) {
-  const balNow = acctSheet(a).balance;
-  const v = prompt('New balance for ' + a.name + ' (use - for a credit). Current: ' + balTxt(balNow), balNow === null ? '' : String(balNow));
-  if (v === null) return;
-  const t = String(v).trim().replace(/[$,\s]/g, ''); if (!/^-?\d+(\.\d{1,2})?$/.test(t)) return toast('Type a number, like 3740 or -500.');
-  const why = prompt('Why is the balance changing? (optional)', '') || '';
-  if (!confirm('Change ' + a.name + "'s balance from " + balTxt(balNow) + ' to ' + amtTxt(Number(t)) + '? It shows in Payments Summary.')) return;
-  const e = { id: 'e' + acctRand(), acct: a.id, date: todayRegina(), kind: 'balance_edit', old_balance: balNow, new_balance: r2(Number(t)), notes: why, lines: [], by: S.name, at: new Date().toISOString(), source: 'app' };
-  try {
-    if (!a.start_date) { const na = Object.assign({}, a, { start_date: e.date, start_balance: e.new_balance, start_source: 'set in the app by ' + S.name }); await acctPut('acct:' + a.id, na); }
-    await acctPut('acctentry:' + a.id + ':' + e.id, e);
-    leaveGuard = null; toast('Balance changed'); route();
-  } catch (err) { fail(err); }
-}
-
 // ---------- Add / edit / delete account ----------
 function viewAcctForm(id, type) {
   const a = id ? acctById(id) : null;
   if (id && !a) return acctGone();
   setHead(a ? 'Account details' : 'Add Account');
   const t = a ? a.type : (type === 'retail' ? 'retail' : 'wholesale');
+  // The running balance is never edited here: once an account has a starting balance, only its entries move it.
+  const hasStart = !!(a && a.start_balance !== null && a.start_balance !== undefined && a.start_balance !== '');
   $app.innerHTML = '<h2>' + (a ? esc(a.name) : 'Add Account') + '</h2>' +
     '<label>Name</label><input type="text" id="af-name" autocomplete="off" value="' + esc(a ? a.name : '') + '">' +
     '<label>Type</label><select id="af-type"><option value="wholesale"' + (t === 'wholesale' ? ' selected' : '') + '>Wholesale (Main\'s account)</option><option value="retail"' + (t === 'retail' ? ' selected' : '') + '>Retail</option></select>' +
     '<label>Balance</label><select id="af-mode"><option value="normal">Orders and payments</option><option value="payments_only"' + (a && a.mode === 'payments_only' ? ' selected' : '') + '>Payments only (orders do not change the balance)</option></select>' +
-    '<label>Starting balance ($, optional; use - for a credit)</label><input type="text" id="af-bal" inputmode="decimal" autocomplete="off" value="' + (a && a.start_balance !== null && a.start_balance !== undefined ? esc(a.start_balance) : '') + '">' +
-    '<label>Balance as of (date)</label><input type="date" id="af-date" value="' + esc(a && a.start_date ? a.start_date : todayRegina()) + '">' +
-    '<label>Where the starting balance came from</label><input type="text" id="af-src" autocomplete="off" value="' + esc(a ? a.start_source || '' : '') + '">' +
+    (hasStart ? '' : '<label>Starting balance ($, optional; use - for a credit)</label><input type="text" id="af-bal" inputmode="decimal" autocomplete="off" value="">' +
+    '<label>Balance as of (date)</label><input type="date" id="af-date" value="' + esc(todayRegina()) + '">' +
+    '<label>Where the starting balance came from</label><input type="text" id="af-src" autocomplete="off" value="">') +
     '<label>Notes</label><textarea id="af-notes" rows="3" style="width:100%">' + esc(a ? a.notes || '' : '') + '</textarea>' +
     '<p><button class="big alt" data-h="' + (a ? '#/accounts/acct/' + esc(a.id) : '#/accounts/' + t) + '">Back</button></p>' +
     (a ? '<p style="margin-top:24px"><button class="big danger" id="af-del">Delete account</button></p>' : '') +
@@ -547,11 +589,11 @@ function viewAcctForm(id, type) {
   el('af-save').onclick = async () => {
     const name = el('af-name').value.trim(); if (!name) return toast('Type a name.');
     if (A.accts.some(x => x.name.toLowerCase() === name.toLowerCase() && (!a || x.id !== a.id))) return toast('There is already an account with that name.');
-    const braw = el('af-bal').value.trim().replace(/[$,\s]/g, '');
+    const braw = hasStart ? '' : el('af-bal').value.trim().replace(/[$,\s]/g, '');
     if (braw && !/^-?\d+(\.\d{1,2})?$/.test(braw)) return toast('Starting balance must be a number.');
     const na = Object.assign({}, a || { id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + acctRand().slice(-4), created_by: S.name, created_at: new Date().toISOString() }, {
-      name, type: el('af-type').value, mode: el('af-mode').value, start_balance: braw === '' ? null : r2(Number(braw)), start_date: braw === '' ? null : el('af-date').value,
-      start_source: el('af-src').value.trim(), notes: el('af-notes').value.trim() });
+      name, type: el('af-type').value, mode: el('af-mode').value, notes: el('af-notes').value.trim() },
+      hasStart ? {} : { start_balance: braw === '' ? null : r2(Number(braw)), start_date: braw === '' ? null : el('af-date').value, start_source: el('af-src').value.trim() });
     if (!confirm((a ? 'Save changes to ' : 'Add the account ') + name + '?')) return;
     try { await acctPut('acct:' + na.id, na); if (a) toast(a ? 'Account saved' : 'Account added'); go('#/accounts/acct/' + na.id); }
     catch (err) { fail(err); }

@@ -79,3 +79,6 @@ table.ledger .up { color: #b26a00; }
 .iwhere { flex: 1; overflow-wrap: anywhere; }
 .istat { white-space: nowrap; }
 .icats { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.flagtag { display: inline-block; background: #fff4d6; border: 1px solid #e0a800; color: #7a5600; border-radius: 6px; padding: 1px 7px; font-size: 12px; font-weight: 600; vertical-align: middle; }
+.popwrap { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
+.pop { background: #fff; border-radius: 14px; padding: 18px; width: 100%; max-width: 420px; }
