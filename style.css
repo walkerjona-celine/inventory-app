@@ -59,3 +59,23 @@ tr.bad td { background: #fdecea; }
 .chip.edit { min-width: 120px; min-height: 52px; background: #1f3a5f; color: #fff; font-weight: 700; }
 .memo { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #f4f6f8; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .memo.flag { background: #fff4d6; border-left: 4px solid #e0a800; }
+
+/* Account summary tables (Dec 12 2026) */
+.tscroll { overflow-x: auto; background: #fff; border-radius: 10px; margin: 10px 0; }
+table.ledger { font-size: 15px; }
+table.ledger th, table.ledger td { padding: 8px 4px; white-space: nowrap; text-align: left; }
+@media (max-width: 520px) { table.ledger { font-size: 12px; } table.ledger th, table.ledger td { padding: 7px 2px; } table.ledger th { white-space: normal; } table.ledger td.wrap { max-width: 56px; white-space: normal; } }
+table.ledger td.wrap { white-space: normal; max-width: 78px; }
+table.ledger td.num, table.ledger th:not(:first-child) { text-align: right; }
+table.ledger tr.tap td { cursor: pointer; }
+table.ledger .up { color: #b26a00; }
+.mmark { color: #b26a00; }
+.card.hl { outline: 3px solid #e0a800; }
+.invs { padding: 4px 10px; }
+.irow { padding: 8px 0; border-top: 1px solid #e3e7eb; cursor: pointer; }
+.irow:first-child { border-top: none; }
+.itop { display: flex; gap: 8px; align-items: baseline; }
+.idate { font-weight: 600; min-width: 52px; }
+.iwhere { flex: 1; overflow-wrap: anywhere; }
+.istat { white-space: nowrap; }
+.icats { margin-top: 2px; font-variant-numeric: tabular-nums; }
