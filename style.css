@@ -54,3 +54,8 @@ tr.bad td { background: #fdecea; }
 .calc input { width: 96px; min-height: 48px; font-size: 20px; text-align: center; border: 2px solid #b8c2cc; border-radius: 8px; padding: 4px; background: #fff; }
 .calc .calc-out { font-weight: 700; font-variant-numeric: tabular-nums; }
 .calc .calc-hint { flex-basis: 100%; font-size: 14px; }
+
+/* Accounts pages (Dec 12 2026): big Edit buttons and visible memos. */
+.chip.edit { min-width: 120px; min-height: 52px; background: #1f3a5f; color: #fff; font-weight: 700; }
+.memo { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #f4f6f8; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memo.flag { background: #fff4d6; border-left: 4px solid #e0a800; }

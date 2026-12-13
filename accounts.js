@@ -8,6 +8,8 @@
    start date move it. A balance edit sets the balance. Payments-only accounts: orders never change the balance.
    Payments Made: every payment ever entered, any date, positive total. */
 const amtTxt = n => Number(n) < 0 ? '-' + money(-Number(n)) : money(n);
+const parts4 = () => ((location.hash || '').split('?')[1] || '').replace(/^back=/, '');
+const noQ = x => x === undefined ? x : String(x).split('?')[0];
 const ACCT_CATS = ['Regular', 'Real', 'PT', 'Crush', 'Slims'];
 const PAID_TO = ["Don't know", 'Saskatoon Depot', 'Main', 'Other'];
 const WHO_COLLECTS = ["Don't know", 'Saskatoon Depot', 'Main', 'Deferred by Main'];
@@ -79,6 +81,7 @@ function acctWire() { $app.querySelectorAll('[data-h]').forEach(b => b.onclick =
 function acctNotReady() { $app.innerHTML = '<p class="card">Accounts are not set up yet.</p>'; }
 
 async function viewAccounts(a, b, c) {
+  a = noQ(a); b = noQ(b); c = noQ(c);
   try { await acctLoad(); } catch (e) { if (acctMissing(e)) return acctNotReady(); throw e; }
   if (a === 'wholesale' || a === 'retail') return viewAcctList(a);
   if (a === 'acct') return viewAcctHome(b);
@@ -150,7 +153,7 @@ function viewAcctHome(id) {
     '<div class="card"><div class="row"><span>Payments made (all on file)</span><b>' + amtTxt(paid) + '</b></div><div class="row"><span>Boxes delivered (all on file)</span><b>' + boxTxt(boxes) + '</b></div>' +
     '<div class="row"><span>Prices seen</span><span>' + (ACCT_CATS.filter(c => seen[c]).map(c => esc(c) + ' ' + amtTxt(seen[c].price)).join(' · ') || 'none yet') + '</span></div></div>' +
     (a.notes ? '<p class="muted">' + esc(a.notes) + '</p>' : '') +
-    '<button class="big" data-h="#/accounts/new/' + esc(a.id) + '">New Entry</button>' +
+    '<button class="big" data-h="#/accounts/new/' + esc(a.id) + '">+ Add Entry (New Entry)</button>' +
     '<button class="big alt" data-h="#/accounts/activity/' + esc(a.id) + '">Account Activity</button>' +
     '<button class="big alt" data-h="#/accounts/payments/' + esc(a.id) + '">Payments Made</button>' +
     '<button class="big alt" data-h="#/accounts/orders/' + esc(a.id) + '">Orders (Boxes)</button>' +
@@ -159,6 +162,9 @@ function viewAcctHome(id) {
   acctWire();
 }
 
+const editBtn = (a, e) => '<div class="chips"><button class="chip edit" data-h="#/accounts/new/' + esc(a.id) + '/' + esc(e.id) + '">Edit</button></div>';
+const memoHtml = e => e.notes ? '<div class="memo' + (/possible duplicate|not paid yet|no supporting/i.test(e.notes) ? ' flag' : '') + '">Memo: ' + esc(e.notes) + '</div>' : '';
+const addBtn = (a, back) => '<button class="big" data-h="#/accounts/new/' + esc(a.id) + '?back=' + back + '">+ Add Entry</button>';
 function entrySummary(e) {
   if (e.kind === 'balance_edit') return 'Balance edited: ' + balTxt(e.old_balance) + ' to ' + amtTxt(e.new_balance);
   if (e.kind === 'statement') return 'Statement balance ' + amtTxt(e.new_balance);
@@ -178,12 +184,12 @@ function viewAcctActivity(id) {
   const row = r => '<div class="card"><div class="row"><span class="muted">' + esc(nice(r.e.date)) + '</span>' + (r.bal !== null ? '<b class="' + (r.bal < 0 ? 'neg' : '') + '">' + amtTxt(r.bal) + '</b>' : '') + '</div>' +
     '<div>' + esc(entrySummary(r.e)) + '</div>' +
     ((r.debit || r.credit) ? '<div class="muted">' + (r.debit ? 'Debit ' + amtTxt(r.debit) + ' ' : '') + (r.credit ? 'Credit ' + amtTxt(r.credit) : '') + '</div>' : '') +
-    (r.e.notes && (r.e.lines || []).length + entryPaid(r.e) ? '<div class="muted">' + esc(r.e.notes) + '</div>' : '') +
-    '<div class="chips"><button class="chip" data-h="#/accounts/new/' + esc(a.id) + '/' + esc(r.e.id) + '">Open</button></div></div>';
+    memoHtml(r.e) + editBtn(a, r.e) + '</div>';
   $app.innerHTML = '<h2>' + esc(a.name) + ': Account Activity</h2>' +
     '<div class="card"><div class="row"><span>Current balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div>' +
     (a.start_date ? '<div class="row"><span>Start ' + esc(shortDate(a.start_date)) + '</span><span>' + balTxt(a.start_balance) + '</span></div>' : '') + '</div>' +
     '<p class="muted">Newest first. Only entries after the start date change the balance.</p>' +
+    addBtn(a, 'activity') +
     (counted.map(row).join('') || '<p class="card">No entries after the start date yet.</p>') +
     (before.length ? '<h3>Before the start (not in the balance)</h3>' + before.map(row).join('') : '') +
     acctBackBtn(a);
@@ -198,8 +204,7 @@ function viewAcctPayments(id) {
   $app.innerHTML = '<h2>' + esc(a.name) + ': Payments Made</h2>' +
     '<div class="card"><div class="muted">Total paid (every payment on file)</div><div style="font-size:30px;font-weight:700">' + amtTxt(total) + '</div><div class="muted">' + ps.length + ' payment' + (ps.length === 1 ? '' : 's') + '</div>' +
     Object.entries(split).map(([k, v]) => '<div class="row"><span class="muted">Paid to ' + esc(k) + '</span><span>' + amtTxt(v) + '</span></div>').join('') + '</div>' +
-    ps.map(e => '<div class="card"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + amtTxt(entryPaid(e)) + '</b></div><div>Paid to ' + esc(paidToLabel(e)) + '</div>' + (e.notes ? '<div class="muted">' + esc(e.notes) + '</div>' : '') +
-      '<div class="chips"><button class="chip" data-h="#/accounts/new/' + esc(a.id) + '/' + esc(e.id) + '">Open</button></div></div>').join('') +
+    addBtn(a, 'payments') + ps.map(e => '<div class="card"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + amtTxt(entryPaid(e)) + '</b></div><div>Paid to ' + esc(paidToLabel(e)) + '</div>' + memoHtml(e) + editBtn(a, e) + '</div>').join('') +
     (ps.length ? '' : '<p class="card">No payments yet.</p>') + acctBackBtn(a);
   acctWire();
 }
@@ -214,10 +219,10 @@ function viewAcctOrders(id) {
     '<div class="card"><div class="muted">Boxes delivered (all on file, exchanges net)</div><div style="font-size:30px;font-weight:700">' + boxTxt(total) + '</div>' +
     Object.entries(byC).map(([k, v]) => '<div class="row"><span>' + esc(k) + '</span><span>' + boxTxt(v) + '</span></div>').join('') + '</div>' +
     '<details class="card"><summary>By product</summary>' + Object.entries(byP).sort((x, y) => y[1] - x[1]).map(([k, v]) => '<div class="row"><span>' + esc(k) + '</span><span>' + boxTxt(v) + '</span></div>').join('') + '</details>' +
-    os.slice().reverse().map(e => { const ot = entryOrderTotal(e);
+    addBtn(a, 'orders') + os.slice().reverse().map(e => { const ot = entryOrderTotal(e);
       return '<div class="card"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + boxTxt(entryBoxes(e)) + ' bxs</b></div><div>' + (e.kind === 'trade' ? 'Exchange: ' : '') + esc(linesTxt(e.lines)) + '</div>' +
         '<div class="muted">' + [ot ? 'Order ' + amtTxt(ot) : 'no price', e.where, e.who_collects && e.who_collects !== "Don't know" ? 'collects: ' + e.who_collects : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
-        '<div class="chips"><button class="chip" data-h="#/accounts/new/' + esc(a.id) + '/' + esc(e.id) + '">Open</button></div></div>'; }).join('') +
+        memoHtml(e) + editBtn(a, e) + '</div>'; }).join('') +
     (os.length ? '' : '<p class="card">No orders yet.</p>') + acctBackBtn(a);
   acctWire();
 }
@@ -227,8 +232,9 @@ function viewAcctEntry(id, entryId) {
   if (!A.accts.length) { setHead('New Entry'); $app.innerHTML = '<p class="card">Add an account first.</p><button class="big alt" data-h="#/accounts/add/wholesale">+ Add Account</button>'; return acctWire(); }
   const a = acctById(id) || A.accts[0];
   const old = entryId ? A.entries.find(e => e.id === entryId && e.acct === a.id) : null;
+  const backTo = ['activity', 'payments', 'orders'].includes(parts4()) ? parts4() : 'activity';
   if (entryId && !old) { toast('That entry is no longer there.'); return go('#/accounts/acct/' + a.id); }
-  setHead(old ? 'Entry' : 'New Entry');
+  setHead(old ? 'Edit Entry' : 'New Entry');
   const seen = acctPricesSeen(a);
   const balNow = acctSheet(a).balance;
   // balance before this entry (when editing, leave it out)
@@ -238,17 +244,17 @@ function viewAcctEntry(id, entryId) {
   const opt = (v, cur) => '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>';
   const groups = ['wholesale', 'retail'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
   const prodOpts = famGroups(S.products).map(g => '<optgroup label="' + esc(g.fam) + '">' + g.items.map(p => '<option value="' + p.id + '">' + esc(p.display_name) + '</option>').join('') + '</optgroup>').join('') + '<option value="">Not known</option>';
-  $app.innerHTML = '<h2>' + (isEdit ? 'Entry' : 'New Entry') + '</h2>' +
+  $app.innerHTML = '<h2>' + (isEdit ? 'Edit Entry (' + esc(nice(old.date)) + ')' : 'New Entry') + '</h2>' +
     '<label>Account</label><select id="ae-acct"' + (isEdit ? ' disabled' : '') + '>' + groups + '</select>' +
     '<div class="card"><div class="muted">Current balance' + (a.mode === 'payments_only' ? ' (payments only)' : '') + '</div><div class="row"><b class="' + balCls(balNow) + '" style="font-size:26px">' + balTxt(balNow) + '</b><button class="chip" id="ae-editbal">Edit</button></div></div>' +
-    '<label>Date</label><input type="date" id="ae-date" value="' + esc(old ? old.date : todayRegina()) + '">' +
+    '<label>Date</label><input type="date" id="ae-date" value="' + esc(old ? old.date : todayRegina()) + '"><div class="muted">Today by default. Change it to add an older post; the lists stay in date order.</div>' +
     '<label>Payment received ($)</label><input type="text" id="ae-pay" inputmode="decimal" autocomplete="off" placeholder="0.00" value="' + (old && old.payment ? esc(r2(old.payment)) : '') + '">' +
     '<label>Paid to</label><select id="ae-paidto">' + PAID_TO.map(v => opt(v, old ? (old.paid_to || "Don't know") : "Don't know")).join('') + '</select>' +
     '<input type="text" id="ae-paidother" placeholder="Name (e.g. Alex)" autocomplete="off" value="' + esc(old ? old.paid_to_other || '' : '') + '" style="margin-top:8px">' +
     (a.type === 'wholesale' ? '<label>Who collects for these boxes</label><select id="ae-who">' + WHO_COLLECTS.map(v => opt(v, old ? (old.who_collects || "Don't know") : "Don't know")).join('') + '</select>' : '') +
     '<label>Delivered to (optional)</label><input type="text" id="ae-where" autocomplete="off" placeholder="e.g. Sask Inn" value="' + esc(old ? old.where || '' : '') + '">' +
     '<label>Price per box clues (optional)</label><div class="calc">' + ACCT_CATS.map(c => '<label>' + c + ' <input type="text" inputmode="decimal" class="ae-clue" data-c="' + c + '" placeholder="' + (seen[c] ? esc(seen[c].price) : '?') + '" value="' + esc(old && old.clues && old.clues[c] ? old.clues[c] : '') + '"></label>').join('') + '</div>' +
-    '<label>Notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
+    '<label>Memo / notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
     (old && old.source ? '<p class="muted">Source: ' + esc(old.source) + '</p>' : '') +
     '<h3>Order (if there is one)</h3>' +
     '<select id="ae-prod">' + prodOpts + '</select>' +
@@ -257,7 +263,7 @@ function viewAcctEntry(id, entryId) {
     '<label><input type="checkbox" id="ae-trade"' + (old && old.kind === 'trade' ? ' checked' : '') + '> This is an exchange (boxes back to us are typed as negative boxes)</label>' +
     '<div class="card" id="ae-math"></div>' +
     '<h3>Telegram post</h3><textarea id="ae-post" rows="9" style="width:100%" readonly></textarea><button class="chip" id="ae-copy">Copy post</button>' +
-    acctBackBtn(a) +
+    '<p><button class="big alt" data-h="#/accounts/' + backTo + '/' + esc(a.id) + '">Back to ' + esc(a.name) + '</button></p>' +
     (isEdit ? '<p style="margin-top:24px"><button class="big danger" id="ae-del">Delete entry</button></p>' : '') +
     '<div style="height:90px"></div><div class="savebar"><div class="tot" id="ae-tot"></div><button id="ae-save">' + (isEdit ? 'Save changes' : 'Save entry') + '</button></div>';
   const el = x => document.getElementById(x);
@@ -341,9 +347,10 @@ function viewAcctEntry(id, entryId) {
     if (badClue) return toast('Price clues must be numbers.');
     const notes = el('ae-notes').value.trim();
     if (!pay && !lines.length && !notes && !Object.keys(clues).length && !el('ae-where').value.trim()) return toast('Nothing to save yet.');
+    const linesChanged = old && JSON.stringify(old.lines || []) !== JSON.stringify(lines);
     const e = Object.assign({}, old || { id: 'e' + acctRand(), acct: a.id, by: S.name, at: new Date().toISOString(), source: 'app' }, {
-      date: dt, lines, order_total: null, payment: pay || null, paid_to: el('ae-paidto').value, paid_to_other: el('ae-paidto').value === 'Other' ? el('ae-paidother').value.trim() : '',
-      who_collects: el('ae-who') ? el('ae-who').value : null, where: el('ae-where').value.trim(), clues, notes, kind: el('ae-trade').checked ? 'trade' : (old && old.kind === 'statement' ? 'statement' : null)
+      date: dt, lines, order_total: old && !linesChanged ? (old.order_total ?? null) : null, payment: pay || null, paid_to: el('ae-paidto').value, paid_to_other: el('ae-paidto').value === 'Other' ? el('ae-paidother').value.trim() : '',
+      who_collects: el('ae-who') ? el('ae-who').value : null, where: el('ae-where').value.trim(), clues, notes, kind: el('ae-trade').checked ? 'trade' : (old && ['statement', 'balance_edit'].includes(old.kind) ? old.kind : (old && old.kind === 'trade' ? null : (old ? old.kind || null : null)))
     });
     if (old) { e.edited_by = S.name; e.edited_at = new Date().toISOString(); }
     const dup = !old && A.entries.find(x => x.acct === a.id && x.date === dt && Number(x.payment || 0) === Number(pay || 0) && entryBoxes(x) === r2(lines.reduce((s, l) => s + l.boxes, 0)));
@@ -353,12 +360,12 @@ function viewAcctEntry(id, entryId) {
       el('ae-save').disabled = true;
       await acctPut('acctentry:' + a.id + ':' + e.id, e);
       if (old) await acctLog('entry_edit', a.id, old, e);
-      toast(old ? 'Entry updated' : 'Entry saved'); leaveGuard = null; go('#/accounts/activity/' + a.id);
+      toast(old ? 'Entry updated' : 'Entry saved'); leaveGuard = null; go('#/accounts/' + backTo + '/' + a.id);
     } catch (err) { el('ae-save').disabled = false; fail(err); }
   };
   if (isEdit) el('ae-del').onclick = async () => {
     if (!confirm('Delete this entry for ' + a.name + ' on ' + nice(old.date) + '? A copy is kept in the change log.')) return;
-    try { await q(sb.from('app_settings').delete().eq('key', 'acctentry:' + a.id + ':' + old.id)); await acctLog('entry_delete', a.id, old, null); toast('Entry deleted'); leaveGuard = null; go('#/accounts/activity/' + a.id); }
+    try { await q(sb.from('app_settings').delete().eq('key', 'acctentry:' + a.id + ':' + old.id)); await acctLog('entry_delete', a.id, old, null); toast('Entry deleted'); leaveGuard = null; go('#/accounts/' + backTo + '/' + a.id); }
     catch (err) { fail(err); }
   };
 }
