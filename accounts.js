@@ -116,8 +116,6 @@ function viewAcctList(type) {
   setHead(title);
   const list = A.accts.filter(a => a.type === type);
   $app.innerHTML = '<h2>' + title + '</h2>' +
-    '<button class="big" data-h="#/accounts/delivery/' + esc(list[0] ? list[0].id : '') + '?back=' + type + '">New Delivery</button>' +
-    '<button class="big" data-h="#/accounts/payment/' + esc(list[0] ? list[0].id : '') + '?back=' + type + '">New Payment</button>' +
     list.map(a => { const s = acctSheet(a); const last = acctEntries(a.id).slice(-1)[0];
       return '<button class="big alt" data-h="#/accounts/acct/' + esc(a.id) + '">' + esc(a.name) + ' <span class="' + balCls(s.balance) + '" style="float:right">' + balTxt(s.balance) + '</span>' +
         '<small>' + (a.mode === 'payments_only' ? 'Payments only · ' : '') + (last ? 'last entry ' + esc(shortDate(last.date)) : 'no entries yet') + '</small></button>'; }).join('') +
@@ -194,7 +192,6 @@ function viewAcctActivity(id) {
     '<div class="card"><div class="row"><span>Current balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div>' +
     (a.start_date ? '<div class="row"><span>Start ' + esc(shortDate(a.start_date)) + '</span><span>' + balTxt(a.start_balance) + '</span></div>' : '') + '</div>' +
     '<p class="muted">Newest first. Only entries after the start date change the balance.</p>' +
-    addBtn(a, 'activity', 'dp') +
     (counted.map(row).join('') || '<p class="card">No entries after the start date yet.</p>') +
     (before.length ? '<h3>Before the start (not in the balance)</h3>' + before.map(row).join('') : '') +
     acctBackBtn(a);
@@ -209,7 +206,7 @@ function viewAcctPayments(id) {
   $app.innerHTML = '<h2>' + esc(a.name) + ': Payments Made</h2>' +
     '<div class="card"><div class="muted">Total paid (every payment on file)</div><div style="font-size:30px;font-weight:700">' + amtTxt(total) + '</div><div class="muted">' + ps.length + ' payment' + (ps.length === 1 ? '' : 's') + '</div>' +
     Object.entries(split).map(([k, v]) => '<div class="row"><span class="muted">Paid to ' + esc(k) + '</span><span>' + amtTxt(v) + '</span></div>').join('') + '</div>' +
-    addBtn(a, 'payments', 'p') + ps.map(e => '<div class="card"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + amtTxt(entryPaid(e)) + '</b></div><div>Paid to ' + esc(paidToLabel(e)) + '</div>' + memoHtml(e) + editBtn(a, e, 'payments') + '</div>').join('') +
+    ps.map(e => '<div class="card"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + amtTxt(entryPaid(e)) + '</b></div><div>Paid to ' + esc(paidToLabel(e)) + '</div>' + memoHtml(e) + editBtn(a, e, 'payments') + '</div>').join('') +
     (ps.length ? '' : '<p class="card">No payments yet.</p>') + acctBackBtn(a);
   acctWire();
 }
@@ -224,7 +221,7 @@ function viewAcctOrders(id) {
     '<div class="card"><div class="muted">Boxes delivered (all on file, exchanges net)</div><div style="font-size:30px;font-weight:700">' + boxTxt(total) + '</div>' +
     Object.entries(byC).map(([k, v]) => '<div class="row"><span>' + esc(k) + '</span><span>' + boxTxt(v) + '</span></div>').join('') + '</div>' +
     '<details class="card"><summary>By product</summary>' + Object.entries(byP).sort((x, y) => y[1] - x[1]).map(([k, v]) => '<div class="row"><span>' + esc(k) + '</span><span>' + boxTxt(v) + '</span></div>').join('') + '</details>' +
-    addBtn(a, 'orders', 'd') + os.slice().reverse().map(e => { const ot = entryOrderTotal(e);
+    os.slice().reverse().map(e => { const ot = entryOrderTotal(e);
       return '<div class="card"><div class="row"><span class="muted">' + esc(nice(e.date)) + '</span><b>' + boxTxt(entryBoxes(e)) + ' bxs</b></div><div>' + upcomingTag(e) + (e.kind === 'trade' ? 'Exchange: ' : '') + esc(linesTxt(e.lines)) + '</div>' +
         (e.where ? '<div>Delivered to: ' + esc(e.where) + '</div>' : '') +
         '<div class="muted">' + [ot ? 'Order ' + amtTxt(ot) : 'no price', e.who_collects && e.who_collects !== "Don't know" ? 'collects: ' + e.who_collects : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
@@ -234,7 +231,7 @@ function viewAcctOrders(id) {
 }
 
 // ---------- Delivery and Payment forms (v20261212d: two separate entry types) ----------
-const acctGroups = a => ['wholesale', 'retail'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
+const acctGroups = a => [a.type === 'retail' ? 'retail' : 'wholesale'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
 const backOf = () => ['activity', 'payments', 'orders', 'acct', 'wholesale', 'retail'].includes(parts4()) ? parts4() : 'activity';
 const copyBtn = () => { const b = document.getElementById('ae-copy'); b.onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById('ae-post').value); toast('Post copied'); } catch (e) { document.getElementById('ae-post').select(); toast('Select the text and copy it.'); } }; };
 
