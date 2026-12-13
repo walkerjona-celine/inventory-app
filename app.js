@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261213f';
+const APP_VERSION = '20261213g';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -267,11 +267,11 @@ async function viewCycleLedger(key) {
 async function viewRetailMenu() {
   setHead('Retail Night End');
   $app.innerHTML = `
+    <button class="big" data-h="#/cycletotals">Cycle Totals<small>Retail money added up between physical counts</small></button>
+    <button class="big" data-h="#/cycleledger">Cycle Totals Ledger<small>One line per inventory cycle</small></button>
     <button class="big" data-h="#/nightend">History<small>Every day's Night End</small></button>
     <button class="big" data-h="#/monthly">Monthly Totals<small>Retail money added up by month</small></button>
-    <button class="big" data-h="#/cycletotals">Cycle Totals<small>Retail money added up between physical counts</small></button>
-    <button class="big" data-h="#/monthledger">Monthly Totals Ledger<small>One line per month</small></button>
-    <button class="big" data-h="#/cycleledger">Cycle Totals Ledger<small>One line per inventory cycle</small></button>`;
+    <button class="big" data-h="#/monthledger">Monthly Totals Ledger<small>One line per month</small></button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
