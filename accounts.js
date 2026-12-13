@@ -97,6 +97,7 @@ async function viewAccounts(a, b, c) {
     return (e && entryType(e) !== 'delivery') ? viewAcctPayment(b, c) : viewAcctDelivery(b, c);
   }
   if (a === 'usual') return viewUsualPrices(b);
+  if (a === 'ledger') return viewLedger(b);
   if (a === 'paysum') return viewPaySummary(b);
   if (a === 'payposts') return viewPayPosts(b);
   if (a === 'invsum') return viewInvSummary(b);
@@ -158,6 +159,7 @@ function viewAcctHome(id) {
   $app.innerHTML =
     '<button class="big" data-h="#/accounts/delivery/' + esc(a.id) + '?back=acct">New Delivery</button>' +
     '<button class="big" data-h="#/accounts/payment/' + esc(a.id) + '?back=acct">New Payment</button>' +
+    '<button class="big alt" data-h="#/accounts/ledger/' + esc(a.id) + '">Ledger</button>' +
     '<button class="big alt" data-h="#/accounts/paysum/' + esc(a.id) + '">Payments Summary</button>' +
     '<button class="big alt" data-h="#/accounts/payposts/' + esc(a.id) + '">Payment Posts</button>' +
     '<button class="big alt" data-h="#/accounts/invsum/' + esc(a.id) + '">Inventory Summary</button>' +
@@ -230,6 +232,65 @@ function scrollToEntry() {
   const el = document.getElementById('entry-' + t);
   if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('hl'); }
 }
+
+// Ledger (v20261213d): one line per entry, oldest at top. Display only; uses acctSheet so the Balance matches the account.
+function viewLedger(id) {
+  const a = acctById(id); if (!a) return acctGone();
+  setHead('Ledger');
+  const s = acctSheet(a);
+  const po = a.mode === 'payments_only';
+  const num = b => b === null || b === undefined || b === '' ? '' : '<span class="' + (Number(b) < 0 ? 'neg' : '') + '">' + amtTxt(b) + '</span>';
+  const hasP = p => p !== null && p !== undefined && p !== '';
+  const bxTxt = ls => (ls || []).map(l => (Number(l.boxes) < 0 ? 'back ' + boxTxt(-l.boxes) : boxTxt(l.boxes)) + ' ' + (l.name || '?')).join(', ');
+  const prTxt = ls => { const v = (ls || []).map(l => hasP(l.price) ? amtTxt(l.price) : ''); return v.some(x => x) ? v.map(x => x || '&ndash;').join(', ') : ''; };
+  const lines = [];
+  if (a.start_date && a.start_balance !== null && a.start_balance !== undefined && a.start_balance !== '') lines.push({ start: true, date: a.start_date, bal: a.start_balance });
+  for (const r of s.rows) {
+    const e = r.e; const t = entryType(e);
+    const L = { e, date: e.date, type: '', boxes: '', price: '', charge: '', paid: '', to: '', bal: r.counted ? r.bal : null, target: 'payposts' };
+    if (e.kind === 'balance_edit' || e.kind === 'statement') {
+      if (!r.counted && e.kind !== 'statement') continue;
+      L.type = e.kind === 'statement' ? 'Statement' : 'Balance edited';
+    } else if (t === 'payment') {
+      L.type = 'Payment'; if (entryPaid(e) > 0) { L.paid = amtTxt(entryPaid(e)); L.to = paidToLabel(e); }
+    } else {
+      L.type = 'Delivery' + (e.kind === 'trade' ? '<br><span class="muted">Exchange</span>' : '') + (isUpcoming(e) ? '<br><b class="up">Upcoming</b>' : '');
+      L.boxes = bxTxt(e.lines);
+      if (!po && !isUpcoming(e)) { const ot = entryOrderTotal(e); if (ot) L.charge = amtTxt(ot); }
+      L.price = prTxt(e.lines);
+      if (!po && r.debit) L.charge = amtTxt(r.debit);
+      if (entryPaid(e) > 0) { L.paid = amtTxt(entryPaid(e)); L.to = paidToLabel(e); }
+      L.target = 'invposts';
+    }
+    lines.push(L);
+  }
+  lines.sort((x, y) => x.date.localeCompare(y.date) || ((y.start ? 1 : 0) - (x.start ? 1 : 0)));
+  // totals
+  const tot = {}; ACCT_CATS.forEach(c => tot[c] = 0); let totOther = 0, upBoxes = 0;
+  for (const e of acctEntries(a.id)) {
+    if (entryType(e) !== 'delivery') continue;
+    if (isUpcoming(e)) { upBoxes += entryBoxes(e); continue; }
+    const c = catBoxes(e); ACCT_CATS.forEach(k => tot[k] += c[k]); totOther += c.other;
+  }
+  const totBoxes = r2(ACCT_CATS.reduce((x, c) => x + tot[c], 0) + totOther);
+  const totCharge = r2(lines.reduce((x, l) => x + (l.charge ? Number(String(l.charge).replace(/[$,]/g, '')) : 0), 0));
+  const totPaid = r2(acctEntries(a.id).reduce((x, e) => x + entryPaid(e), 0));
+  const catLine = ACCT_CATS.filter(c => tot[c]).map(c => c + ' ' + bx2(tot[c])).concat(totOther ? ['Other ' + bx2(totOther)] : []).join('<br>') || (totBoxes ? '' : 'none');
+  const rowHtml = l => l.start
+    ? '<tr class="start"><td class="pin">' + esc(shortD(l.date)) + '</td><td>Start</td><td></td><td></td><td></td><td></td><td></td><td class="num">' + num(l.bal) + '</td></tr>'
+    : '<tr class="tap" data-h="#/accounts/' + l.target + '/' + esc(a.id) + '?e=' + esc(l.e.id) + '"><td class="pin">' + esc(shortD(l.date)) + '</td><td>' + l.type + (needsLook(l.e) ? ' <span class="flagtag">Check</span>' : '') + memoMark(l.e) + '</td><td class="bx">' + esc(l.boxes) + '</td><td class="num pr">' + l.price + '</td><td class="num">' + l.charge + '</td><td class="num">' + l.paid + '</td><td class="to">' + esc(l.to) + '</td><td class="num">' + num(l.bal) + '</td></tr>';
+  $app.innerHTML = '<h2>' + esc(a.name) + ': Ledger</h2>' +
+    (po ? '<p class="muted">Payments only: deliveries show boxes and prices, and only payments change the balance.</p>' : '') +
+    '<div class="tscroll"><table class="grid plain ledger sheet"><tr><th class="pin">Date</th><th>Type</th><th>Boxes</th><th>Price per box</th><th>Charge</th><th>Paid</th><th>Paid to</th><th>Balance</th></tr>' +
+    (lines.length ? lines.map(rowHtml).join('') : '<tr><td colspan="8" class="muted">No entries yet.</td></tr>') +
+    '<tr class="total"><td class="pin">Total</td><td></td><td class="bx">' + bx2(totBoxes) + ' bxs' + (catLine ? '<br><span class="muted cats">' + catLine + '</span>' : '') + (upBoxes ? '<br><span class="up">Upcoming ' + bx2(upBoxes) + '</span>' : '') + '</td><td></td><td class="num">' + (po ? '' : amtTxt(totCharge)) + '</td><td class="num">' + amtTxt(totPaid) + '</td><td></td><td class="num">' + (s.balance === null ? '<span class="muted">Not set</span>' : num(s.balance)) + '</td></tr>' +
+    '</table></div>' +
+    '<div class="card"><div class="row"><span>Balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div></div>' +
+    '<p class="muted">Oldest at top. No status means Delivered. &#9998; = has a memo. Swipe the table sideways to see every column. Tap a line to open it.</p>' +
+    postsBack(a);
+  acctWire();
+}
+
 
 // Payments Summary: the compact ledger (the only ledger-style list in the app). Oldest at top.
 function viewPaySummary(id) {
@@ -330,7 +391,7 @@ function viewInvPosts(id) {
 
 // ---------- Delivery and Payment forms (v20261212d: two separate entry types) ----------
 const acctGroups = a => [a.type === 'retail' ? 'retail' : 'wholesale'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
-const backOf = () => ['paysum', 'payposts', 'invsum', 'invposts', 'acct', 'wholesale', 'retail'].includes(parts4()) ? parts4() : 'acct';
+const backOf = () => ['ledger', 'paysum', 'payposts', 'invsum', 'invposts', 'acct', 'wholesale', 'retail'].includes(parts4()) ? parts4() : 'acct';
 const copyBtn = () => { const b = document.getElementById('ae-copy'); b.onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById('ae-post').value); toast('Post copied'); } catch (e) { document.getElementById('ae-post').select(); toast('Select the text and copy it.'); } }; };
 
 // Pop-up for a price that differs from the usual one. Resolves true = "Usual price", false = "Just this once".
