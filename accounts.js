@@ -27,7 +27,7 @@ async function acctLoad() {
 }
 async function acctPut(key, obj) { await q(sb.from('app_settings').upsert({ key, value: JSON.stringify(obj), updated_at: new Date().toISOString() })); }
 const acctById = id => A.accts.find(a => a.id === id);
-const acctEntries = id => A.entries.filter(e => e.acct === id).sort((a, b) => a.date.localeCompare(b.date) || String(a.at || '').localeCompare(String(b.at || '')));
+const acctEntries = id => A.entries.filter(e => e.acct === id).sort((a, b) => a.date.localeCompare(b.date) || ((b.kind === 'statement' ? 1 : 0) - (a.kind === 'statement' ? 1 : 0)) || String(a.at || '').localeCompare(String(b.at || '')));
 // Entry type: delivery (boxes), payment, or a balance edit / statement (payment side).
 const entryType = e => (e.kind === 'balance_edit' || e.kind === 'statement') ? 'balance' : (e.type === 'delivery' || e.type === 'payment') ? e.type : ((e.lines || []).length || e.kind === 'trade') ? 'delivery' : 'payment';
 const isUpcoming = e => entryType(e) === 'delivery' && e.status === 'upcoming';
@@ -56,7 +56,8 @@ function acctSheet(acct) {
   const start = acct.start_date || null;
   const rows = [];
   for (const e of es) {
-    const before = !!(start && acct.start_balance !== null && acct.start_balance !== undefined && acct.start_balance !== '' && e.date <= start);
+    // Entries on the start date are inside the starting balance, unless the account says start_same_day (then they count after it).
+    const before = !!(start && acct.start_balance !== null && acct.start_balance !== undefined && acct.start_balance !== '' && (acct.start_same_day ? e.date < start : e.date <= start));
     const row = { e, counted: false, debit: null, credit: null, bal: null };
     if (e.kind === 'balance_edit' || e.kind === 'statement') {
       const skip = e.kind === 'statement' ? before : (start && e.date < start);
@@ -233,64 +234,97 @@ function scrollToEntry() {
   if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('hl'); }
 }
 
-// Ledger (v20261213d): one line per entry, oldest at top. Display only; uses acctSheet so the Balance matches the account.
+// Ledger (v20261213h): laid out like the Business Ledger customer tabs. Date | Description | Debit | Credit | Balance | Total Boxes | one column per product.
+// Display only; uses acctSheet so the Balance matches the account. Computed live every time the page opens.
+const LEDGER_GROUPS = ['Regular', 'Real', 'PT', 'Crush', 'Slims', 'Other'];
 function viewLedger(id) {
   const a = acctById(id); if (!a) return acctGone();
   setHead('Ledger');
   const s = acctSheet(a);
   const po = a.mode === 'payments_only';
-  const num = b => b === null || b === undefined || b === '' ? '' : '<span class="' + (Number(b) < 0 ? 'neg' : '') + '">' + amtTxt(b) + '</span>';
-  const hasP = p => p !== null && p !== undefined && p !== '';
-  const bxTxt = ls => (ls || []).map(l => (Number(l.boxes) < 0 ? 'back ' + boxTxt(-l.boxes) : boxTxt(l.boxes)) + ' ' + (l.name || '?')).join(', ');
-  const prTxt = ls => { const v = (ls || []).map(l => hasP(l.price) ? amtTxt(l.price) : ''); return v.some(x => x) ? v.map(x => x || '&ndash;').join(', ') : ''; };
+  const hasStart = !!(a.start_date && a.start_balance !== null && a.start_balance !== undefined && a.start_balance !== '');
+  const ents = acctEntries(a.id);
+  // product columns: only products that appear on this account, grouped by category
+  const prods = {};
+  ents.forEach(e => { if (entryType(e) !== 'delivery') return; (e.lines || []).forEach(l => {
+    const cat = l.cat && ACCT_CATS.includes(l.cat) ? l.cat : 'Other'; const name = l.name || 'Not known'; const k = cat + '|' + name;
+    if (!prods[k]) { const ix = l.pid ? S.allProducts.findIndex(x => x.id == l.pid) : -1; prods[k] = { k, cat, name, ord: ix < 0 ? 99999 : ix }; } }); });
+  const cols = Object.values(prods).sort((x, y) => LEDGER_GROUPS.indexOf(x.cat) - LEDGER_GROUPS.indexOf(y.cat) || x.ord - y.ord || x.name.localeCompare(y.name));
+  const groups = LEDGER_GROUPS.map(g => ({ g, n: cols.filter(c => c.cat === g).length })).filter(x => x.n);
   const lines = [];
-  if (a.start_date && a.start_balance !== null && a.start_balance !== undefined && a.start_balance !== '') lines.push({ start: true, date: a.start_date, bal: a.start_balance });
+  if (hasStart) lines.push({ start: true, date: a.start_date, bal: a.start_balance, desc: 'Opening balance' });
   for (const r of s.rows) {
     const e = r.e; const t = entryType(e);
-    const L = { e, date: e.date, type: '', boxes: '', price: '', charge: '', paid: '', to: '', bal: r.counted ? r.bal : null, target: 'payposts' };
+    if (e.kind === 'statement' && hasStart && e.date === a.start_date && Number(e.new_balance) === Number(a.start_balance)) continue;   // same as the Opening balance line
+    const L = { e, date: e.date, desc: '', debit: '', credit: '', bal: r.counted ? r.bal : null, tb: '', cells: {}, target: 'payposts' };
     if (e.kind === 'balance_edit' || e.kind === 'statement') {
       if (!r.counted && e.kind !== 'statement') continue;
-      L.type = e.kind === 'statement' ? 'Statement' : 'Balance edited';
+      L.desc = e.kind === 'statement' ? 'Statement balance' : 'Balance edited';
     } else if (t === 'payment') {
-      L.type = 'Payment'; if (entryPaid(e) > 0) { L.paid = amtTxt(entryPaid(e)); L.to = paidToLabel(e); }
+      const to = paidToLabel(e);
+      L.desc = 'Payment' + (to ? ', paid to ' + to : '');
+      if (entryPaid(e) > 0) L.credit = entryPaid(e);
     } else {
-      L.type = 'Delivery' + (e.kind === 'trade' ? '<br><span class="muted">Exchange</span>' : '') + (isUpcoming(e) ? '<br><b class="up">Upcoming</b>' : '');
-      L.boxes = bxTxt(e.lines);
-      if (!po && !isUpcoming(e)) { const ot = entryOrderTotal(e); if (ot) L.charge = amtTxt(ot); }
-      L.price = prTxt(e.lines);
-      if (!po && r.debit) L.charge = amtTxt(r.debit);
-      if (entryPaid(e) > 0) { L.paid = amtTxt(entryPaid(e)); L.to = paidToLabel(e); }
-      L.target = 'invposts';
+      const up = isUpcoming(e);
+      L.desc = (e.kind === 'trade' ? 'Exchange' : (up ? 'Upcoming delivery' : 'Delivered')) + (e.where ? ', ' + e.where : '') + (e.kind !== 'trade' && !up && !po && (r.debit || entryOrderTotal(e)) ? ', on account' : '');
+      const ch = r.counted ? r.debit : (up || po ? 0 : entryOrderTotal(e));
+      if (!po && ch) L.debit = ch;
+      if (entryPaid(e) > 0) L.credit = entryPaid(e);
+      L.tb = entryBoxes(e); L.target = 'invposts';
+      (e.lines || []).forEach(l => { const cat = l.cat && ACCT_CATS.includes(l.cat) ? l.cat : 'Other'; const k = cat + '|' + (l.name || 'Not known'); L.cells[k] = (L.cells[k] || 0) + Number(l.boxes || 0); });
     }
     lines.push(L);
   }
   lines.sort((x, y) => x.date.localeCompare(y.date) || ((y.start ? 1 : 0) - (x.start ? 1 : 0)));
-  // totals
-  const tot = {}; ACCT_CATS.forEach(c => tot[c] = 0); let totOther = 0, upBoxes = 0;
-  for (const e of acctEntries(a.id)) {
-    if (entryType(e) !== 'delivery') continue;
-    if (isUpcoming(e)) { upBoxes += entryBoxes(e); continue; }
-    const c = catBoxes(e); ACCT_CATS.forEach(k => tot[k] += c[k]); totOther += c.other;
-  }
-  const totBoxes = r2(ACCT_CATS.reduce((x, c) => x + tot[c], 0) + totOther);
-  const totCharge = r2(lines.reduce((x, l) => x + (l.charge ? Number(String(l.charge).replace(/[$,]/g, '')) : 0), 0));
-  const totPaid = r2(acctEntries(a.id).reduce((x, e) => x + entryPaid(e), 0));
-  const catLine = ACCT_CATS.filter(c => tot[c]).map(c => c + ' ' + bx2(tot[c])).concat(totOther ? ['Other ' + bx2(totOther)] : []).join('<br>') || (totBoxes ? '' : 'none');
-  const rowHtml = l => l.start
-    ? '<tr class="start"><td class="pin">' + esc(shortD(l.date)) + '</td><td>Start</td><td></td><td></td><td></td><td></td><td></td><td class="num">' + num(l.bal) + '</td></tr>'
-    : '<tr class="tap" data-h="#/accounts/' + l.target + '/' + esc(a.id) + '?e=' + esc(l.e.id) + '"><td class="pin">' + esc(shortD(l.date)) + '</td><td>' + l.type + (needsLook(l.e) ? ' <span class="flagtag">Check</span>' : '') + memoMark(l.e) + '</td><td class="bx">' + esc(l.boxes) + '</td><td class="num pr">' + l.price + '</td><td class="num">' + l.charge + '</td><td class="num">' + l.paid + '</td><td class="to">' + esc(l.to) + '</td><td class="num">' + num(l.bal) + '</td></tr>';
+  // totals (delivered only for boxes)
+  const ptot = {}; let tbTot = 0, upBoxes = 0, dTot = 0, cTot = 0;
+  lines.forEach(l => { if (l.start) return; if (l.debit) dTot += Number(l.debit); if (l.credit) cTot += Number(l.credit);
+    if (l.e && entryType(l.e) === 'delivery') { if (isUpcoming(l.e)) upBoxes += Number(l.tb || 0); else { tbTot += Number(l.tb || 0); Object.keys(l.cells).forEach(k => { ptot[k] = (ptot[k] || 0) + l.cells[k]; }); } } });
+  const bal = b => b === null || b === undefined || b === '' ? '' : '<span class="' + (Number(b) < 0 ? 'neg' : '') + '">' + amtTxt(b) + '</span>';
+  const money2 = v => v === '' || v === null || v === undefined ? '' : amtTxt(v);
+  const N = 6 + cols.length;
+  const two = cols.length > 0;
+  const head1 = '<tr><th class="pin" rowspan="' + (two ? 2 : 1) + '">Date</th><th class="dsc" rowspan="' + (two ? 2 : 1) + '">Description</th><th class="num" rowspan="' + (two ? 2 : 1) + '">Debit</th><th class="num" rowspan="' + (two ? 2 : 1) + '">Credit</th><th class="num" rowspan="' + (two ? 2 : 1) + '">Balance</th><th class="num" rowspan="' + (two ? 2 : 1) + '">Total Boxes</th>' +
+    groups.map(x => '<th class="grp g-' + x.g + '" colspan="' + x.n + '">' + x.g + '</th>').join('') + '</tr>';
+  const head2 = two ? '<tr>' + cols.map(c => '<th class="prd g-' + c.cat + '">' + esc(c.name) + '</th>').join('') + '</tr>' : '';
+  let z = 0;
+  const rowHtml = (l, i) => {
+    const zc = (z++ % 2) ? ' z' : '';
+    if (l.start) return '<tr class="lrow tap' + zc + '" data-i="' + i + '"><td class="pin">' + esc(shortD(l.date)) + '</td><td class="dsc">Opening balance</td><td class="num"></td><td class="num"></td><td class="num b">' + bal(l.bal) + '</td><td class="num b"></td>' + cols.map(() => '<td class="num"></td>').join('') + '</tr>';
+    return '<tr class="lrow tap' + zc + '" data-i="' + i + '"><td class="pin">' + esc(shortD(l.date)) + '</td><td class="dsc">' + esc(l.desc) + (needsLook(l.e) ? ' <span class="flagtag">Check</span>' : '') + '</td><td class="num">' + money2(l.debit) + '</td><td class="num">' + money2(l.credit) + '</td><td class="num b">' + bal(l.bal) + '</td><td class="num b">' + (l.tb === '' ? '' : bx2(l.tb)) + '</td>' +
+      cols.map(c => '<td class="num">' + (l.cells[c.k] !== undefined ? bx2(l.cells[c.k]) : '') + '</td>').join('') + '</tr>';
+  };
+  const totalRow = '<tr class="total"><td class="pin">Total</td><td class="dsc"></td><td class="num">' + (po ? '' : amtTxt(r2(dTot))) + '</td><td class="num">' + amtTxt(r2(cTot)) + '</td><td class="num b">' + (s.balance === null ? '<span class="muted">Not set</span>' : bal(s.balance)) + '</td><td class="num b">' + bx2(tbTot) + '</td>' +
+    cols.map(c => '<td class="num">' + bx2(ptot[c.k] || 0) + '</td>').join('') + '</tr>';
   $app.innerHTML = '<h2>' + esc(a.name) + ': Ledger</h2>' +
-    (po ? '<p class="muted">Payments only: deliveries show boxes and prices, and only payments change the balance.</p>' : '') +
-    '<div class="tscroll"><table class="grid plain ledger sheet"><tr><th class="pin">Date</th><th>Type</th><th>Boxes</th><th>Price per box</th><th>Charge</th><th>Paid</th><th>Paid to</th><th>Balance</th></tr>' +
-    (lines.length ? lines.map(rowHtml).join('') : '<tr><td colspan="8" class="muted">No entries yet.</td></tr>') +
-    '<tr class="total"><td class="pin">Total</td><td></td><td class="bx">' + bx2(totBoxes) + ' bxs' + (catLine ? '<br><span class="muted cats">' + catLine + '</span>' : '') + (upBoxes ? '<br><span class="up">Upcoming ' + bx2(upBoxes) + '</span>' : '') + '</td><td></td><td class="num">' + (po ? '' : amtTxt(totCharge)) + '</td><td class="num">' + amtTxt(totPaid) + '</td><td></td><td class="num">' + (s.balance === null ? '<span class="muted">Not set</span>' : num(s.balance)) + '</td></tr>' +
-    '</table></div>' +
+    (po ? '<p class="muted">Payments only: deliveries show boxes, and only payments change the balance.</p>' : '') +
+    '<div class="tscroll"><table class="grid acl"><thead>' + head1 + head2 + '</thead><tbody>' +
+    (lines.length ? lines.map(rowHtml).join('') : '<tr><td colspan="' + N + '" class="muted">No entries yet.</td></tr>') + totalRow + '</tbody></table></div>' +
     '<div class="card"><div class="row"><span>Balance</span><b class="' + balCls(s.balance) + '">' + balTxt(s.balance) + '</b></div></div>' +
-    '<p class="muted">Oldest at top. No status means Delivered. &#9998; = has a memo. Swipe the table sideways to see every column. Tap a line to open it.</p>' +
+    '<p class="muted">Oldest at top. Debit is the charge, Credit is the amount paid. Swipe the table sideways to see the boxes by product. Tap a line to see its memo.' + (upBoxes ? ' Upcoming deliveries (' + bx2(upBoxes) + ' boxes) are not in the totals.' : '') + '</p>' +
     postsBack(a);
   acctWire();
+  // tap a line: show its memo and the ways to open it
+  const tb = $app.querySelector('table.acl tbody');
+  tb.querySelectorAll('tr.lrow').forEach(tr => tr.onclick = () => {
+    const open = tb.querySelector('tr.ldetail'); const was = open && open.previousSibling === tr;
+    if (open) open.remove();
+    if (was) return;
+    const l = lines[Number(tr.dataset.i)];
+    let h = '<div class="ldet"><div><b>' + esc(nice(l.date)) + '</b>: ' + esc(l.start ? 'Opening balance' : l.desc) + '</div>';
+    if (l.start) h += '<div class="memo">' + (a.start_source ? esc(a.start_source) : 'No memo.') + '</div>';
+    else {
+      h += l.e.notes ? '<div class="memo' + (needsLook(l.e) ? ' flag' : '') + '">' + esc(l.e.notes) + '</div>' : '<div class="muted">No memo.</div>';
+      if (l.e.source) h += '<div class="muted">Source: ' + esc(l.e.source) + '</div>';
+      h += '<div class="chips"><button class="chip" data-h="#/accounts/' + l.target + '/' + esc(a.id) + '?e=' + esc(l.e.id) + '">Open full card</button>' +
+        '<button class="chip edit" data-h="#/accounts/' + (entryType(l.e) === 'delivery' ? 'delivery' : 'payment') + '/' + esc(a.id) + '/' + esc(l.e.id) + '?back=ledger">Edit</button></div>';
+    }
+    h += '</div>';
+    const d = document.createElement('tr'); d.className = 'ldetail'; d.innerHTML = '<td colspan="' + N + '">' + h + '</td>';
+    tr.after(d);
+    d.querySelectorAll('[data-h]').forEach(b => b.onclick = ev => { ev.stopPropagation(); go(b.dataset.h); });
+  });
 }
-
 
 // Payments Summary: the compact ledger (the only ledger-style list in the app). Oldest at top.
 function viewPaySummary(id) {
@@ -531,7 +565,7 @@ function viewAcctDelivery(id, entryId) {
       el('ae-save').disabled = true;
       await acctPut('acctentry:' + a.id + ':' + e.id, e);
       if (usualChanged) await acctPut('acct:' + a.id, Object.assign({}, a, { usual_prices: newUsual }));
-      toast(old ? 'Delivery updated' : 'Delivery saved'); leaveGuard = null; go(backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + (backTo === 'acct' || backTo === 'paysum' || backTo === 'payposts' || backTo === 'invsum' || backTo === 'invposts' ? backTo : 'invposts') + '/' + a.id);
+      toast(old ? 'Delivery updated' : 'Delivery saved'); leaveGuard = null; go(backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + (backTo === 'acct' || backTo === 'ledger' || backTo === 'paysum' || backTo === 'payposts' || backTo === 'invsum' || backTo === 'invposts' ? backTo : 'invposts') + '/' + a.id);
     } catch (err) { el('ae-save').disabled = false; fail(err); }
   };
   if (isEdit) el('ae-del').onclick = async () => {
@@ -618,7 +652,7 @@ function viewAcctPayment(id, entryId) {
     try {
       el('ae-save').disabled = true;
       await acctPut('acctentry:' + a.id + ':' + e.id, e);
-      toast(old ? 'Saved' : 'Payment saved'); leaveGuard = null; go(backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + (backTo === 'acct' || backTo === 'paysum' || backTo === 'payposts' || backTo === 'invsum' || backTo === 'invposts' ? backTo : 'payposts') + '/' + a.id);
+      toast(old ? 'Saved' : 'Payment saved'); leaveGuard = null; go(backTo === 'wholesale' || backTo === 'retail' ? '#/accounts/' + backTo : '#/accounts/' + (backTo === 'acct' || backTo === 'ledger' || backTo === 'paysum' || backTo === 'payposts' || backTo === 'invsum' || backTo === 'invposts' ? backTo : 'payposts') + '/' + a.id);
     } catch (err) { el('ae-save').disabled = false; fail(err); }
   };
   if (isEdit) el('ae-del').onclick = async () => {

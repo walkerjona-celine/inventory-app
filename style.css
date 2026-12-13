@@ -96,3 +96,32 @@ table.sheet .cats { font-weight: 500; font-size: 12px; }
 table.sheet td .flagtag { font-size: 11px; padding: 0 5px; }
 table.sheet small.ldays { display: block; font-weight: 400; font-size: 11px; white-space: nowrap; }
 table.sheet td.pin { white-space: normal; min-width: 92px; max-width: 150px; }
+
+/* Account Ledger page only (v20261213h): sheet-style table */
+table.acl { font-size: 12px; border-collapse: separate; border-spacing: 0; width: auto; min-width: 100%; }
+table.acl th, table.acl td { padding: 6px 4px; vertical-align: middle; white-space: nowrap; border: 0; border-bottom: 1px solid #dfe5ec; background: #fff; }
+table.acl thead th { background: #1f3a5f; color: #fff; font-weight: 700; text-align: center; white-space: normal; border-bottom: 1px solid #fff; border-left: 1px solid #355a88; }
+table.acl thead th.grp, table.acl thead th.prd { color: #1b2733; }
+table.acl thead th.prd { font-size: 11px; min-width: 44px; max-width: 64px; }
+table.acl .g-Regular { background: #cfe3f7 !important; }
+table.acl .g-Real { background: #d3efd3 !important; }
+table.acl .g-PT { background: #fff3b8 !important; }
+table.acl .g-Crush { background: #e3d7f4 !important; }
+table.acl .g-Slims { background: #fad4e4 !important; }
+table.acl .g-Other { background: #e3e6ea !important; }
+table.acl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.acl td.dsc { white-space: normal; min-width: 64px; max-width: 84px; line-height: 1.2; }
+table.acl th.dsc { min-width: 64px; }
+table.acl td.b { font-weight: 800; }
+table.acl tr.z td { background: #eef2f7; }
+table.acl tr.tap { cursor: pointer; }
+table.acl tr.total td { font-weight: 700; border-top: 2px solid #1f3a5f; background: #e8edf3; }
+table.acl .pin { position: sticky; left: 0; z-index: 1; box-shadow: 2px 0 0 #dfe5ec; white-space: nowrap; }
+table.acl thead th.pin { z-index: 3; background: #1f3a5f; }
+table.acl tr.z td.pin { background: #eef2f7; }
+table.acl tr.total td.pin { background: #e8edf3; }
+table.acl .flagtag { font-size: 10px; padding: 0 4px; }
+table.acl tr.ldetail td { background: #fff; white-space: normal; padding: 0; }
+table.acl .ldet { position: sticky; left: 0; box-sizing: border-box; width: min(calc(100vw - 40px), 480px); padding: 8px 10px; white-space: normal; font-size: 14px; }
+table.acl .ldet .chip { min-height: 44px; font-size: 16px; }
+
