@@ -274,6 +274,28 @@ def do_estimates(date, args, products, planned_day_rows):
             back = get_all(f'daily_estimates?select=estimate_boxes&est_date=eq.{d}')
             if len(back) != len(rows) or sum(D(r['estimate_boxes']) for r in back) != tot: raise RuntimeError(f'verification failed for estimates {d}')
         last_total = q2(tot)
+    # Count edits (Dec 14 2026): the app adds (live basis count - counted_boxes stored on the basis date's snapshot rows) to the
+    # latest snapshot, so an edit to an earlier full count shows at once. The snapshots above are rebuilt from the live count, so
+    # refresh counted_boxes on each basis date's rows to the live count; otherwise the app would add the edit a second time.
+    bases = sorted({b for b in comp if b >= latest_count})
+    for b in bases:
+        if b not in existing and b not in date_list: continue
+        live = {}
+        for l in lines:
+            if l['count_date'] == b: live[l['product_id']] = live.get(l['product_id'], D(0)) + D(l['decimal_boxes'])
+        stored = get_all(f'daily_estimates?select=product_id,counted_boxes&est_date=eq.{b}')
+        fix = [r for r in stored if r['counted_boxes'] is None or q2(r['counted_boxes']) != q2(live.get(r['product_id'], 0))]
+        if not date_list or max(date_list) < max(existing + date_list): continue   # newest snapshot not rebuilt in this run: leave counted_boxes as it is
+        if b in date_list: fix = []   # rewritten above with the live count already
+        # products counted on the basis date but with no row on its snapshot (a product with no row counts as 0 stored in the app)
+        have_ids = {r['product_id'] for r in stored}
+        missing = [r for r in (compute(b, products, comp, lines, moves) or []) if r['product_id'] not in have_ids and q2(live.get(r['product_id'], 0)) != 0] if b not in date_list else []
+        if fix or missing:
+            print(f'   count edits: basis count {b} changed since its snapshot was written; refreshing counted_boxes on {len(fix)} row(s), adding {len(missing)} missing row(s)' + (' (dry run, not written)' if args.dry_run else ''))
+            if not args.dry_run:
+                for r in fix:
+                    api('PATCH', f'daily_estimates?est_date=eq.{b}&product_id=eq.{r["product_id"]}', {'counted_boxes': str(q2(live.get(r['product_id'], 0)))}, 'return=minimal')
+                if missing: api('POST', 'daily_estimates?on_conflict=est_date,product_id', missing, 'resolution=merge-duplicates,return=minimal')
     if date_list:
         # sanity: when nothing is dated after the newest snapshot, the newest snapshot must equal the app's "expected now"
         newest = date_list[-1]

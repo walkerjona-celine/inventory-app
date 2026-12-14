@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = '20261213h';
+const APP_VERSION = '20261214a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -601,6 +601,30 @@ async function viewSummary(date, sub) {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
+
+// Edits to the basis full count (e.g. fixing a line of an earlier count) show up right away (Dec 14 2026).
+// Per product: live total of the basis count now, minus the counted_boxes the basis date's snapshot row stored when it was written.
+// Added to the latest snapshot quantity. Once the nightly run rewrites the snapshots and refreshes counted_boxes on the basis row,
+// the difference is 0, so nothing is counted twice. Products with no basis row count as 0 stored.
+async function applyCountEdits(qty, snapRows, allRows) {
+  try {
+    if (!snapRows.length) return;
+    const basis = snapRows[0].basis_count_date;
+    if (!basis) return;
+    let basisRows = (allRows || []).filter(r => r.est_date === basis && r.counted_boxes !== undefined);
+    if (!basisRows.length) basisRows = await q(sb.from('daily_estimates').select('product_id, counted_boxes').eq('est_date', basis));
+    if (!basisRows.some(r => r.counted_boxes !== null)) return;   // basis row holds no counted figures: nothing to compare against
+    const stored = {};
+    basisRows.forEach(r => { stored[r.product_id] = Number(r.counted_boxes || 0); });
+    const live = {};
+    (await q(sb.from('count_line_boxes').select('product_id, decimal_boxes').eq('count_date', basis))).forEach(l => { live[l.product_id] = (live[l.product_id] || 0) + Number(l.decimal_boxes); });
+    new Set([...Object.keys(stored), ...Object.keys(live)]).forEach(pid => {
+      const d = r2((live[pid] || 0) - (stored[pid] || 0));
+      if (d) qty[pid] = r2((qty[pid] || 0) + d);
+    });
+  } catch (e) { console.warn('count edits', e); }
+}
+
 // ---------- current count (read-only) ----------
 const dayNoYear = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const monDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -617,7 +641,7 @@ async function viewCurrent() {
   let tradeNote = '';
   try {
     [rows, comp, now] = await Promise.all([
-      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date, updated_at').order('est_date')),
+      q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date, updated_at').order('est_date')),
       q(sb.from('complete_count_dates').select('count_date')),
       q(sb.from('current_expected').select('*')).then(r => r[0] || null).catch(() => null),   // same source as the former Home "Expected on hand now" card
     ]);
@@ -635,6 +659,7 @@ async function viewCurrent() {
   if (dates.length) {
     const date = dates[0];
     cycle.filter(r => r.est_date === date).forEach(r => { qty[r.product_id] = Number(r.estimate_boxes); });
+    await applyCountEdits(qty, cycle.filter(r => r.est_date === date), rows);
     // Deliveries and app trades saved, edited or deleted after this snapshot was written feed the estimate right away (Dec 10 2026).
     tradeNote = pendingNote(await applyPending(qty, cycle.filter(r => r.est_date === date), latestCount));
     const basis = (cycle.find(r => r.est_date === date) || {}).basis_count_date || latestCount;
@@ -703,7 +728,7 @@ async function viewValue() {
   if (latestEst) {
     date = latestEst.est_date;
     const lines = await q(sb.from('daily_estimates').select('product_id, estimate_boxes').eq('est_date', date));
-    const vq = {}; const vrows = await q(sb.from('daily_estimates').select('est_date, basis_count_date, product_id, estimate_boxes, updated_at').eq('est_date', date));
+    const vq = {}; const vrows = await q(sb.from('daily_estimates').select('est_date, basis_count_date, product_id, estimate_boxes, counted_boxes, updated_at').eq('est_date', date));
     vrows.forEach(r => { vq[r.product_id] = Number(r.estimate_boxes); });
     const vLatest = ((await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1)))[0] || {}).count_date || '';
     let vStale = false;
@@ -715,6 +740,7 @@ async function viewValue() {
       Object.keys(vq).forEach(k => delete vq[k]); lines.forEach(l => { vq[l.product_id] = Number(l.estimate_boxes); });
       basis = 'From ' + shortDate(vLatest) + ' count';
     }
+    if (!vStale) await applyCountEdits(vq, vrows, null);
     await applyPending(vq, vStale ? [] : vrows, vLatest);
     Object.keys(vq).forEach(pid => { const l = lines.find(x => String(x.product_id) === String(pid)); if (l) l.estimate_boxes = vq[pid]; else lines.push({ product_id: +pid, estimate_boxes: vq[pid] }); });
     lines.forEach(r => {
@@ -845,7 +871,7 @@ async function loadMovedData() {
   ]);
   let estimates = [];
   try {
-    estimates = await q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, basis_count_date').order('est_date'));
+    estimates = await q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date').order('est_date'));
   } catch (e) {
     if (!/daily_estimates|schema cache|does not exist/i.test(e.message || '')) throw e;
   }
@@ -854,7 +880,29 @@ async function loadMovedData() {
     counted[r.count_date] = counted[r.count_date] || {};
     addQty(counted[r.count_date], r.product_id, r.decimal_boxes);
   });
+  await applyCountEditsToEstimates(estimates, counted);
   return { comp, cycles, counted, reloads, estimates };
+}
+
+// Count edits (see applyCountEdits): adjust the latest snapshot rows in place so currentFigure matches #/current.
+async function applyCountEditsToEstimates(estimates, counted) {
+  try {
+    const latest = [...new Set(estimates.map(r => r.est_date))].sort().pop();
+    if (!latest) return;
+    const snap = estimates.filter(r => r.est_date === latest);
+    const basis = snap[0].basis_count_date;
+    if (!basis) return;
+    const basisRows = estimates.filter(r => r.est_date === basis);
+    if (!basisRows.some(r => r.counted_boxes !== null)) return;
+    const stored = {};
+    basisRows.forEach(r => { stored[r.product_id] = Number(r.counted_boxes || 0); });
+    const live = counted[basis] || {};
+    const delta = {};
+    new Set([...Object.keys(stored), ...Object.keys(live)]).forEach(pid => { delta[pid] = r2(Number(live[pid] || 0) - (stored[pid] || 0)); });
+    const seen = new Set();
+    snap.forEach(r => { seen.add(String(r.product_id)); if (delta[r.product_id]) r.estimate_boxes = r2(Number(r.estimate_boxes) + delta[r.product_id]); });
+    Object.keys(delta).forEach(pid => { if (delta[pid] && !seen.has(String(pid))) { const nr = { est_date: latest, product_id: +pid, estimate_boxes: delta[pid], basis_count_date: basis }; snap.push(nr); estimates.push(nr); } });
+  } catch (e) { console.warn('count edits', e); }
 }
 
 // Same current figure as #/current: latest daily estimate on/after the latest complete count,
