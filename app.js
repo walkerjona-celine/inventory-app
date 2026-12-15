@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261214f';
+const APP_VERSION = 'v20261214g';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -981,10 +981,10 @@ async function wholesalePostedHtml(cycle) {
     <div class="card">
       ${lines.map(l => `<div class="row"><span>${esc(l.a.name)}<small class="muted" style="display:block">${l.n ? l.n + ' deliver' + (l.n === 1 ? 'y' : 'ies') + (catTxt(l.cat) ? ' \u00b7 ' + esc(catTxt(l.cat)) : '') : 'No deliveries'}</small></span><b>${f2(l.boxes)}</b></div>`).join('')}
       <div class="row" style="border-top:2px solid #1f3a5f"><span><b>Total posted</b></span><b>${f2(tot)}</b></div>
-      ${cnt == null ? '' : `<div class="row"><span>Wholesale boxes moved (from counts)</span><b>${f2(cnt)}</b></div>
+      ${cnt == null ? '' : `<div class="row"><span>Wholesale Boxes Moved (Estimated)</span><b>${f2(cnt)}</b></div>
       <div class="row"><span><b>Not accounted for</b></span><b class="${gap < 0 ? 'neg' : ''}">${f2(gap)}</b></div>`}
     </div>
-    <p class="muted">Posted = delivered boxes saved on each wholesale account with a date in this cycle (upcoming orders left out, exchanges net). Not accounted for = wholesale boxes moved from the counts \u2212 total posted. It includes unposted retail (missed promos or samples), unposted deliveries, miscounts and shrinkage. A negative number means more was posted than the counts show moving.</p>`;
+    <p class="muted">Posted = delivered boxes saved on each wholesale account with a date in this cycle (upcoming orders left out, exchanges net). Not accounted for = Wholesale Boxes Moved (Estimated, overall boxes moved from the counts \u2212 retail boxes out) \u2212 total posted. It includes unposted retail (missed promos or samples), unposted deliveries, miscounts and shrinkage. A negative number means more was posted than the counts show moving.</p>`;
 }
 async function retailWholesaleHtml(cycle, qty) {
   const [rows, costs] = await Promise.all([loadNightEndRows(), loadCategoryCosts()]);
