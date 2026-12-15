@@ -467,7 +467,6 @@ function viewAcctDelivery(id, entryId) {
     '<select id="ae-prod">' + prodOpts + '</select>' +
     '<div class="calc" style="margin-top:8px"><label>Boxes <input type="text" id="ae-bx" inputmode="decimal" placeholder="0"></label><label>+ cartons <input type="text" id="ae-ct" inputmode="numeric" placeholder="0"></label><label>$/box <input type="text" id="ae-pr" inputmode="decimal" placeholder="?"></label><button class="chip" id="ae-add">Add</button></div>' +
     '<div id="ae-lines"></div>' +
-    '<label><input type="checkbox" id="ae-trade"' + (old && old.kind === 'trade' ? ' checked' : '') + '> This is an exchange (boxes back to us are typed as negative boxes)</label>' +
     '<div class="card" id="ae-math"></div>' +
     '<label>Memo / Notes</label><textarea id="ae-notes" rows="3" style="width:100%">' + esc(old ? old.notes || '' : '') + '</textarea>' +
     (old && old.source ? '<p class="muted">Source: ' + esc(old.source) + '</p>' : '') +
@@ -493,14 +492,14 @@ function viewAcctDelivery(id, entryId) {
   const postText = () => {
     const ot = orderTotal(); const bx = r2(lines.reduce((s, l) => s + l.boxes, 0));
     const out = postHead(el('ae-date').value, a.name);
-    if (el('ae-trade').checked) out.push('Exchange');
+    if (!!(old && old.kind === 'trade')) out.push('Exchange');
     lines.forEach(l => out.push((l.boxes < 0 ? 'Back to us ' + boxTxt(-l.boxes) : boxTxt(l.boxes)) + ' ' + l.name + (l.price ? ' @ ' + amtTxt(l.price) : '')));
     if (lines.length) out.push(boxTxt(bx) + ' bxs');
     if (ot) out.push('Order total ' + amtTxt(ot));
     if (el('ae-where').value.trim()) out.push(el('ae-where').value.trim());
     if (status === 'upcoming') out.push('Upcoming');
     if (el('ae-notes').value.trim()) out.push(el('ae-notes').value.trim());
-    if (el('ae-trade').checked && status !== 'upcoming') out.push('Exchanged');
+    if (!!(old && old.kind === 'trade') && status !== 'upcoming') out.push('Exchanged');
     return out.join('\n');
   };
   const drawLines = () => {
@@ -518,7 +517,6 @@ function viewAcctDelivery(id, entryId) {
   drawLines(); upd();
   ['ae-where', 'ae-notes'].forEach(x => el(x).oninput = upd);
   el('ae-date').onchange = () => { autoStatus(); upd(); };
-  el('ae-trade').onchange = upd;
   el('ae-add').onclick = () => {
     const pid = el('ae-prod').value; const p = pid ? productById(pid) : null;
     const bxRaw = (el('ae-bx').value || '').trim(); const bx = bxRaw === '' ? 0 : Number(bxRaw.replace(',', '.'));
@@ -545,7 +543,7 @@ function viewAcctDelivery(id, entryId) {
     const e = Object.assign({}, old || { id: 'd' + acctRand(), acct: a.id, by: S.name, at: new Date().toISOString(), source: 'app' }, {
       type: 'delivery', date: dt, status, lines, order_total: old && !linesChanged ? (old.order_total ?? null) : null, payment: null,
       who_collects: old ? old.who_collects || null : null, where: el('ae-where').value.trim(), clues, notes,
-      kind: el('ae-trade').checked ? 'trade' : (old && old.kind === 'trade' ? null : (old ? old.kind || null : null))
+      kind: old ? old.kind || null : null   // exchanges are recorded on the Trades page; older exchange entries keep their kind
     });
     if (old) { e.edited_by = S.name; e.edited_at = new Date().toISOString(); }
     const dup = !old && A.entries.find(x => x.acct === a.id && x.date === dt && entryType(x) === 'delivery' && entryBoxes(x) === r2(lines.reduce((s, l) => s + l.boxes, 0)));
@@ -553,7 +551,7 @@ function viewAcctDelivery(id, entryId) {
     if (!confirm((old ? 'Save changes to this delivery for ' : 'Save this delivery for ') + a.name + ' on ' + nice(dt) + ' (' + (status === 'upcoming' ? 'Upcoming' : 'Delivered') + ')?')) return;
     // Usual Price check: a price on this delivery that differs from the account's usual price for the category.
     const newUsual = Object.assign({}, usualOf(a)); let usualChanged = false;
-    if (!el('ae-trade').checked) {
+    if (!!!(old && old.kind === 'trade')) {
       for (const c of ACCT_CATS) {
         const ls = lines.filter(l => l.cat === c && l.price !== null && l.price !== undefined && l.price !== '' && l.boxes > 0);
         if (!ls.length) continue;
