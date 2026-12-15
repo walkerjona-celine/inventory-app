@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261214b';
+const APP_VERSION = 'v20261214c';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -195,13 +195,34 @@ function ledgerTableHtml(lines, firstHead, showCogs) {
   const cogsTot = showCogs ? (lines.some(l => l.cogsNum != null) ? lm(r2(lines.reduce((a, l) => a + (l.cogsNum || 0), 0))) : '') : '';
   return '<div class="tscroll"><table class="grid plain ledger sheet">' + head + (body || '<tr><td colspan="' + (showCogs ? 14 : 13) + '" class="muted">No Night Ends yet.</td></tr>') + '<tr class="total"><td class="pin">Total</td>' + cells(all, cogsTot) + '</table></div>';
 }
-function ledgerDaysHtml(rows, title, backHref, backText, note) {
+// Day-by-day ledger for one month or one cycle (Dec 14 2026): one line per day with every figure from that day's
+// Retail Night End post, and a Total row at the bottom. Display only, read live from the saved Night End records.
+const DAY_COLS = [
+  ['Cash before expenses', 'expected_before_expenses', 'm'], ['Expenses', 'cash_expenses_total', 'm'],
+  ['Cash after expenses', 'expected_after_expenses', 'm'], ['E-transfer', 'e_transfer', 'm'],
+  ['Cash + E-transfer', 'cash_plus_etransfer', 'm'], ['Cash picked up', 'cash_picked_up_total', 'm'],
+  ['Opening cash', 'opening_cash', 'm'],
+  ['Regular', 'retail_regular', 'b'], ['Real', 'retail_real', 'b'], ['PT', 'retail_pt', 'b'], ['Crush', 'retail_crush', 'b'],
+  ['Slims', 'retail_slims', 'b'], ['Retail boxes out', 'retail_boxes_out', 'b'], ['Wholesale boxes out', 'wholesale_boxes_out', 'b'],
+  ['Stock cost', 'stock_cost', 'm'], ['Profit', 'estimated_profit', 'm'], ['Total Collected', 'total_collected', 'm'], ['Owed', 'owed_total', 'm']];
+const dayVal = (r, k) => k === 'estimated_profit' && r[k] == null
+  ? Number(r.total_collected || 0) - Number(r.stock_cost || 0) - Number(r.cash_expenses_total || 0)
+  : Number(r[k] || 0);
+function dayLedgerHtml(rows, title, backHref, backText, note) {
   const mine = rows.slice().sort((a, b) => a.business_date < b.business_date ? -1 : 1);
-  const lines = mine.map(r => ({ label: shortDate(r.business_date), daily: true, days: 1, t: ledgerSum([r]), rows: [r], href: '#/nightend/' + r.business_date, cogs: '' }));
-  return '<h2>' + esc(title) + '</h2>' + (note || '') + ledgerTableHtml(lines, 'Date', false) +
-    '<p class="muted">Retail only, from the saved daily Night Ends. Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column. Tap a day to open its Night End.</p>' +
+  const fmt = (v, t) => t === 'm' ? lm(r2(v)) : f2(v);
+  const head = '<tr><th class="pin">Date</th>' + DAY_COLS.map(c => '<th>' + c[0] + '</th>').join('') + '</tr>';
+  const body = mine.map(r => '<tr class="tap" data-h="#/nightend/' + r.business_date + '"><td class="pin">' + esc(shortDate(r.business_date)) + '</td>' +
+    DAY_COLS.map(c => '<td class="num">' + fmt(dayVal(r, c[1]), c[2]) + '</td>').join('') + '</tr>').join('');
+  const tot = '<tr class="total"><td class="pin">Total<small class="muted ldays">' + mine.length + ' day' + (mine.length === 1 ? '' : 's') + '</small></td>' +
+    DAY_COLS.map(c => '<td class="num">' + fmt(mine.reduce((a, r) => a + dayVal(r, c[1]), 0), c[2]) + '</td>').join('') + '</tr>';
+  return '<h2>' + esc(title) + '</h2>' + (note || '') +
+    '<div class="tscroll"><table class="grid plain ledger sheet">' + head + (body || '<tr><td colspan="' + (DAY_COLS.length + 1) + '" class="muted">No Night Ends yet.</td></tr>') + tot + '</table></div>' +
+    '<p class="muted">Retail only, one line per day from the saved Night End posts, oldest at top. Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column. Tap a day to open its Night End.</p>' +
     '<p><button class="big alt" data-h="' + backHref + '">' + backText + '</button></p>';
 }
+const ledgerBtn = (href, label, sofar, rows) => '<button class="big alt" data-h="' + href + '">' + esc(label) + (sofar ? ' (so far)' : '') +
+  '<small>' + rows.length + ' day' + (rows.length === 1 ? '' : 's') + ' \u00b7 Total Collected ' + money(rows.reduce((a, r) => a + Number(r.total_collected || 0), 0)) + '</small></button>';
 async function viewMonthLedger(ym) {
   setHead('Monthly Totals Ledger');
   const rows = await loadNightEndRows();
@@ -209,16 +230,13 @@ async function viewMonthLedger(ym) {
   if (ym) {
     const mine = rows.filter(r => r.business_date.startsWith(ym));
     if (!mine.length) return go('#/monthledger');
-    $app.innerHTML = ledgerDaysHtml(mine, monthName(ym) + (ym === today().slice(0, 7) ? ' (so far)' : ''), '#/monthledger', 'Back to Monthly Totals Ledger');
-    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
-    return;
+    $app.innerHTML = dayLedgerHtml(mine, monthName(ym) + (ym === today().slice(0, 7) ? ' (so far)' : ''), '#/monthledger', 'Back to Monthly Totals Ledger');
+  } else {
+    const months = [...new Set(rows.map(r => r.business_date.slice(0, 7)))].sort();
+    $app.innerHTML = '<h2>Monthly Totals Ledger</h2><p class="muted">Tap a month to open its ledger, one line per day with a total at the bottom.</p>' +
+      (months.map(m => ledgerBtn('#/monthledger/' + m, monthName(m), m === today().slice(0, 7), rows.filter(r => r.business_date.startsWith(m)))).join('') || '<p class="card">No Night Ends yet.</p>') +
+      '<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>';
   }
-  const months = [...new Set(rows.map(r => r.business_date.slice(0, 7)))].sort();
-  const lines = months.map(m => { const mine = rows.filter(r => r.business_date.startsWith(m)); return { label: monthName(m), sofar: m === today().slice(0, 7), days: mine.length, t: ledgerSum(mine), rows: mine, href: '#/monthledger/' + m }; });
-  $app.innerHTML = '<h2>Monthly Totals Ledger</h2><p class="muted">Retail only, one line per month, added up live from the saved daily Night Ends. Oldest at top. Tap a month to see its days.</p>' +
-    ledgerTableHtml(lines, 'Month', false) +
-    '<p class="muted">Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column.</p>' +
-    '<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 // Count-based cost of goods for one cycle: (opening complete count + reloads) - closing count, at the stock rates.
@@ -243,21 +261,21 @@ async function viewCycleLedger(key) {
   if (key) {
     const g = groups.find(x => x.key === key);
     if (!g) return go('#/cycleledger');
-    $app.innerHTML = ledgerDaysHtml(g.rows, g.label + (g.cycle && g.cycle.open ? ' (so far)' : ''), '#/cycleledger', 'Back to Cycle Totals Ledger',
-      g.cycle ? '' : '<p class="muted">These days are before the first complete physical count.</p>');
-    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
-    return;
+    let note = g.cycle ? '' : '<p class="muted">These days are before the first complete physical count.</p>';
+    $app.innerHTML = dayLedgerHtml(g.rows, g.label + (g.cycle && g.cycle.open ? ' (so far)' : ''), '#/cycleledger', 'Back to Cycle Totals Ledger', note);
+    if (g.cycle) {
+      try {
+        const c = await cycleCountCogs(g.cycle);
+        $app.querySelector('.tscroll').insertAdjacentHTML('afterend', '<p class="card">Count-based cost of goods for this cycle' + (g.cycle.open ? ' (so far)' : '') + ': <b>' + money(c.total) + '</b>' +
+          (c.unpriced.length ? ' <span class="muted">(' + esc(c.unpriced.join(', ')) + ' not priced)</span>' : '') +
+          '<br><small class="muted">(opening count + reloads) - closing count, at the stock rates; covers all boxes moved, retail and wholesale.</small></p>');
+      } catch (e) { /* the day ledger still shows */ }
+    }
+  } else {
+    $app.innerHTML = '<h2>Cycle Totals Ledger</h2><p class="muted">One button per inventory cycle between complete physical counts. Tap a cycle to open its ledger, one line per day with a total at the bottom.</p>' +
+      (groups.map(g => ledgerBtn('#/cycleledger/' + g.key, g.label, !!(g.cycle && g.cycle.open), g.rows)).join('') || '<p class="card">No Night Ends yet.</p>') +
+      '<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>';
   }
-  const lines = [];
-  for (const g of groups) {
-    let cogs = '', cogsNum = null;
-    if (g.cycle) { const c = await cycleCountCogs(g.cycle); cogsNum = c.total; cogs = lm(c.total) + (g.cycle.open ? ' <span class="up">so far</span>' : '') + (c.unpriced.length ? '<small class="muted ldays">' + esc(c.unpriced.join(', ')) + ' not priced</small>' : ''); }
-    lines.push({ label: g.label, sofar: !!(g.cycle && g.cycle.open), days: g.rows.length, t: ledgerSum(g.rows), rows: g.rows, href: '#/cycleledger/' + g.key, cogs, cogsNum });
-  }
-  $app.innerHTML = '<h2>Cycle Totals Ledger</h2><p class="muted">Retail money, one line per inventory cycle between complete physical counts (the same cycles as Boxes Moved and Cycle Totals), added up live from the saved daily Night Ends. Oldest at top. Tap a cycle to see its days.</p>' +
-    ledgerTableHtml(lines, 'Cycle', true) +
-    '<p class="muted">Profit = Total Collected - stock cost - cash expenses. Count-based cost of goods = (opening count + reloads) - closing count, at the stock rates; it covers all boxes moved, retail and wholesale. A count date\'s own Night End is in the cycle that count opens. Swipe the table sideways to see every column.</p>' +
-    '<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -275,7 +293,7 @@ async function viewRetailMenu() {
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
-const NE_FIELDS = 'business_date, total_collected, e_transfer, cash_expenses_total, cash_picked_up_total, retail_boxes_out, retail_regular, retail_real, retail_pt, retail_crush, retail_slims, stock_cost, post_text, expected_before_expenses, expected_after_expenses, estimated_profit';
+const NE_FIELDS = 'business_date, total_collected, e_transfer, cash_expenses_total, cash_picked_up_total, retail_boxes_out, retail_regular, retail_real, retail_pt, retail_crush, retail_slims, stock_cost, post_text, expected_before_expenses, expected_after_expenses, estimated_profit, cash_plus_etransfer, opening_cash, wholesale_boxes_out, owed_total';
 async function loadNightEndRows() {
   try { return await q(sb.from('retail_night_ends').select(NE_FIELDS).order('business_date', { ascending: false })); }
   catch (e) { if (!nightendMissingTable(e)) throw e; return []; }
