@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261214d';
+const APP_VERSION = 'v20261214e';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -201,10 +201,9 @@ const DAY_COLS = [
   ['Cash before expenses', 'expected_before_expenses', 'm'], ['Expenses', 'cash_expenses_total', 'm'],
   ['Cash after expenses', 'expected_after_expenses', 'm'], ['E-transfer', 'e_transfer', 'm'],
   ['Cash + E-transfer', 'cash_plus_etransfer', 'm'], ['Cash picked up', 'cash_picked_up_total', 'm'],
-  ['Opening cash', 'opening_cash', 'm'],
   ['Regular', 'retail_regular', 'b'], ['Real', 'retail_real', 'b'], ['PT', 'retail_pt', 'b'], ['Crush', 'retail_crush', 'b'],
-  ['Slims', 'retail_slims', 'b'], ['Retail boxes out', 'retail_boxes_out', 'b'], ['Wholesale boxes out', 'wholesale_boxes_out', 'b'],
-  ['Stock cost', 'stock_cost', 'm'], ['Profit', 'estimated_profit', 'm'], ['Total Collected', 'total_collected', 'm'], ['Owed', 'owed_total', 'm']];
+  ['Slims', 'retail_slims', 'b'], ['Retail boxes out', 'retail_boxes_out', 'b'],
+  ['Retail stock cost', 'stock_cost', 'm'], ['Profit', 'estimated_profit', 'm'], ['Total Collected', 'total_collected', 'm'], ['Owed', 'owed_total', 'm']];
 const dayVal = (r, k) => k === 'estimated_profit' && r[k] == null
   ? Number(r.total_collected || 0) - Number(r.stock_cost || 0) - Number(r.cash_expenses_total || 0)
   : Number(r[k] || 0);
@@ -218,7 +217,7 @@ function dayLedgerHtml(rows, title, backHref, backText, note) {
     DAY_COLS.map(c => '<td class="num">' + fmt(mine.reduce((a, r) => a + dayVal(r, c[1]), 0), c[2]) + '</td>').join('') + '</tr>';
   return '<h2>' + esc(title) + '</h2>' + (note || '') +
     '<div class="tscroll freeze"><table class="grid plain ledger sheet">' + head + (body || '<tr><td colspan="' + (DAY_COLS.length + 1) + '" class="muted">No Night Ends yet.</td></tr>') + tot + '</table></div>' +
-    '<p class="muted">Retail only, one line per day from the saved Night End posts, oldest at top. Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column. Tap a day to open its Night End.</p>' +
+    '<p class="muted">Retail only, one line per day from the saved Night End posts, oldest at top. Profit = Total Collected - retail stock cost - cash expenses. Swipe the table sideways to see every column. Tap a day to open its Night End.</p>' +
     '<p><button class="big alt" data-h="' + backHref + '">' + backText + '</button></p>';
 }
 const ledgerBtn = (href, label, sofar, rows) => '<button class="big alt" data-h="' + href + '">' + esc(label) + (sofar ? ' (so far)' : '') +
