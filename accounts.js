@@ -426,6 +426,8 @@ function viewInvPosts(id) {
 // ---------- Delivery and Payment forms (v20261212d: two separate entry types) ----------
 const acctGroups = a => [a.type === 'retail' ? 'retail' : 'wholesale'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
 const backOf = () => ['ledger', 'paysum', 'payposts', 'invsum', 'invposts', 'acct', 'wholesale', 'retail'].includes(parts4()) ? parts4() : 'acct';
+// Post format: a same-day post has no date line; a post for another day starts with its date. A completed post ends with its signal (e.g. Exchanged).
+const postHead = (d, name) => (!d || d === todayRegina()) ? [name, ''] : [nice(d), name, ''];
 const copyBtn = () => { const b = document.getElementById('ae-copy'); b.onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById('ae-post').value); toast('Post copied'); } catch (e) { document.getElementById('ae-post').select(); toast('Select the text and copy it.'); } }; };
 
 // Pop-up for a price that differs from the usual one. Resolves true = "Usual price", false = "Just this once".
@@ -490,7 +492,7 @@ function viewAcctDelivery(id, entryId) {
   const orderTotal = () => lines.length && lines.every(l => l.price !== null && l.price !== '' && l.price !== undefined) ? r2(lines.reduce((s, l) => s + l.boxes * l.price, 0)) : null;
   const postText = () => {
     const ot = orderTotal(); const bx = r2(lines.reduce((s, l) => s + l.boxes, 0));
-    const out = [nice(el('ae-date').value || todayRegina()), a.name, ''];
+    const out = postHead(el('ae-date').value, a.name);
     if (el('ae-trade').checked) out.push('Exchange');
     lines.forEach(l => out.push((l.boxes < 0 ? 'Back to us ' + boxTxt(-l.boxes) : boxTxt(l.boxes)) + ' ' + l.name + (l.price ? ' @ ' + amtTxt(l.price) : '')));
     if (lines.length) out.push(boxTxt(bx) + ' bxs');
@@ -498,6 +500,7 @@ function viewAcctDelivery(id, entryId) {
     if (el('ae-where').value.trim()) out.push(el('ae-where').value.trim());
     if (status === 'upcoming') out.push('Upcoming');
     if (el('ae-notes').value.trim()) out.push(el('ae-notes').value.trim());
+    if (el('ae-trade').checked && status !== 'upcoming') out.push('Exchanged');
     return out.join('\n');
   };
   const drawLines = () => {
@@ -614,7 +617,7 @@ function viewAcctPayment(id, entryId) {
       '<div class="row"><span>' + balLabel(a) + ' before this payment</span><span>' + amtTxt(balBefore) + '</span></div><div class="row"><span>- Payment</span><span>' + amtTxt(pay) + '</span></div><div class="row"><span>' + balLabel(a) + ' after this payment</span><b>' + amtTxt(after) + '</b></div>');
     el('ae-tot').innerHTML = after === null ? '' : balLabel(a) + ' after <b>' + amtTxt(after) + '</b>';
     const pt = el('ae-paidto').value;
-    const out = [nice(el('ae-date').value || todayRegina()), a.name, ''];
+    const out = postHead(el('ae-date').value, a.name);
     out.push('Payment received: ' + (pay > 0 ? amtTxt(pay) : '-'));
     if (pt === 'Other' || pt) out.push('Paid to: ' + (pt === 'Other' ? (el('ae-paidother').value.trim() || 'Other') : pt));
     el('ae-post').value = out.join('\n');
