@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261214e';
+const APP_VERSION = 'v20261214f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -960,6 +960,32 @@ function movedByProduct(data, cycle, current) {
 // Wholesale boxes moved = overall boxes moved (from the counts) minus retail boxes out, per category.
 // Wholesale value = wholesale boxes x cost per box (category_costs, or config.js until that table exists).
 // A shareholder-price total can be added later; the per-category math is still done below.
+// Wholesale deliveries posted per account in one cycle (Dec 14 2026). Wholesale = the account customers only.
+// Adds up each wholesale account's delivered entries (not upcoming; exchanges net) dated inside the cycle window,
+// then compares the total with count-based wholesale (overall boxes moved - retail boxes out). The gap is boxes not accounted for.
+let lastWholesaleMoved = null;
+async function wholesalePostedHtml(cycle) {
+  try { await acctLoad(); } catch (e) { return ''; }
+  const open = cycle.open ? ' so far' : '';
+  const accts = A.accts.filter(a => a.type === 'wholesale');
+  const lines = accts.map(a => {
+    const ds = A.entries.filter(e => e.acct === a.id && entryType(e) === 'delivery' && !isUpcoming(e) && inCycleWindow(cycle, e.date));
+    const cat = {}; ds.forEach(e => (e.lines || []).forEach(l => { cat[l.cat || 'Other'] = (cat[l.cat || 'Other'] || 0) + Number(l.boxes || 0); }));
+    return { a, n: ds.length, boxes: r2(ds.reduce((t, e) => t + entryBoxes(e), 0)), cat };
+  });
+  const tot = r2(lines.reduce((t, l) => t + l.boxes, 0));
+  const cnt = lastWholesaleMoved;
+  const gap = cnt == null ? null : r2(cnt - tot);
+  const catTxt = c => Object.keys(c).filter(k => Math.abs(c[k]) >= 0.005).map(k => k + ' ' + f2(c[k])).join(', ');
+  return `<h3>Wholesale deliveries posted${open}</h3>
+    <div class="card">
+      ${lines.map(l => `<div class="row"><span>${esc(l.a.name)}<small class="muted" style="display:block">${l.n ? l.n + ' deliver' + (l.n === 1 ? 'y' : 'ies') + (catTxt(l.cat) ? ' \u00b7 ' + esc(catTxt(l.cat)) : '') : 'No deliveries'}</small></span><b>${f2(l.boxes)}</b></div>`).join('')}
+      <div class="row" style="border-top:2px solid #1f3a5f"><span><b>Total posted</b></span><b>${f2(tot)}</b></div>
+      ${cnt == null ? '' : `<div class="row"><span>Wholesale boxes moved (from counts)</span><b>${f2(cnt)}</b></div>
+      <div class="row"><span><b>Not accounted for</b></span><b class="${gap < 0 ? 'neg' : ''}">${f2(gap)}</b></div>`}
+    </div>
+    <p class="muted">Posted = delivered boxes saved on each wholesale account with a date in this cycle (upcoming orders left out, exchanges net). Not accounted for = wholesale boxes moved from the counts \u2212 total posted. It includes unposted retail (missed promos or samples), unposted deliveries, miscounts and shrinkage. A negative number means more was posted than the counts show moving.</p>`;
+}
 async function retailWholesaleHtml(cycle, qty) {
   const [rows, costs] = await Promise.all([loadNightEndRows(), loadCategoryCosts()]);
   const ret = sumNightEnds(rows.filter(r => inCycleWindow(cycle, r.business_date)));
@@ -980,6 +1006,7 @@ async function retailWholesaleHtml(cycle, qty) {
     if (p != null && p !== '') tot[0] += w * p; else if (Math.abs(w) >= 0.05) unpriced.push(f);   // ignore sub-0.05 rounding leftovers
   });
   // later: a shareholder-price total can be added here the same way, e.g. tot[1] += w * shareholderPriceOf(f)
+  lastWholesaleMoved = r2(wT);
   const unpricedNames = [...new Set(unpriced)];
   const open = cycle.open ? ' so far' : '';
   const tradeAdj = r2(ret.tradeAdj || 0);
@@ -1054,6 +1081,7 @@ async function viewMoved(start) {
     <tr class="total"><td>Total</td><td class="num">${f2(total)}</td></tr>
     </tbody></table>
     ${await retailWholesaleHtml(cycle, qty)}
+    ${await wholesalePostedHtml(cycle)}
     <p class="muted">Boxes moved uses saved counts and deliveries. Retail boxes out comes from the saved Retail Night Ends. Read-only.</p>
     <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
