@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261214c';
+const APP_VERSION = 'v20261214d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -217,7 +217,7 @@ function dayLedgerHtml(rows, title, backHref, backText, note) {
   const tot = '<tr class="total"><td class="pin">Total<small class="muted ldays">' + mine.length + ' day' + (mine.length === 1 ? '' : 's') + '</small></td>' +
     DAY_COLS.map(c => '<td class="num">' + fmt(mine.reduce((a, r) => a + dayVal(r, c[1]), 0), c[2]) + '</td>').join('') + '</tr>';
   return '<h2>' + esc(title) + '</h2>' + (note || '') +
-    '<div class="tscroll"><table class="grid plain ledger sheet">' + head + (body || '<tr><td colspan="' + (DAY_COLS.length + 1) + '" class="muted">No Night Ends yet.</td></tr>') + tot + '</table></div>' +
+    '<div class="tscroll freeze"><table class="grid plain ledger sheet">' + head + (body || '<tr><td colspan="' + (DAY_COLS.length + 1) + '" class="muted">No Night Ends yet.</td></tr>') + tot + '</table></div>' +
     '<p class="muted">Retail only, one line per day from the saved Night End posts, oldest at top. Profit = Total Collected - stock cost - cash expenses. Swipe the table sideways to see every column. Tap a day to open its Night End.</p>' +
     '<p><button class="big alt" data-h="' + backHref + '">' + backText + '</button></p>';
 }

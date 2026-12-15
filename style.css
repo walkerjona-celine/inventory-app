@@ -125,3 +125,8 @@ table.acl tr.ldetail td { background: #fff; white-space: normal; padding: 0; }
 table.acl .ldet { position: sticky; left: 0; box-sizing: border-box; width: min(calc(100vw - 40px), 480px); padding: 8px 10px; white-space: normal; font-size: 14px; }
 table.acl .ldet .chip { min-height: 44px; font-size: 16px; }
 
+
+/* Day-by-day month/cycle ledgers (v20261214d): category row frozen at top, dates frozen at left */
+.tscroll.freeze { overflow: auto; max-height: 72vh; }
+.tscroll.freeze table.sheet tr:first-child th { position: sticky; top: 0; z-index: 2; background: #e8edf3; box-shadow: 0 2px 0 #d5dce4; }
+.tscroll.freeze table.sheet tr:first-child th.pin { left: 0; z-index: 4; }
