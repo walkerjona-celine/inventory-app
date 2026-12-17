@@ -27,6 +27,10 @@ async function acctLoad() {
 }
 async function acctPut(key, obj) { await q(sb.from('app_settings').upsert({ key, value: JSON.stringify(obj), updated_at: new Date().toISOString() })); }
 const acctById = id => A.accts.find(a => a.id === id);
+// Archived accounts (Dec 16 2026): archived_at is set only by scripts/archive_account.py, never from the app.
+// An archived account is hidden from the account lists and the Account pickers, but its row, entries, balances and totals stay as they are.
+const isArchived = a => !!(a && a.archived_at);
+const activeAccts = () => A.accts.filter(a => !isArchived(a));
 const acctEntries = id => A.entries.filter(e => e.acct === id).sort((a, b) => a.date.localeCompare(b.date) || ((b.kind === 'statement' ? 1 : 0) - (a.kind === 'statement' ? 1 : 0)) || String(a.at || '').localeCompare(String(b.at || '')));
 // Entry type: delivery (boxes), payment, or a balance edit / statement (payment side).
 const entryType = e => (e.kind === 'balance_edit' || e.kind === 'statement') ? 'balance' : (e.type === 'delivery' || e.type === 'payment') ? e.type : ((e.lines || []).length || e.kind === 'trade') ? 'delivery' : 'payment';
@@ -129,7 +133,7 @@ function mainCollected() {
 function viewAcctList(type) {
   const title = type === 'wholesale' ? 'Wholesale Accounts' : 'Retail Accounts';
   setHead(title);
-  const list = A.accts.filter(a => a.type === type);
+  const list = activeAccts().filter(a => a.type === type);
   $app.innerHTML = '<h2>' + title + '</h2>' +
     list.map(a => { const s = acctSheet(a); const last = acctEntries(a.id).slice(-1)[0];
       return '<button class="big alt" data-h="#/accounts/acct/' + esc(a.id) + '">' + esc(a.name) + ' <span class="' + balCls(s.balance) + '" style="float:right">' + balTxt(s.balance) + '</span>' +
@@ -157,7 +161,7 @@ function acctGone() { toast('That account is no longer there.'); go('#/accounts/
 function viewAcctHome(id) {
   const a = acctById(id); if (!a) return acctGone();
   setHead(a.name);
-  $app.innerHTML =
+  $app.innerHTML = (isArchived(a) ? '<p class="card muted">This account is archived. Its history is kept.</p>' : '') +
     '<button class="big" data-h="#/accounts/delivery/' + esc(a.id) + '?back=acct">New Delivery</button>' +
     '<button class="big" data-h="#/accounts/payment/' + esc(a.id) + '?back=acct">New Payment</button>' +
     '<button class="big alt" data-h="#/accounts/ledger/' + esc(a.id) + '">Ledger</button>' +
@@ -166,7 +170,7 @@ function viewAcctHome(id) {
     '<button class="big alt" data-h="#/accounts/invsum/' + esc(a.id) + '">Inventory Summary</button>' +
     '<button class="big alt" data-h="#/accounts/invposts/' + esc(a.id) + '">Inventory Posts</button>' +
     '<button class="big alt" data-h="#/accounts/usual/' + esc(a.id) + '">Usual Prices</button>' +
-    '<button class="big alt" data-h="#/accounts/edit/' + esc(a.id) + '">Account details / Delete</button>' +
+    '<button class="big alt" data-h="#/accounts/edit/' + esc(a.id) + '">Account details</button>' +
     '<p><button class="big alt" data-h="#/accounts/' + esc(a.type) + '">Back to ' + (a.type === 'wholesale' ? 'Wholesale' : 'Retail') + ' Accounts</button></p>';
   acctWire();
 }
@@ -424,7 +428,7 @@ function viewInvPosts(id) {
 }
 
 // ---------- Delivery and Payment forms (v20261212d: two separate entry types) ----------
-const acctGroups = a => [a.type === 'retail' ? 'retail' : 'wholesale'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
+const acctGroups = a => [a.type === 'retail' ? 'retail' : 'wholesale'].map(t => '<optgroup label="' + (t === 'wholesale' ? 'Wholesale' : 'Retail') + '">' + A.accts.filter(x => x.type === t && (!isArchived(x) || x.id === a.id)).map(x => '<option value="' + esc(x.id) + '"' + (x.id === a.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</optgroup>').join('');
 const backOf = () => ['ledger', 'paysum', 'payposts', 'invsum', 'invposts', 'acct', 'wholesale', 'retail'].includes(parts4()) ? parts4() : 'acct';
 // Post format: a same-day post has no date line; a post for another day starts with its date. A completed post ends with its signal (e.g. Exchanged).
 const postHead = (d, name) => (!d || d === todayRegina()) ? [name, ''] : [nice(d), name, ''];
@@ -443,8 +447,8 @@ function askUsualPrice(cat, price, usual) {
   });
 }
 function viewAcctDelivery(id, entryId) {
-  if (!A.accts.length) { setHead('New Delivery'); $app.innerHTML = '<p class="card">Add an account first.</p>'; return; }
-  const a = acctById(id) || A.accts[0];
+  if (!activeAccts().length && !(id && acctById(id))) { setHead('New Delivery'); $app.innerHTML = '<p class="card">Add an account first.</p>'; return; }
+  const a = acctById(id) || activeAccts()[0];
   const old = entryId ? A.entries.find(e => e.id === entryId && e.acct === a.id) : null;
   const backTo = backOf();
   if (entryId && !old) { toast('That delivery is no longer there.'); return go('#/accounts/orders/' + a.id); }
@@ -577,8 +581,8 @@ function viewAcctDelivery(id, entryId) {
 }
 
 function viewAcctPayment(id, entryId) {
-  if (!A.accts.length) { setHead('New Payment'); $app.innerHTML = '<p class="card">Add an account first.</p>'; return; }
-  const a = acctById(id) || A.accts[0];
+  if (!activeAccts().length && !(id && acctById(id))) { setHead('New Payment'); $app.innerHTML = '<p class="card">Add an account first.</p>'; return; }
+  const a = acctById(id) || activeAccts()[0];
   const old = entryId ? A.entries.find(e => e.id === entryId && e.acct === a.id) : null;
   const backTo = backOf();
   if (entryId && !old) { toast('That payment is no longer there.'); return go('#/accounts/payments/' + a.id); }
@@ -663,7 +667,9 @@ function viewAcctPayment(id, entryId) {
   };
 }
 
-// ---------- Add / edit / delete account ----------
+// ---------- Add / edit account ----------
+// No way to delete an account from the app (Dec 16 2026). Removing an account = Celine archives it with scripts/archive_account.py
+// after checking everything the account touches (see the rulebook, "Removing an account").
 function viewAcctForm(id, type) {
   const a = id ? acctById(id) : null;
   if (id && !a) return acctGone();
@@ -680,7 +686,6 @@ function viewAcctForm(id, type) {
     '<label>Where the starting balance came from</label><input type="text" id="af-src" autocomplete="off" value="">') +
     '<label>Memo / Notes</label><textarea id="af-notes" rows="3" style="width:100%">' + esc(a ? a.notes || '' : '') + '</textarea>' +
     '<p><button class="big alt" data-h="' + (a ? '#/accounts/acct/' + esc(a.id) : '#/accounts/' + t) + '">Back</button></p>' +
-    (a ? '<p style="margin-top:24px"><button class="big danger" id="af-del">Delete account</button></p>' : '') +
     '<div style="height:90px"></div><div class="savebar"><div class="tot"></div><button id="af-save">' + (a ? 'Save changes' : 'Add account') + '</button></div>';
   acctWire();
   const el = x => document.getElementById(x);
@@ -695,16 +700,5 @@ function viewAcctForm(id, type) {
     if (!confirm((a ? 'Save changes to ' : 'Add the account ') + name + '?')) return;
     try { await acctPut('acct:' + na.id, na); if (a) toast(a ? 'Account saved' : 'Account added'); go('#/accounts/acct/' + na.id); }
     catch (err) { fail(err); }
-  };
-  if (a) el('af-del').onclick = async () => {
-    const es = acctEntries(a.id);
-    const typed = prompt('Delete ' + a.name + ' and its ' + es.length + ' entries? Type the account name to confirm.', '');
-    if (typed === null) return;
-    if (typed.trim().toLowerCase() !== a.name.toLowerCase()) return toast('The name did not match. Nothing was deleted.');
-    try {
-      await q(sb.from('app_settings').delete().like('key', 'acctentry:' + a.id + ':%'));
-      await q(sb.from('app_settings').delete().eq('key', 'acct:' + a.id));
-      toast('Account deleted'); go('#/accounts/' + a.type);
-    } catch (err) { fail(err); }
   };
 }
