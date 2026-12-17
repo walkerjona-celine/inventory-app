@@ -130,3 +130,7 @@ table.acl .ldet .chip { min-height: 44px; font-size: 16px; }
 .tscroll.freeze { overflow: auto; max-height: 72vh; }
 .tscroll.freeze table.sheet tr:first-child th { position: sticky; top: 0; z-index: 2; background: #e8edf3; box-shadow: 0 2px 0 #d5dce4; }
 .tscroll.freeze table.sheet tr:first-child th.pin { left: 0; z-index: 4; }
+/* Paid to Main: Payment History Ledger (v20261216a) */
+table.mpledger { width: max-content; min-width: 100%; }
+table.mpledger td.mp-memo, table.mpledger th.mp-memo { white-space: normal; min-width: 150px; max-width: 240px; text-align: left; }
+table.mpledger .chip.mp-edit { min-height: 36px; min-width: 0; padding: 4px 12px; font-size: 14px; }

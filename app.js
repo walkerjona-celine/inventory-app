@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261215b';
+const APP_VERSION = 'v20261216a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -91,7 +91,7 @@ async function viewHome() {
   $app.innerHTML = `
     <button class="big" data-h="#/inventory">Inventory</button>
     <button class="big" data-h="#/retail">Retail Night End</button>
-    <button class="big" data-h="#/mainpay">Main Money</button>
+    <button class="big" data-h="#/mainpay">Paid to Main</button>
     <button class="big" data-h="#/accounts/wholesale">Wholesale Accounts</button>
     <button class="big" data-h="#/accounts/retail">Retail Accounts</button>
     <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
@@ -1552,7 +1552,7 @@ async function viewTradeNew() {
 // ---------- Main Money Received (Dec 10 2026) ----------
 // Every payment sent to Main (the supplier). Table main_payments (supabase/migrations/011_main_payments.sql): pay_date, amount, memo, source.
 // Editing or deleting a payment copies the old row into audit_log (log_change trigger). This replaces the old Main Money Received Telegram channel and sheet tab.
-// #/mainpay = menu (Add a Payment, Payment History, Totals); #/mainpay/new; #/mainpay/history; #/mainpay/edit/<id>; #/mainpay/totals.
+// #/mainpay = menu (Add a Payment, Payment History, Payment History Ledger, Totals); #/mainpay/new; #/mainpay/history; #/mainpay/ledger (added Dec 16 2026); #/mainpay/edit/<id> (?back=ledger returns to the ledger); #/mainpay/totals.
 const mainPayMissing = e => /main_payments|schema cache|does not exist|PGRST205|42P01/i.test(((e && e.message) || '') + ' ' + ((e && e.code) || ''));
 const todayRegina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Regina' });
 const parseMoney = str => { const t = String(str || '').trim().replace(/[$,\s]/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : NaN; };
@@ -1566,9 +1566,9 @@ function mainPayNotReady() {
 function viewMainPayMenu() {
   setHead('Paid to Main');
   $app.innerHTML = `
-    <h2>Paid to Main</h2>
-    <button class="big alt" data-h="#/mainpay/new">Add a Payment</button>
+    <button class="big alt" data-h="#/mainpay/new" style="margin-top:14px">Add a Payment</button>
     <button class="big alt" data-h="#/mainpay/history">Payment History</button>
+    <button class="big alt" data-h="#/mainpay/ledger">Payment History Ledger</button>
     <button class="big alt" data-h="#/mainpay/totals">Totals</button>
     <p><button class="big alt" data-h="#/">Back to Home</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
@@ -1577,6 +1577,7 @@ async function viewMainPay(sub, id) {
   if (sub === 'new') return viewMainPayNew();
   if (sub === 'edit') return viewMainPayEdit(id);
   if (sub === 'history') return viewMainPayHistory();
+  if (sub === 'ledger') return viewMainPayLedger();
   if (sub === 'totals') return viewMainPayTotals();
   return viewMainPayMenu();
 }
@@ -1608,10 +1609,36 @@ async function viewMainPayTotals() {
     <p><button class="big alt" data-h="#/mainpay">Back to Paid to Main</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
+// Payment History Ledger (Dec 16 2026): the same payments as Payment History, as a ledger table, oldest first.
+// Columns: Date | Amount | Memo / Notes | Total to date (cumulative total paid to Main after that row) | Edit.
+async function viewMainPayLedger() {
+  setHead('Payment History Ledger');
+  let rows;
+  try { rows = await loadMainPayments(); }
+  catch (e) { if (!mainPayMissing(e)) throw e; return mainPayNotReady(); }
+  const asc = rows.slice().sort((x, y) => String(x.pay_date).localeCompare(String(y.pay_date)) || (Number(x.id) - Number(y.id)) || String(x.id).localeCompare(String(y.id)));
+  let run = 0;
+  const body = asc.map(r => {
+    run = r2(run + Number(r.amount));
+    return '<tr><td>' + esc(shortDate(r.pay_date)) + '</td><td class="num">' + money(r.amount) + '</td><td class="mp-memo">' + (r.memo ? esc(r.memo) : '') + '</td><td class="num b">' + money(run) + '</td>' +
+      '<td><button class="chip mp-edit" data-h="#/mainpay/edit/' + esc(r.id) + '?back=ledger">Edit</button></td></tr>';
+  }).join('');
+  $app.innerHTML = '<h2>Payment History Ledger</h2>' +
+    '<p class="muted">Oldest first. Total to date is the total paid to Main after that payment. Tap Edit to fix or delete a payment.</p>' +
+    '<div class="tscroll"><table class="grid plain ledger mpledger">' +
+      '<tr><th>Date</th><th>Amount</th><th class="mp-memo">Memo / Notes</th><th>Total to date</th><th></th></tr>' +
+      (body || '<tr><td colspan="5" class="muted">No payments yet.</td></tr>') +
+      '<tr class="total"><td>Total</td><td class="num">' + money(run) + '</td><td></td><td class="num">' + money(run) + '</td><td></td></tr>' +
+    '</table></div>' +
+    '<p class="muted">' + asc.length + ' payment' + (asc.length === 1 ? '' : 's') + '</p>' +
+    '<p><button class="big alt" data-h="#/mainpay">Back to Paid to Main</button></p>';
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
 // Shared form for a new payment (r = null) and editing one (r = the saved row).
-function mainPayForm(r) {
+function mainPayForm(r, backLedger = false) {
   const t = todayRegina();
   const editing = !!r;
+  const backTo = backLedger ? '#/mainpay/ledger' : '#/mainpay/history';
   const d = editing ? r.pay_date : t;
   setHead(editing ? 'Edit payment' : 'Add a payment');
   $app.innerHTML = `<h2>${editing ? 'Edit payment' : 'Add a payment'}</h2>
@@ -1621,7 +1648,7 @@ function mainPayForm(r) {
     <p><input type="text" id="mp-amt" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${editing ? esc(r2(r.amount)) : ''}"></p>
     <p class="muted">Memo / Notes</p>
     <p><input type="text" id="mp-memo" autocomplete="off" maxlength="200" placeholder="" value="${editing ? esc(r.memo || '') : ''}"></p>
-    <p><button class="big alt" data-h="${editing ? '#/mainpay/history' : '#/mainpay'}">${editing ? 'Back to Payment History' : 'Back to Paid to Main'}</button></p>
+    <p><button class="big alt" data-h="${editing ? backTo : '#/mainpay'}">${editing ? (backLedger ? 'Back to Payment History Ledger' : 'Back to Payment History') : 'Back to Paid to Main'}</button></p>
     ${editing ? `<p style="margin-top:24px"><button class="big danger" id="mp-del">Delete payment</button></p>` : ''}
     <div style="height:90px"></div>
     <div class="savebar"><div class="tot" id="mp-tot"></div><button id="mp-save">${editing ? 'Save changes' : 'Save payment'}</button></div>`;
@@ -1639,7 +1666,7 @@ function mainPayForm(r) {
     const amt = parseMoney(el('mp-amt').value);
     if (!(amt > 0)) { el('mp-amt').focus(); return toast('Type an amount greater than 0 (numbers only, up to 2 decimals).'); }
     const memo = el('mp-memo').value.trim();
-    if (editing && snap() === start) { leaveGuard = null; return go('#/mainpay/history'); }
+    if (editing && snap() === start) { leaveGuard = null; return go(backTo); }
     if (!confirm(editing ? `Save these changes? Payment of ${money(amt)} to Main on ${nice(dt)}.` : `Save a payment of ${money(amt)} to Main on ${nice(dt)}?`)) return;
     try {
       el('mp-save').disabled = true;
@@ -1651,7 +1678,7 @@ function mainPayForm(r) {
         await q(sb.from('main_payments').insert({ pay_date: dt, amount: r2(amt), memo: memo || null, source: 'app' }));
         toast('Payment saved');
       }
-      leaveGuard = null; go('#/mainpay/history');
+      leaveGuard = null; go(editing ? backTo : '#/mainpay/history');
     } catch (e) {
       el('mp-save').disabled = false;
       if (mainPayMissing(e)) toast('Paid to Main is not set up yet.'); else fail(e);
@@ -1662,17 +1689,19 @@ function mainPayForm(r) {
     try {
       const gone = await q(sb.from('main_payments').delete().eq('id', r.id).select('id'));
       if (!gone || !gone.length) return toast('This payment could not be deleted (it may already be deleted, or there is no permission).');
-      toast('Payment deleted'); leaveGuard = null; go('#/mainpay/history');
+      toast('Payment deleted'); leaveGuard = null; go(backTo);
     } catch (e) { fail(e); }
   };
 }
 function viewMainPayNew() { mainPayForm(null); }
 async function viewMainPayEdit(id) {
+  const backLedger = /\?back=ledger\b/.test(location.hash || '');
+  id = String(id || '').split('?')[0];
   let rows;
   try { rows = await q(sb.from('main_payments').select('id, pay_date, amount, memo').eq('id', id)); }
   catch (e) { if (!mainPayMissing(e)) throw e; return mainPayNotReady(); }
-  if (!rows.length) { toast('That payment is no longer there.'); return go('#/mainpay/history'); }
-  mainPayForm(rows[0]);
+  if (!rows.length) { toast('That payment is no longer there.'); return go(backLedger ? '#/mainpay/ledger' : '#/mainpay/history'); }
+  mainPayForm(rows[0], backLedger);
 }
 
 // ---------- router ----------
