@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261216b';
+const APP_VERSION = 'v20261218a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -2009,7 +2009,8 @@ const PRODUCT_ALIASES = {
   'dumont': 'dM Original', 'dumont original': 'dM Original', 'dm': 'dM Original',
   'playfair menthol': 'PFM', 'playfair full': 'PFF', 'playfair light': 'PFL',
   'rolled gold light': 'RGL', 'rolled gold full': 'RGF', 'goose blue': 'GB', 'goose red': 'GR',
-  'discount': 'DL', 'discount lights': 'DL', 'dl': 'DL',  // DL = Discount Lights; display name changed to DL Dec 10 2026
+  'discount': 'DL', 'discount light': 'DL', 'discount lights': 'DL', 'dl': 'DL', 'discount blue': 'DL',  // DL = Discount Lights = Discount Blue; display name changed to DL Dec 10 2026
+  'df': 'DF', 'discount full': 'DF', 'discount fulls': 'DF', 'discount red': 'DF',  // DF = Discount Full = Discount Fulls = Discount Red (added Dec 18 2026, Regular, 50 cartons/box)
 };
 // CS R / CS R (25 pac) (Lee, Dec 10 2026 12:42 PM CST): new product code CS_REAL (display "CS R") sits right before
 // CS_R "CS R (25 pac)". Bare "CS R" means CS_REAL for dates from Dec 10 2026 on, and CS_R (25 pac) before that.

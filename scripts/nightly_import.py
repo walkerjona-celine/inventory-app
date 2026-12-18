@@ -107,7 +107,10 @@ PRODUCT_ALIASES = {
     'Canadian CL': 'CANADIAN_CL', 'Brown CL': 'CANADIAN_CL', 'the Brown CL': 'CANADIAN_CL',
     'CL - Brown': 'CANADIAN_CL', 'CL, - Brown': 'CANADIAN_CL',
     # DL = short code for Discount Lights (Dec 9 2026).
-    'DL': 'DISCOUNT_LIGHTS', 'Discount': 'DISCOUNT_LIGHTS', 'Discount Lights': 'DISCOUNT_LIGHTS',
+    'DL': 'DISCOUNT_LIGHTS', 'Discount': 'DISCOUNT_LIGHTS', 'Discount Light': 'DISCOUNT_LIGHTS', 'Discount Lights': 'DISCOUNT_LIGHTS',
+    'Discount Blue': 'DISCOUNT_LIGHTS',
+    # DF = Discount Full = Discount Fulls = Discount Red (Dec 18 2026). Regular, 50 cartons/box.
+    'DF': 'DISCOUNT_FULL', 'Discount Full': 'DISCOUNT_FULL', 'Discount Fulls': 'DISCOUNT_FULL', 'Discount Red': 'DISCOUNT_FULL',
     # Rolled Gold: RGF = Rolled Gold Full, RGL = Rolled Gold Light.
     'Rolled Gold Full': 'RGF', 'Rolled Gold Light': 'RGL',
 }
