@@ -384,11 +384,11 @@ function viewPayPosts(id) {
 
 const catBoxes = e => { const o = {}; ACCT_CATS.forEach(c => o[c] = 0); let other = 0; (e.lines || []).forEach(l => { const n = Number(l.boxes || 0); if (l.cat && o[l.cat] !== undefined) o[l.cat] += n; else other += n; }); o.other = other; return o; };
 
-// Inventory Summary: one short line per delivery.
+// Inventory Summary: one short line per delivery. Summary (grand total + categories) at the top, dates newest first (Dec 19 2026).
 function viewInvSummary(id) {
   const a = acctById(id); if (!a) return acctGone();
   setHead('Inventory Summary');
-  const ds = acctEntries(a.id).filter(e => entryType(e) === 'delivery');
+  const ds = acctEntries(a.id).filter(e => entryType(e) === 'delivery').slice().reverse();   // newest date at top, oldest at bottom
   const tot = {}; ACCT_CATS.forEach(c => tot[c] = 0); let totOther = 0;
   const up = {}; ACCT_CATS.forEach(c => up[c] = 0); let upOther = 0;
   ds.forEach(e => { const c = catBoxes(e); ACCT_CATS.forEach(k => { if (isUpcoming(e)) up[k] += c[k]; else tot[k] += c[k]; }); if (isUpcoming(e)) upOther += c.other; else totOther += c.other; });
@@ -398,14 +398,16 @@ function viewInvSummary(id) {
   const stTxt = e => isUpcoming(e) ? '<b class="up">Upcoming</b>' : (e.kind === 'trade' ? 'Exchange' : '');
   const catLine = c => cats.filter(k => c[k]).map(k => label(k) + ' ' + bx2(c[k])).join(' &middot; ');
   const totLine = (t, o) => cats.filter(k => k === 'other' ? o : t[k]).map(k => label(k) + ' ' + bx2(k === 'other' ? o : t[k])).join(' &middot; ') || 'none';
+  const grand = (t, o) => ACCT_CATS.reduce((s, k) => s + t[k], 0) + o;
   const anyUp = ds.some(isUpcoming);
   $app.innerHTML = '<h2>' + esc(a.name) + ': Inventory Summary</h2>' +
+    '<div class="card invtot"><div class="row"><span>Total delivered</span><b class="invgrand">' + bx2(grand(tot, totOther)) + ' boxes</b></div>' +
+    '<div class="invcats">' + totLine(tot, totOther) + '</div>' +
+    (anyUp ? '<div class="row"><span>Upcoming</span><b class="up">' + bx2(grand(up, upOther)) + ' boxes</b></div><div class="invcats up">' + totLine(up, upOther) + '</div>' : '') + '</div>' +
     (ds.length ? '<div class="card invs">' + ds.map(e => '<div class="irow tap" data-h="#/accounts/invposts/' + esc(a.id) + '?e=' + esc(e.id) + '">' +
       '<div class="itop"><span class="idate">' + esc(shortD(e.date)) + '</span><span class="iwhere">' + (e.where ? 'Delivered to ' + esc(e.where) : '') + memoMark(e) + (needsLook(e) ? ' <span class="flagtag">Check</span>' : '') + '</span><span class="istat">' + stTxt(e) + '</span></div>' +
       '<div class="icats">' + (catLine(catBoxes(e)) || 'No boxes') + '</div></div>').join('') + '</div>' : '<p class="card">No deliveries yet.</p>') +
-    '<div class="card"><div class="row"><span>Total delivered</span><b>' + totLine(tot, totOther) + '</b></div>' +
-    (anyUp ? '<div class="row"><span>Upcoming</span><b class="up">' + totLine(up, upOther) + '</b></div>' : '') + '</div>' +
-    (ds.length ? '<p class="muted">Boxes. Oldest at top. No status means Delivered. &#9998; = has a memo. Tap a line to open it.</p>' : '') + postsBack(a);
+    (ds.length ? '<p class="muted">Boxes. Newest at top. No status means Delivered. &#9998; = has a memo. Tap a line to open it.</p>' : '') + postsBack(a);
   acctWire();
 }
 

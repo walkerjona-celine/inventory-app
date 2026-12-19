@@ -145,3 +145,5 @@ table.mpledger .chip.mp-edit { min-height: 36px; min-width: 0; padding: 4px 12px
 table.bt-table { width: max-content; min-width: 100%; }
 table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .bt-note { font-size: 14px; line-height: 1.45; }
+.invtot .invgrand { font-size: 22px; }
+.invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }

@@ -1,4 +1,4 @@
-/* Box Count Tiers view (v20261219b). Plain JS, read-only. */
+/* Box Count Tiers view (v20261219c). Plain JS, read-only. Rows shown newest first; Boxes Left is still worked out oldest to newest. */
 // Starts from December 1, 2026 (Dec 1 complete morning physical count).
 // Four sales columns:
 //   Carton Retail: Retail Night End sales (daily product/category totals; carton & retail orders)
@@ -406,7 +406,8 @@ async function viewBoxTiers(sub) {
 
   let tableHtml = '';
   if (tab === 'daily') {
-    const bodyRows = data.daily.map(d => {
+    // Boxes Left was computed oldest to newest above; only the display order is reversed (newest at top).
+    const bodyRows = data.daily.slice().reverse().map(d => {
       const anchorRow = d.countReset != null
         ? '<tr class="start">'
           + '<td class="pin">' + esc(btShortDay(d.date)) + ' <small class="muted ldays">Full count</small></td>'
@@ -415,7 +416,7 @@ async function viewBoxTiers(sub) {
           + '<td class="num bt-left">' + f2(d.countReset) + '</td>'
           + '</tr>'
         : '';
-      return anchorRow + '<tr>'
+      return '<tr>'
         + '<td class="pin">' + esc(btShortDay(d.date)) + '</td>'
         + '<td class="num">' + f2(d.cartonRetail) + '</td>'
         + '<td class="num">' + f2(d.boxRetail) + '</td>'
@@ -424,7 +425,7 @@ async function viewBoxTiers(sub) {
         + '<td class="num">' + f2(d.totalOut) + '</td>'
         + '<td class="num">' + btAdjHtml(d.stockIn, d.tradeNet) + '</td>'
         + '<td class="num bt-left">' + f2(d.boxesLeft) + '</td>'
-        + '</tr>';
+        + '</tr>' + anchorRow;
     }).join('');
     tableHtml = `
       <div class="tscroll freeze">
@@ -439,12 +440,12 @@ async function viewBoxTiers(sub) {
             <th class="num">Stock In / Adj</th>
             <th class="num">Boxes Left</th>
           </tr>
-          ${bodyRows}
           ${btTotalsRow(data.daily, latestDay.boxesLeft)}
+${bodyRows}
         </table>
       </div>`;
   } else if (tab === 'weekly') {
-    const bodyRows = data.weekly.map(w => '<tr>'
+    const bodyRows = data.weekly.slice().reverse().map(w => '<tr>'
       + '<td class="pin">' + esc(btShortRange(w.dispStart, w.weekEnd)) + '<small class="muted ldays">' + w.days + ' day' + (w.days === 1 ? '' : 's') + '</small></td>'
       + '<td class="num">' + f2(w.cartonRetail) + '</td>'
       + '<td class="num">' + f2(w.boxRetail) + '</td>'
@@ -467,12 +468,12 @@ async function viewBoxTiers(sub) {
             <th class="num">Stock In / Adj</th>
             <th class="num">End Boxes Left</th>
           </tr>
-          ${bodyRows}
           ${btTotalsRow(data.weekly, latestWeek.boxesLeft)}
+${bodyRows}
         </table>
       </div>`;
   } else {
-    const bodyRows = data.monthly.map(m => '<tr>'
+    const bodyRows = data.monthly.slice().reverse().map(m => '<tr>'
       + '<td class="pin">' + esc(m.label) + '<small class="muted ldays">' + m.days + ' day' + (m.days === 1 ? '' : 's') + ' (' + esc(btShortRange(m.firstDay, m.lastDay)) + ')</small></td>'
       + '<td class="num">' + f2(m.cartonRetail) + '</td>'
       + '<td class="num">' + f2(m.boxRetail) + '</td>'
@@ -495,8 +496,8 @@ async function viewBoxTiers(sub) {
             <th class="num">Stock In / Adj</th>
             <th class="num">End Boxes Left</th>
           </tr>
-          ${bodyRows}
           ${btTotalsRow(data.monthly, latestMonth.boxesLeft)}
+${bodyRows}
         </table>
       </div>`;
   }
