@@ -134,3 +134,14 @@ table.acl .ldet .chip { min-height: 44px; font-size: 16px; }
 table.mpledger { width: max-content; min-width: 100%; }
 table.mpledger td.mp-memo, table.mpledger th.mp-memo { white-space: normal; min-width: 150px; max-width: 240px; text-align: left; }
 table.mpledger .chip.mp-edit { min-height: 36px; min-width: 0; padding: 4px 12px; font-size: 14px; }
+
+/* Box Count Tiers view (v20261219a) */
+.bt-summary .bt-big { font-size: 30px; font-weight: 700; color: #1f3a5f; line-height: 1.2; margin: 2px 0; }
+.bt-summary .bt-unit { font-size: 18px; font-weight: 500; color: #4b5c70; }
+.bt-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #e6ebf1; }
+.bt-stat .bt-val { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+@media (max-width: 480px) { .bt-stats { grid-template-columns: 1fr; gap: 6px; } }
+.bt-tabs { margin: 12px 0 8px; }
+table.bt-table { width: max-content; min-width: 100%; }
+table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
+.bt-note { font-size: 14px; line-height: 1.45; }

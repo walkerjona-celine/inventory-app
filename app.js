@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261218a';
+const APP_VERSION = 'v20261219a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -90,6 +90,7 @@ async function viewHome() {
   setHead('Depot', false);
   $app.innerHTML = `
     <button class="big" data-h="#/inventory">Inventory</button>
+    <button class="big" data-h="#/boxtiers">Box Count Tiers</button>
     <button class="big" data-h="#/retail">Retail Night End</button>
     <button class="big" data-h="#/mainpay">Paid to Main</button>
     <button class="big" data-h="#/accounts/wholesale">Wholesale Accounts</button>
@@ -2220,6 +2221,7 @@ async function route() {
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
+    else if (page === 'boxtiers') await viewBoxTiers(a);
     else if (page === 'nightend') await viewNightEnds(a);
     else if (page === 'retail') await viewRetailMenu();
     else if (page === 'monthly') await viewMonthly(a);
