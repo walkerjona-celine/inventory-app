@@ -3,9 +3,14 @@
    Nothing here stores a base, a restock location, or a history of stops. */
 (function (root) {
   const CHAINS = [
-    { id: 'timhortons', names: ['tim hortons', 'tim horton', 'timhortons', 'tims'] },
+    { id: 'timhortons', names: ['tim hortons', 'tim horton', 'timhortons', 'tims', "timmy's", 'timmys', 'timmy'] },
     { id: 'walmart', names: ['walmart', 'wal mart', 'wal-mart'] },
-    { id: 'homedepot', names: ['home depot', 'homedepot'] },
+    { id: 'homedepot', names: ['home depot', 'homedepot', 'hdepot'] },
+    { id: 'coop', names: ['co-op', 'coop', 'co op'] },
+    { id: 'petrocanada', names: ['petro canada', 'petrocanada', 'petro-canada', 'petro'] },
+    { id: 'domo', names: ['domo'] },
+    { id: 'aw', names: ['a&w', 'a and w'] },
+    { id: 'cibc', names: ['cibc'] },
     { id: 'dollarstore', names: ['dollar store', 'dollarama'] },
     { id: 'mcdonalds', names: ['mcdonalds', "mcdonald's", 'mcdonald'] },
     { id: 'starbucks', names: ['starbucks'] },
@@ -15,7 +20,6 @@
     { id: 'superstore', names: ['superstore', 'real canadian superstore'] },
     { id: 'safeway', names: ['safeway'] },
     { id: 'esso', names: ['esso'] },
-    { id: 'petrocanada', names: ['petro canada', 'petrocanada', 'petro-canada'] },
     { id: 'shell', names: ['shell'] },
   ];
   const NAME_STOP = {
@@ -27,6 +31,31 @@
     new: 1, customer: 1, cust: 1, client: 1, first: 1, time: 1, and: 1, the: 1, for: 1,
     at: 1, by: 1, near: 1, around: 1, after: 1, before: 1, with: 1, from: 1,
   };
+  const PHONE_TYPES = ['Mobile', 'Home', 'Work', 'Other'];
+  const MEET_SEED_KEY = 'dsp:meet-seed:saskatoon-v1';
+  const MEET_SEED = [
+    { id: 'seed-saskatoon-inn', name: 'Saskatoon Inn', aliases: ['Sask Inn', 'Sask In', 'SASK INN', 'SASK IN'], address: '2002 Airport Dr, Saskatoon, SK' },
+    { id: 'seed-club-west-bingo', name: 'Club West Bingo', aliases: ['Club West', 'Bingo Hall Club West', 'Bingo'] },
+    { id: 'seed-city-centre-bingo', name: 'City Centre Bingo', aliases: ['City Center Bingo'] },
+    { id: 'seed-koyle-ave', name: 'Koyle Ave', aliases: ['Koyle', '2401 Koyle Ave'], address: '2401 Koyle Ave, Saskatoon, SK' },
+    { id: 'seed-confed-inn', name: 'Confed Inn', aliases: ['Confed', 'Confederation Inn'] },
+    { id: 'seed-confed-jysk', name: 'Confed JYSK', aliases: ['Confed. JYSK', 'JYSK Confed'] },
+    { id: 'seed-hd-stonebridge', name: 'Home Depot Stonebridge', aliases: ['Stonebridge Home Depot', 'HDepot Stonebridge'] },
+    { id: 'seed-hd-circle', name: 'Home Depot Circle Drive', aliases: ['Home Depot on circle drive', 'Home Depot Circle', 'HDepot Circle', 'HDepot'] },
+    { id: 'seed-rosewood-tims', name: 'Rosewood Tim Hortons', aliases: ['Rosewood Timmys', "Rosewood Timmy's"] },
+    { id: 'seed-tims-mclaughlin', name: 'Tim Hortons McLaughlin Rd', aliases: ['Tim Hortons McLaughlin Road', 'Tim Hortons McLaughlin', 'Timmys McLaughlin'] },
+    { id: 'seed-coop-33rd', name: 'Co-op 33rd', aliases: ['Coop 33rd', 'Coop 33', 'Near coop 33rd'] },
+    { id: 'seed-walmart-betts', name: 'Walmart Betts Ave', aliases: ['Walmart Betts', 'Betts Walmart'] },
+    { id: 'seed-grasswoods-petro', name: 'Grasswoods Petro-Canada', aliases: ['Grasswoods Petro', 'Petro going to Regina', 'Grasswood Petro'] },
+    { id: 'seed-whiskey-barrel', name: 'Whiskey Barrel (McKercher)', aliases: ['Whiskey Barrel', 'Whiskey Barrel by Circle K on McKercher', 'Circle K McKercher', 'McKercher'] },
+    { id: 'seed-ramada-idylwyld', name: 'Ramada on Idylwyld', aliases: ['Ramada on Idlewild', 'Ramada Idylwyld', 'Ramada'] },
+    { id: 'seed-four-points', name: 'Four Points Sheraton', aliases: ['Four Points', 'Sheraton'] },
+    { id: 'seed-faithfull-circle', name: 'Faithfull & Circle', aliases: ['Faithful & Circle', 'Faithful and Circle'] },
+    { id: 'seed-one-lane', name: 'One Lane Auction', aliases: ['One Lane Auction'] },
+    { id: 'seed-buffet-world', name: 'Buffet World', aliases: ['Buffet World'] },
+    { id: 'seed-pardeshi', name: 'Pardeshi Bazaar', aliases: ['Pardeshi Bazzar'] },
+    { id: 'seed-stonebridge', name: 'Stonebridge', aliases: ['Stonebridge'], pin_exact: false, notes: 'Nearby / approximate' },
+  ];
 
   function pad(n) { return String(n).padStart(2, '0'); }
   function nowIso() { return new Date().toISOString(); }
@@ -62,8 +91,130 @@
     return d;
   }
   function phoneKey(phone) {
-    const d = digits(phone);
+    const d = digits(typeof phone === 'object' && phone ? phone.number : phone);
     return d.length >= 7 ? d.slice(-10) : d;
+  }
+  function phoneNumber(phone) {
+    if (!phone) return '';
+    if (typeof phone === 'string') return phone.trim();
+    return String(phone.number || phone.phone || phone.tel || '').trim();
+  }
+  function phoneTypeOf(raw) {
+    const t = String(raw || '').trim();
+    const up = t.toUpperCase();
+    if (/CELL|MOBILE|IPHONE/.test(up) || t === 'Mobile') return 'Mobile';
+    if (/HOME/.test(up) || t === 'Home') return 'Home';
+    if (/WORK|OFFICE/.test(up) || t === 'Work') return 'Work';
+    if (PHONE_TYPES.indexOf(t) >= 0) return t;
+    return 'Mobile';
+  }
+  function vcfTelType(type) {
+    if (type === 'Home') return 'HOME';
+    if (type === 'Work') return 'WORK';
+    if (type === 'Other') return 'OTHER';
+    return 'CELL';
+  }
+  function coercePhone(raw) {
+    if (raw == null || raw === '') return null;
+    if (typeof raw === 'string') {
+      const typed = raw.match(/^(Mobile|Home|Work|Other)\s*[:\-]\s*(.+)$/i);
+      if (typed) {
+        const number = typed[2].trim();
+        return number ? { number: number, type: phoneTypeOf(typed[1]) } : null;
+      }
+      const number = raw.trim();
+      return number ? { number: number, type: 'Mobile' } : null;
+    }
+    const number = phoneNumber(raw);
+    if (!number) return null;
+    return { number: number, type: phoneTypeOf(raw.type || raw.TYPE || raw.label) };
+  }
+  function asPhoneList(v) {
+    if (Array.isArray(v)) return v.map(coercePhone).filter(Boolean);
+    if (v == null || v === '') return [];
+    if (typeof v === 'object') {
+      const one = coercePhone(v);
+      return one ? [one] : [];
+    }
+    return String(v).split(/[;|,]/).map(coercePhone).filter(Boolean);
+  }
+  function uniqPhones(list) {
+    const out = [];
+    const seen = new Set();
+    (list || []).forEach(item => {
+      const row = coercePhone(item);
+      if (!row) return;
+      const key = phoneKey(row.number) || row.number.toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push(row);
+    });
+    return out;
+  }
+  function splitName(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return { first_name: '', last_name: '' };
+    if (parts.length === 1) return { first_name: parts[0], last_name: '' };
+    return { first_name: parts[0], last_name: parts.slice(1).join(' ') };
+  }
+  function displayName(card) {
+    const c = card || {};
+    const joined = [c.first_name, c.last_name].filter(Boolean).join(' ').trim();
+    return joined || String(c.company || '').trim() || String(c.name || '').trim() || '';
+  }
+  function levenshtein(a, b) {
+    const s = String(a || '');
+    const t = String(b || '');
+    if (s === t) return 0;
+    if (!s.length) return t.length;
+    if (!t.length) return s.length;
+    const row = [];
+    for (let j = 0; j <= t.length; j++) row[j] = j;
+    for (let i = 1; i <= s.length; i++) {
+      let prev = i - 1;
+      row[0] = i;
+      for (let j = 1; j <= t.length; j++) {
+        const tmp = row[j];
+        const cost = s.charAt(i - 1) === t.charAt(j - 1) ? 0 : 1;
+        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + cost);
+        prev = tmp;
+      }
+    }
+    return row[t.length];
+  }
+  function fuzzyLimit(phrase) {
+    const n = String(phrase || '').replace(/\s+/g, '').length;
+    if (n <= 4) return 0;
+    if (n <= 7) return 1;
+    return 2;
+  }
+  function fuzzyClose(a, b) {
+    const left = normText(a);
+    const right = normText(b);
+    if (!left || !right) return false;
+    if (left === right) return true;
+    if (left.charAt(0) !== right.charAt(0)) return false;
+    const compactL = left.replace(/\s+/g, '');
+    const compactR = right.replace(/\s+/g, '');
+    if (Math.min(compactL.length, compactR.length) < 6) return false;
+    const limit = Math.min(fuzzyLimit(left), fuzzyLimit(right) || fuzzyLimit(left));
+    if (!limit) return false;
+    if (Math.abs(left.length - right.length) > limit) return false;
+    return levenshtein(left, right) <= limit;
+  }
+  function hayHasFuzzyPhrase(hay, phrase) {
+    if (!phrase) return false;
+    if (hayHasPhrase(hay, phrase)) return true;
+    const words = String(hay || '').split(' ').filter(Boolean);
+    const need = String(phrase).split(' ').filter(Boolean);
+    if (!need.length || words.length < need.length) {
+      return fuzzyClose(hay, phrase);
+    }
+    for (let i = 0; i <= words.length - need.length; i++) {
+      const slice = words.slice(i, i + need.length).join(' ');
+      if (fuzzyClose(slice, phrase)) return true;
+    }
+    return false;
   }
 
   function blankAddress(text) {
@@ -83,11 +234,16 @@
     return { text: text, lat: hasPin ? lat : null, lng: hasPin ? lng : null };
   }
   function blankCustomer(name) {
+    const split = splitName(name);
     return {
       id: '',
       name: String(name || ''),
+      first_name: split.first_name,
+      last_name: split.last_name,
+      company: '',
       aliases: [],
       phones: [],
+      email: '',
       addresses: [],
       referred_by: '',
       usual_meet: '',
@@ -101,9 +257,19 @@
     const c = blankCustomer('');
     if (!raw || typeof raw !== 'object') return c;
     c.id = String(raw.id || '');
-    c.name = String(raw.name || raw.fn || '').trim();
+    c.first_name = String(raw.first_name || raw.firstName || raw.given || '').trim();
+    c.last_name = String(raw.last_name || raw.lastName || raw.family || '').trim();
+    c.company = String(raw.company || raw.org || raw.organization || '').trim();
+    const legacy = String(raw.name || raw.fn || '').trim();
+    if (!c.first_name && !c.last_name && legacy) {
+      const split = splitName(legacy);
+      c.first_name = split.first_name;
+      c.last_name = split.last_name;
+    }
+    c.name = displayName({ first_name: c.first_name, last_name: c.last_name, company: c.company, name: legacy });
     c.aliases = uniq(asList(raw.aliases || raw.nicknames || raw.nickname));
-    c.phones = uniq(asList(raw.phones || raw.phone || raw.tel));
+    c.phones = uniqPhones(asPhoneList(raw.phones || raw.phone || raw.tel));
+    c.email = String(raw.email || raw.mail || '').trim();
     const addrSrc = raw.addresses || raw.address || [];
     const addrList = Array.isArray(addrSrc) ? addrSrc : [addrSrc];
     c.addresses = addrList.map(coerceAddress).filter(Boolean);
@@ -121,17 +287,20 @@
   }
   function customerMissing(c) {
     const miss = [];
-    if (!c) return ['card', 'phone', 'address', 'referred_by'];
+    if (!c) return ['card', 'phone', 'address'];
     if (!customerHasPhone(c)) miss.push('phone');
     if (!customerHasAddress(c)) miss.push('address');
-    if (!String(c.referred_by || '').trim()) miss.push('referred_by');
     return miss;
   }
   function customerSearchBlob(c) {
     return normText([
       c.name,
+      c.first_name,
+      c.last_name,
+      c.company,
+      c.email,
       (c.aliases || []).join(' '),
-      (c.phones || []).join(' '),
+      (c.phones || []).map(phoneNumber).join(' '),
       (c.addresses || []).map(a => a.text || '').join(' '),
       c.referred_by,
       c.usual_meet,
@@ -143,15 +312,15 @@
     const rows = (list || []).map(coerceCustomer).filter(c => c.id || c.name);
     rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
     if (!q) return rows;
-    return rows.filter(c => customerSearchBlob(c).indexOf(q) >= 0 || (c.phones || []).some(p => digits(p).indexOf(digits(q)) >= 0 && digits(q)));
+    return rows.filter(c => customerSearchBlob(c).indexOf(q) >= 0 || (c.phones || []).some(p => digits(phoneNumber(p)).indexOf(digits(q)) >= 0 && digits(q)));
   }
   function customerPhrases(customers) {
     const out = [];
     (customers || []).forEach(raw => {
       const c = coerceCustomer(raw);
-      uniq([c.name].concat(c.aliases || [])).forEach(label => {
+      uniq([c.name, c.company, c.first_name].concat(c.aliases || [])).forEach(label => {
         const phrase = normText(label);
-        if (phrase) out.push({ customer: c, phrase: phrase, label: label });
+        if (phrase && phrase.length >= 3) out.push({ customer: c, phrase: phrase, label: label });
       });
     });
     out.sort((a, b) => b.phrase.length - a.phrase.length || a.phrase.localeCompare(b.phrase));
@@ -265,6 +434,10 @@
     const meet = coerceMeet(m);
     return !!(meet.address || (meet.lat != null && meet.lng != null && Number.isFinite(meet.lat) && Number.isFinite(meet.lng)));
   }
+  function meetHasPin(m) {
+    const meet = coerceMeet(m);
+    return meet.lat != null && meet.lng != null && Number.isFinite(meet.lat) && Number.isFinite(meet.lng);
+  }
   function meetSearchBlob(m) {
     return normText([m.name, (m.aliases || []).join(' '), m.address, m.notes, m.pin_exact ? 'exact' : 'approximate nearby'].join(' '));
   }
@@ -273,7 +446,7 @@
     const rows = (list || []).map(coerceMeet).filter(m => m.id || m.name);
     rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
     if (!q) return rows;
-    return rows.filter(m => meetSearchBlob(m).indexOf(q) >= 0);
+    return rows.filter(m => meetSearchBlob(m).indexOf(q) >= 0 || fuzzyClose(m.name, q) || (m.aliases || []).some(a => fuzzyClose(a, q)));
   }
   function meetPhrases(meets) {
     const out = [];
@@ -320,14 +493,39 @@
     const list = (meets || []).map(coerceMeet);
     return list.find(m => m.id === key) || list.find(m => normText(m.name) === normText(key)) || null;
   }
+  function collectMeetHits(hay, meets, fuzzy) {
+    const hits = [];
+    meetPhrases(meets).forEach(item => {
+      if (hayHasPhrase(hay, item.phrase) || (fuzzy && hayHasFuzzyPhrase(hay, item.phrase))) hits.push(item);
+    });
+    hits.sort((a, b) => b.phrase.length - a.phrase.length);
+    return hits;
+  }
+  function meetPhraseGuarded(meetPhrase, guardPhrases) {
+    return (guardPhrases || []).some(cp => cp && cp !== meetPhrase && cp.length > meetPhrase.length && hayHasPhrase(cp, meetPhrase));
+  }
+  function guessLooksLikeMeet(guess, meets) {
+    const phrase = normText(guess);
+    if (!phrase) return false;
+    return meetPhrases(meets).some(item => item.phrase === phrase || fuzzyClose(item.phrase, phrase));
+  }
   function matchMeet(text, meets, customers, customerHint) {
     const resolved = customerHint || resolvePostCustomer(text, customers);
     const masked = maskCustomerInText(text, customers, resolved && resolved.name);
-    const hay = masked;
-    const hits = [];
-    meetPhrases(meets).forEach(item => {
-      if (hayHasPhrase(hay, item.phrase)) hits.push(item);
+    const hayFull = normText(text);
+    const guard = [];
+    customerPhrases(customers).forEach(item => {
+      if (hayHasPhrase(hayFull, item.phrase)) guard.push(item.phrase);
     });
+    if (resolved && resolved.name && !guessLooksLikeMeet(resolved.name, meets)) guard.push(normText(resolved.name));
+    const lead = leadingNamePhrase(text);
+    if (lead && !guessLooksLikeMeet(lead, meets)) guard.push(normText(lead));
+    let hits = collectMeetHits(hayFull, meets, false).filter(h => !meetPhraseGuarded(h.phrase, guard));
+    if (!hits.length) hits = collectMeetHits(hayFull, meets, true).filter(h => !meetPhraseGuarded(h.phrase, guard));
+    if (!hits.length) {
+      hits = collectMeetHits(masked, meets, false);
+      if (!hits.length) hits = collectMeetHits(masked, meets, true);
+    }
     if (hits.length) {
       const bestLen = hits[0].phrase.length;
       const top = hits.filter(h => h.phrase.length === bestLen);
@@ -339,10 +537,11 @@
           meet: meet,
           phrase: top[0].label,
           needsPlace: !meetHasPlace(meet),
-          masked: hay,
+          masked: masked,
         };
       }
     }
+    const hay = masked;
     const chain = findChain(hay);
     if (chain && !chainHasBranch(hay, chain)) {
       const usual = usualMeetFor(resolved && resolved.customer, meets);
@@ -360,12 +559,70 @@
     return { kind: 'none', masked: hay };
   }
 
+  function composerToken(text, caret) {
+    const src = String(text || '');
+    const at = caret == null ? src.length : Math.max(0, Math.min(src.length, caret));
+    const before = src.slice(0, at);
+    const lineStart = before.lastIndexOf('\n') + 1;
+    const line = before.slice(lineStart);
+    const wordMatch = line.match(/(\S+)$/);
+    return {
+      line: line,
+      word: wordMatch ? wordMatch[1] : '',
+      lineStart: lineStart,
+      wordStart: wordMatch ? at - wordMatch[1].length : at,
+      caret: at,
+    };
+  }
+  function suggestComposer(text, customers, meets, caret) {
+    const token = composerToken(text, caret);
+    const q = normText(token.word || token.line);
+    if (!q || q.length < 2) return [];
+    const out = [];
+    (customers || []).map(coerceCustomer).forEach(c => {
+      const blob = normText([c.name, c.first_name, c.last_name, c.company].join(' '));
+      if (blob.indexOf(q) >= 0 || fuzzyClose(c.name, q) || (c.first_name && fuzzyClose(c.first_name, q))) {
+        out.push({ kind: 'customer', id: c.id, label: c.name, insert: c.name });
+      }
+    });
+    meetPhrases(meets).forEach(item => {
+      if (out.some(x => x.kind === 'meet' && x.id === item.meet.id)) return;
+      if (item.phrase.indexOf(q) >= 0 || fuzzyClose(item.phrase, q) || hayHasFuzzyPhrase(q, item.phrase)) {
+        out.push({ kind: 'meet', id: item.meet.id, label: item.meet.name, insert: item.meet.name });
+      }
+    });
+    return out.slice(0, 8);
+  }
+  function applyComposerInsert(text, caret, insert) {
+    const token = composerToken(text, caret);
+    const src = String(text || '');
+    const next = src.slice(0, token.wordStart) + insert + src.slice(token.caret);
+    return { text: next, caret: token.wordStart + String(insert).length };
+  }
+
+  function seedMeetSpots(existing, seedRecord) {
+    const have = (existing || []).map(coerceMeet);
+    if (seedRecord && seedRecord.applied) return { meets: have, added: [], skipped: true };
+    const names = {};
+    have.forEach(m => { names[normText(m.name)] = true; });
+    const added = [];
+    MEET_SEED.forEach(raw => {
+      if (names[normText(raw.name)]) return;
+      const meet = coerceMeet(raw);
+      meet.id = raw.id;
+      meet.created_at = meet.created_at || nowIso();
+      meet.updated_at = meet.updated_at || meet.created_at;
+      added.push(meet);
+      names[normText(meet.name)] = true;
+    });
+    return { meets: have.concat(added), added: added, skipped: false };
+  }
+
   function nudgeLabel(missing, saved) {
     if (!saved) return '+ Add contact';
     const bits = [];
     if (missing.indexOf('phone') >= 0) bits.push('Phone');
     if (missing.indexOf('address') >= 0) bits.push('Address');
-    if (missing.indexOf('referred_by') >= 0) bits.push('Referrer');
     if (!bits.length) return '';
     return '+ ' + bits.join(' / ');
   }
@@ -380,7 +637,7 @@
           label: '+ Add contact',
           name: resolved.name,
           customerId: '',
-          missing: ['card', 'phone', 'address', 'referred_by'],
+          missing: ['card', 'phone', 'address'],
         });
       } else {
         const missing = customerMissing(resolved.customer);
@@ -471,7 +728,11 @@
     const family = (bits[0] || '').trim();
     const given = (bits[1] || '').trim();
     const extra = (bits[2] || '').trim();
-    return [given, extra, family].filter(Boolean).join(' ').trim();
+    return {
+      first_name: given,
+      last_name: [extra, family].filter(Boolean).join(' ').trim(),
+      name: [given, extra, family].filter(Boolean).join(' ').trim(),
+    };
   }
   function adrText(value) {
     const bits = String(value || '').split(';').map(s => s.trim()).filter(Boolean);
@@ -484,14 +745,22 @@
     unfolded.split('\n').forEach(line => {
       const trimmed = line.trim();
       if (!trimmed) return;
-      if (/^BEGIN:VCARD$/i.test(trimmed)) { cur = { phones: [], aliases: [], addresses: [], notes: '', name: '', referred_by: '' }; return; }
+      if (/^BEGIN:VCARD$/i.test(trimmed)) {
+        cur = { phones: [], aliases: [], addresses: [], notes: '', name: '', first_name: '', last_name: '', company: '', email: '', referred_by: '' };
+        return;
+      }
       if (/^END:VCARD$/i.test(trimmed)) {
         if (cur) {
-          if (!cur.name && cur._n) cur.name = cur._n;
+          if (!cur.name && cur._n) cur.name = cur._n.name;
+          if (!cur.first_name && cur._n) { cur.first_name = cur._n.first_name; cur.last_name = cur._n.last_name; }
           cards.push(coerceCustomer({
             name: cur.name,
+            first_name: cur.first_name,
+            last_name: cur.last_name,
+            company: cur.company,
             aliases: cur.aliases,
             phones: cur.phones,
+            email: cur.email,
             addresses: cur.addresses,
             notes: cur.notes,
             referred_by: cur.referred_by,
@@ -505,8 +774,10 @@
       if (!row) return;
       if (row.name === 'FN' && row.value) cur.name = row.value.trim();
       else if (row.name === 'N' && row.value) cur._n = nameFromN(row.value);
+      else if (row.name === 'ORG' && row.value) cur.company = row.value.split(';')[0].trim();
       else if (row.name === 'NICKNAME' && row.value) cur.aliases = cur.aliases.concat(asList(row.value));
-      else if (row.name === 'TEL' && row.value) cur.phones.push(row.value.trim());
+      else if (row.name === 'TEL' && row.value) cur.phones.push({ number: row.value.trim(), type: phoneTypeOf(row.params.TYPE) });
+      else if (row.name === 'EMAIL' && row.value) { if (!cur.email) cur.email = row.value.trim(); }
       else if (row.name === 'ADR' && row.value) {
         const textAdr = adrText(row.value);
         if (textAdr) cur.addresses.push(blankAddress(textAdr));
@@ -525,9 +796,16 @@
   }
   function customerToVcf(raw) {
     const c = coerceCustomer(raw);
-    const lines = ['BEGIN:VCARD', 'VERSION:3.0', 'FN:' + vcfEscape(c.name || 'Customer'), 'N:' + vcfEscape(c.name || 'Customer') + ';;;;'];
-    if (c.aliases.length) lines.push('NICKNAME:' + vcfEscape(c.aliases.join(',')));
-    c.phones.forEach(p => lines.push('TEL;TYPE=CELL:' + vcfEscape(p)));
+    const fn = c.name || 'Customer';
+    const lines = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'FN:' + vcfEscape(fn),
+      'N:' + vcfEscape(c.last_name) + ';' + vcfEscape(c.first_name) + ';;;',
+    ];
+    if (c.company) lines.push('ORG:' + vcfEscape(c.company));
+    c.phones.forEach(p => lines.push('TEL;TYPE=' + vcfTelType(p.type) + ':' + vcfEscape(p.number)));
+    if (c.email) lines.push('EMAIL:' + vcfEscape(c.email));
     c.addresses.forEach(a => {
       if (a.text) lines.push('ADR;TYPE=HOME:;;' + vcfEscape(a.text) + ';;;;');
     });
@@ -548,18 +826,27 @@
     if (/[",\n\r]/.test(v)) return '"' + v.replace(/"/g, '""') + '"';
     return v;
   }
+  function phonesToCsv(phones) {
+    return (phones || []).map(p => {
+      const row = coercePhone(p);
+      return row ? (row.type + ':' + row.number) : '';
+    }).filter(Boolean).join('; ');
+  }
   function customersToCsv(list) {
-    const header = ['name', 'aliases', 'phones', 'addresses', 'referred_by', 'usual_meet', 'notes'];
+    const header = ['first_name', 'last_name', 'company', 'phones', 'email', 'addresses', 'referred_by', 'usual_meet', 'notes', 'name'];
     const rows = [header.join(',')];
     (list || []).map(coerceCustomer).forEach(c => {
       rows.push([
-        csvEscape(c.name),
-        csvEscape((c.aliases || []).join('; ')),
-        csvEscape((c.phones || []).join('; ')),
+        csvEscape(c.first_name),
+        csvEscape(c.last_name),
+        csvEscape(c.company),
+        csvEscape(phonesToCsv(c.phones)),
+        csvEscape(c.email),
         csvEscape((c.addresses || []).map(a => a.text || '').filter(Boolean).join('; ')),
         csvEscape(c.referred_by),
         csvEscape(c.usual_meet),
         csvEscape(c.notes),
+        csvEscape(c.name),
       ].join(','));
     });
     return rows.join('\r\n') + '\r\n';
@@ -585,7 +872,7 @@
     if (cell || row.length) { row.push(cell); rows.push(row); }
     if (!rows.length) return [];
     const header = rows[0].map(h => normText(h).replace(/ /g, '_'));
-    const looksHeader = header.some(h => /name|phone|tel|address|alias|note/.test(h));
+    const looksHeader = header.some(h => /name|phone|tel|address|alias|note|email|company|first/.test(h));
     const start = looksHeader ? 1 : 0;
     const idx = name => header.indexOf(name);
     const out = [];
@@ -599,16 +886,24 @@
         }
         return '';
       };
-      const name = looksHeader ? (get('name', 'fn', 'full_name', 'customer') || cols[0] || '') : (cols[0] || '');
+      const first = looksHeader ? get('first_name', 'given_name', 'first') : '';
+      const last = looksHeader ? get('last_name', 'family_name', 'last') : '';
+      const company = looksHeader ? get('company', 'org', 'organization') : '';
+      const name = looksHeader ? (get('name', 'fn', 'full_name', 'customer') || [first, last].filter(Boolean).join(' ') || cols[0] || '') : (cols[0] || '');
       const phones = looksHeader ? get('phones', 'phone', 'tel', 'mobile', 'cell') : (cols[1] || '');
       const addresses = looksHeader ? get('addresses', 'address', 'adr') : (cols[2] || '');
       const aliases = looksHeader ? get('aliases', 'alias', 'nickname', 'nicknames') : (cols[3] || '');
       const referred = looksHeader ? get('referred_by', 'referred', 'referrer') : '';
       const usual = looksHeader ? get('usual_meet', 'meet', 'usual_meet_spot') : '';
       const notes = looksHeader ? get('notes', 'note') : (cols[4] || '');
+      const email = looksHeader ? get('email', 'e_mail', 'mail') : '';
       out.push(coerceCustomer({
         name: name,
+        first_name: first,
+        last_name: last,
+        company: company,
         phones: phones,
+        email: email,
         addresses: addresses,
         aliases: aliases,
         referred_by: referred,
@@ -648,9 +943,13 @@
     const a = coerceCustomer(base);
     const b = coerceCustomer(incoming);
     const out = coerceCustomer(a);
-    if (!out.name) out.name = b.name;
+    if (!out.first_name) out.first_name = b.first_name;
+    if (!out.last_name) out.last_name = b.last_name;
+    if (!out.company) out.company = b.company;
+    if (!out.email) out.email = b.email;
+    out.name = displayName(out) || b.name;
     out.aliases = uniq((a.aliases || []).concat(b.aliases || []).concat(b.name && normText(b.name) !== normText(a.name) ? [b.name] : []));
-    out.phones = uniq((a.phones || []).concat(b.phones || []));
+    out.phones = uniqPhones((a.phones || []).concat(b.phones || []));
     const addr = (a.addresses || []).slice();
     (b.addresses || []).forEach(item => {
       if (!addr.some(x => normText(x.text) === normText(item.text) && x.text)) addr.push(item);
@@ -659,7 +958,7 @@
     if (!out.referred_by) out.referred_by = b.referred_by;
     if (!out.usual_meet) out.usual_meet = b.usual_meet;
     if (b.notes && out.notes.indexOf(b.notes) < 0) out.notes = out.notes ? out.notes + '\n' + b.notes : b.notes;
-    return out;
+    return coerceCustomer(out);
   }
   function previewImport(incomingList, existingList) {
     const existing = (existingList || []).map(coerceCustomer);
@@ -705,22 +1004,24 @@
 
   function isPostKey(key) {
     const k = String(key || '');
-    return k.indexOf('dsp:') === 0 && k.indexOf('dsp:cust:') !== 0 && k.indexOf('dsp:meet:') !== 0;
+    return k.indexOf('dsp:') === 0 && k.indexOf('dsp:cust:') !== 0 && k.indexOf('dsp:meet:') !== 0 && k.indexOf('dsp:meet-seed:') !== 0;
   }
   function customerKey(id) { return 'dsp:cust:' + id; }
   function meetKey(id) { return 'dsp:meet:' + id; }
+  function meetSeedKey() { return MEET_SEED_KEY; }
 
   const api = {
-    CHAINS, NAME_STOP,
-    newId, nowIso, normText, digits, phoneKey, asList, uniq,
+    CHAINS, NAME_STOP, PHONE_TYPES, MEET_SEED, MEET_SEED_KEY,
+    newId, nowIso, normText, digits, phoneKey, phoneNumber, asList, uniq, uniqPhones, coercePhone,
+    splitName, displayName, levenshtein, fuzzyClose, fuzzyLimit,
     blankAddress, coerceAddress, blankCustomer, coerceCustomer,
     customerHasPhone, customerHasAddress, customerMissing, searchCustomers,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
-    blankMeet, coerceMeet, meetHasPlace, searchMeets, matchMeet, usualMeetFor,
-    postNudges, nudgeLabel,
+    blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
+    postNudges, nudgeLabel, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
-    isPostKey, customerKey, meetKey,
+    isPostKey, customerKey, meetKey, meetSeedKey,
   };
   root.DspContacts = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

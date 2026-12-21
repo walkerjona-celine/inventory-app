@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261221e';
+const APP_VERSION = 'v20261221f';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -145,9 +145,29 @@ async function viewHome() {
   $app.innerHTML = buttons.map(b => `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
     + (showAccess ? '<button class="big alt" data-h="#/access">Access</button>' : '')
     + (showPassword ? '<button class="big alt" data-h="#/password">Change Password</button>' : '')
-    + '<p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>';
+    + '<div class="home-foot" id="home-foot"><button type="button" class="chip" id="home-night"></button><button class="chip" id="out">Sign Out</button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
+  paintHomeNight();
+  const nightBtn = document.getElementById('home-night');
+  if (nightBtn) nightBtn.onclick = () => {
+    const next = !(window.depotNightOn ? window.depotNightOn() : document.body.classList.contains('night'));
+    if (window.applyNight) window.applyNight(next);
+    else {
+      document.body.classList.toggle('night', next);
+      try { localStorage.setItem('depot.night', next ? '1' : '0'); } catch (e) { /* keep the toggle for this page */ }
+    }
+    paintHomeNight();
+  };
+}
+function paintHomeNight() {
+  const btn = document.getElementById('home-night');
+  if (!btn) return;
+  const on = window.depotNightOn ? window.depotNightOn() : document.body.classList.contains('night');
+  btn.textContent = on ? 'Light' : 'Dark';
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.setAttribute('aria-label', on ? 'Switch to light mode' : 'Switch to dark mode');
+  btn.title = on ? 'Light' : 'Dark';
 }
 
 // ---------- inventory menu (the former Home buttons, same order and labels) ----------
