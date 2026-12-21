@@ -372,6 +372,7 @@ const DspUI = {
       leafletTiles: null,
       driverMarker: null,
       mapPinKey: '',
+      pinning: false,
       liveEtas: false,
       liveWatch: null,
       lastFixAt: 0,
@@ -993,6 +994,7 @@ const DspUI = {
       if (!panel) return;
       if (state.tab === 'map') {
         paintMapPanel();
+        pinMissingStops();
         return;
       }
       dropLeaflet();
@@ -1006,6 +1008,17 @@ const DspUI = {
         .filter(s => s.hasPin)
         .map(s => s.id + ':' + s.lat + ':' + s.lng + ':' + ((s.post && s.post.claimed_by) || ''))
         .join('|');
+    }
+    async function pinMissingStops() {
+      if (state.pinning || state.destroyed || !window.DspMap || !DspMap.pinOpenStops) return;
+      state.pinning = true;
+      try {
+        const changed = await DspMap.pinOpenStops(state.posts, state.customers, state.meets);
+        if (!changed || state.destroyed) return;
+        if (state.tab === 'map') paintMapPanel();
+        else if (state.tab === 'feed' && !state.paused && !state.editingId && !sheetLocked()) renderFeed({ force: true });
+      } catch (e) { /* keep the stops already on screen */ }
+      finally { state.pinning = false; }
     }
     function paintMapPanel() {
       const panel = root.querySelector('#dsp-panel');
@@ -1068,7 +1081,7 @@ const DspUI = {
       });
       tiles.on('tileerror', () => {
         canvas.classList.add('dsp-map-offline');
-        if (fallback) fallback.textContent = 'Map tiles did not load. Open stops are listed below.';
+        if (fallback) fallback.textContent = 'Map tiles did not load. Active stops are listed below.';
       });
       tiles.addTo(map);
       state.leafletTiles = tiles;
@@ -1105,7 +1118,7 @@ const DspUI = {
       const pinKey = mapPinKey();
       if (!window.L || !window.L.map) {
         canvas.hidden = true;
-        if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+        if (fallback) fallback.textContent = 'Map tiles are unavailable. Active stops are listed below.';
         return;
       }
       canvas.hidden = false;
@@ -1137,7 +1150,7 @@ const DspUI = {
             const marker = window.L.marker([stop.lat, stop.lng], { icon: icon }).addTo(map);
             const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
             const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
-            marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+            marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Active stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
             markers.push(marker);
           });
           state.leafletMarkers = markers;
@@ -1156,15 +1169,15 @@ const DspUI = {
             if (!stop || !marker.setPopupContent) return;
             const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
             const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
-            marker.setPopupContent(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+            marker.setPopupContent(`<strong>${dspEsc(stop.customerName || 'Active stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
           });
         }
         syncDriverMarker(map);
         setTimeout(() => { try { map.invalidateSize(); } catch (e) { /* layout still settling */ } }, 80);
-        if (fallback) fallback.textContent = 'Map shows only open stops. Finished stops leave the map right away.';
+        if (fallback) fallback.textContent = 'Map shows only active stops. Finished stops leave the map right away.';
       } catch (e) {
         canvas.hidden = true;
-        if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+        if (fallback) fallback.textContent = 'Map tiles are unavailable. Active stops are listed below.';
       }
     }
     function paintLiveEtas() {
@@ -2039,7 +2052,7 @@ const DspUI = {
         const hint = DspMap.multiStopHint(stops);
         if (hint) { dspToast(hint); return; }
         const url = DspMap.googleMultiStopUrl(stops);
-        if (!url) { dspToast('Pin at least two open stops to launch a multi-stop route.'); return; }
+        if (!url) { dspToast('Pin at least two active stops to launch a multi-stop route.'); return; }
         window.open(url, '_blank', 'noopener');
       };
       const googleBtn = panel.querySelector('#dsp-cust-google');
@@ -2146,7 +2159,7 @@ const DspUI = {
         ['done', 'Done', 'dsp-done', ''],
         ['scheduled', 'Future Post', 'dsp-scheduled', ''],
         ['circle', 'No Answer', 'dsp-circle', ''],
-        ['active', 'Open', 'dsp-active', '<p class="muted dsp-empty">Nothing open right now.</p>'],
+        ['active', 'Active', 'dsp-active', '<p class="muted dsp-empty">Nothing active right now.</p>'],
       ];
       feed.innerHTML = sections.map(([band, title, id, empty]) => {
         const items = ordered.filter(p => L.bandOf(p) === band);
@@ -2499,6 +2512,7 @@ const DspUI = {
         paintSuggest();
         shrinkComposer();
         if (text) text.blur();
+        pinMissingStops();
       } finally { state.saving = false; }
     }
 
@@ -2566,6 +2580,7 @@ const DspUI = {
       else if (!typingDir && !sheetLocked() && state.tab === 'map') paintMapPanel();
       else if (state.importing && state.tab === 'import') paintPanel();
       else if (!typingDir && !sheetLocked()) paintTabs();
+      pinMissingStops();
       paintPocket();
       for (const p of surfaced) {
         try { if (state.storageOk) await queueOrSave('post', Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
@@ -2630,6 +2645,7 @@ const DspUI = {
     bindTabs();
     paintTabs();
     renderFeed({ force: true });
+    pinMissingStops();
     restoreDraft();
     if (!String(text.value || '').trim()) shrinkComposer();
     tick();
