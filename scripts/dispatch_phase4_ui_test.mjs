@@ -149,8 +149,8 @@ const drawer = await page.evaluate(() => ({
   hidden: document.getElementById('dsp-compose-drawer').hidden,
   labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
 }));
-if (drawer.hidden || drawer.labels !== 'New Customer|Future Post|Paste') fail('plus drawer', JSON.stringify(drawer));
-else ok('plus opens New Customer, Future Post, and Paste');
+if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Note|Paste') fail('plus drawer', JSON.stringify(drawer));
+else ok('plus opens New Customer, Pick Customer, Future Post, Note, and Paste');
 
 async function post(text) {
   await page.$eval('#dsp-text', (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, text);
@@ -463,6 +463,7 @@ await page.waitForSelector('#dsp-cust-add');
 await page.click('#dsp-cust-add');
 await page.waitForSelector('#sheet-first');
 await page.type('#sheet-first', 'Pat');
+await page.type('.sheet-phone-num', '306-555-0188');
 await page.type('#sheet-address', '18 River');
 await page.click('#sheet-save');
 await page.waitForSelector('.dsp-cust');
@@ -477,6 +478,134 @@ const addrChip = await page.evaluate(() => {
 if (!/Pat/.test(addrChip.value) || !/18 River/.test(addrChip.value) || addrChip.value.indexOf('\n') < 0) fail('name plus address insert', JSON.stringify(addrChip));
 else ok('customer autocomplete inserts the name and saved address on the next line');
 await page.$eval('#dsp-text', el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-first');
+await page.type('#sheet-first', 'Riley');
+await page.type('#sheet-last', 'Cho');
+await page.type('#sheet-address', '18 River');
+await page.click('#sheet-address-add');
+await page.$$eval('#sheet-addresses .dsp-addr-row', rows => {
+  rows[1].querySelector('.sheet-addr-label').value = 'Work';
+  rows[1].querySelector('.sheet-addr-text').value = '90 Broad';
+});
+await page.select('#sheet-usual', await page.$eval('#sheet-usual', sel => {
+  const opt = [...sel.options].find(o => /Cheesetoast Restaurant/.test(o.textContent));
+  return opt ? opt.value : '';
+}));
+await page.click('#sheet-save');
+await page.waitForFunction(() => [...document.querySelectorAll('.dsp-cust h2')].some(el => el.textContent === 'Riley Cho'));
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.click('#dsp-plus');
+await page.click('#dsp-pick');
+await page.waitForSelector('#dsp-pick-q');
+await page.type('#dsp-pick-q', 'Riley');
+await delay(40);
+const pickPreview = await page.$eval('#dsp-pick-list', el => el.innerText);
+if (!/Riley Cho/.test(pickPreview) || !/Home/.test(pickPreview) || !/Work/.test(pickPreview) || !/Cheesetoast Restaurant/.test(pickPreview)) fail('pick customer preview', pickPreview);
+else ok('Pick Customer search shows saved addresses and the usual meet spot');
+const pickChoices = await page.$$eval('#dsp-pick-list .dsp-pick-choice', els => els.map(el => el.textContent.trim()));
+if (pickChoices.join('|') !== 'Home|Work|Meet: Cheesetoast Restaurant|Name only') fail('pick customer choices', pickChoices.join('|'));
+else ok('multi-location customer shows Home, Work, Meet, and Name only pills');
+await page.evaluate(() => {
+  const btn = [...document.querySelectorAll('#dsp-pick-list .dsp-pick-choice')].find(el => el.textContent.trim() === 'Work');
+  if (btn) btn.click();
+});
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+const picked = await page.$eval('#dsp-text', el => el.value);
+if (picked !== 'Riley Cho\n90 Broad\n') fail('pick customer work insert', JSON.stringify(picked));
+else ok('Pick Customer Work pill inserts the name and work address');
+await page.$eval('#dsp-text', el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); });
+await delay(220);
+await page.evaluate(() => {
+  const drawer = document.getElementById('dsp-compose-drawer');
+  if (drawer && drawer.hidden) document.getElementById('dsp-plus').click();
+  document.getElementById('dsp-pick').click();
+});
+await page.waitForSelector('#dsp-pick-q');
+await page.type('#dsp-pick-q', 'Pat');
+await delay(40);
+await page.evaluate(() => {
+  const row = [...document.querySelectorAll('.dsp-pick-main')].find(el => /Pat/.test(el.textContent));
+  if (row) row.click();
+});
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+const patPick = await page.$eval('#dsp-text', el => el.value);
+if (patPick !== 'Pat\n18 River\n') fail('single address pick insert', JSON.stringify(patPick));
+else ok('Pick Customer inserts name and address for a single-address customer');
+await page.$eval('#dsp-text', el => { el.value = 'Pat\n18 River\n2 boxes'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.click('#dsp-post');
+await delay(80);
+const nameLink = await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Pat/.test((node.querySelector('.dsp-text') || {}).textContent || '') && /18 River/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const link = el && el.querySelector('.dsp-cust-link');
+  return { text: el && el.querySelector('.dsp-text').textContent, link: link && link.textContent.trim() };
+});
+if (nameLink.text !== 'Pat\n18 River\n2 boxes' || nameLink.link !== 'Pat') fail('feed customer name link', JSON.stringify(nameLink));
+else ok('saved customer name on a Feed bubble is a tappable link and keeps multi-line text');
+await page.evaluate(() => {
+  const link = [...document.querySelectorAll('#dsp-feed .dsp-cust-link')].find(el => el.textContent.trim() === 'Pat');
+  if (link) link.click();
+});
+await page.waitForSelector('#dsp-contact-edit');
+const contact = await page.$eval('#dsp-sheet', el => el.innerText);
+if (!/Pat/.test(contact) || !/18 River/.test(contact) || !/Call/.test(contact) || !/Text/.test(contact) || !/Google Maps/.test(contact) || !/Apple Maps/.test(contact) || !/Edit \/ Add Address/.test(contact)) fail('contact sheet', contact);
+else ok('tapping the customer name opens the contact sheet with Call, Text, Maps, and Edit / Add Address');
+await page.evaluate(async () => {
+  window._dspHandle.softRender();
+  await window._dspHandle.pull();
+});
+const contactStay = await page.evaluate(() => !!document.getElementById('dsp-contact-edit'));
+if (!contactStay) fail('contact sheet closed during poll');
+else ok('contact sheet stays open while a background poll fires');
+await page.click('#dsp-contact-edit');
+await page.waitForSelector('#sheet-address-add');
+ok('Edit / Add Address opens the customer card from the Feed');
+await page.click('#sheet-cancel');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+
+await page.evaluate(() => {
+  const drawer = document.getElementById('dsp-compose-drawer');
+  if (drawer && drawer.hidden) document.getElementById('dsp-plus').click();
+  document.getElementById('dsp-note').click();
+});
+const noteChip = await page.evaluate(() => ({
+  on: document.getElementById('dsp-note').classList.contains('on'),
+  chip: (document.getElementById('dsp-note-chip-btn') || {}).textContent || '',
+}));
+if (!noteChip.on || !/Note/.test(noteChip.chip)) fail('note toggle chip', JSON.stringify(noteChip));
+else ok('Note toggle shows a removable Note chip above the composer');
+await page.$eval('#dsp-text', el => { el.value = 'Sample drop-off\ntrade memo $40 cash'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.click('#dsp-post');
+await delay(80);
+const notePost = await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sample drop-off/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const pocket = (document.getElementById('dsp-pocket') || {}).innerText || '';
+  const open = (document.getElementById('dsp-active') || {}).textContent || '';
+  const noteOff = !document.getElementById('dsp-note').classList.contains('on') && document.getElementById('dsp-note-chip').hidden;
+  return {
+    text: el && el.querySelector('.dsp-text').textContent,
+    badge: !!(el && /Note/.test(el.innerText)),
+    delivered: !!(el && el.querySelector('button[data-act="delivered"]')),
+    more: !!(el && el.querySelector('button[data-act="more"]')),
+    pocket,
+    open,
+    noteOff,
+    stored: window._dspHandle.getState().posts.find(p => /Sample drop-off/.test(p.text)),
+  };
+});
+if (notePost.text !== 'Sample drop-off\ntrade memo $40 cash' || !notePost.badge || notePost.delivered || !notePost.more || !notePost.noteOff || !notePost.stored || !notePost.stored.is_note) fail('note bubble', JSON.stringify(notePost));
+else ok('Note posts keep multi-line text, show a Note badge, and have no Delivered button');
+if (/\$40/.test(notePost.pocket)) fail('note counted in pocket', notePost.pocket);
+else ok('Note posts stay out of Pocket cash');
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+await page.waitForSelector('#dsp-map');
+const noteMap = await page.evaluate(() => [...document.querySelectorAll('.dsp-map-stop')].some(el => /Sample drop-off/.test(el.innerText)));
+if (noteMap) fail('note appeared on the map');
+else ok('Note posts stay off the Map');
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
 await page.waitForSelector('#dsp-map-canvas');

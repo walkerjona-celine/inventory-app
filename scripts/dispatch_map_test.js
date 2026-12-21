@@ -69,5 +69,117 @@ eq('save pin to meet spot', savedMeet.lng, -106.7);
 
 ok('blank helpers never mention a trail field', !('trail' in M) && !('history' in M));
 
-if (failed) { console.log(failed + ' failed'); process.exit(1); }
-console.log('all passed');
+const cheeseMeets = C.seedMeetSpots([], null).meets;
+const cheeseCust = [
+  C.coerceCustomer({ id: 'c-home', first_name: 'Sam', last_name: 'Lee', addresses: [{ label: 'Home', text: '44 Pine', lat: 52.13, lng: -106.67 }] }),
+];
+const cheeseStop = M.resolveStop({ id: 'cheese', text: 'Sam Lee at Cheese Toast', status: 'open' }, cheeseCust, cheeseMeets);
+eq('meet spot pin wins over home', cheeseStop.lat, 52.129867);
+eq('meet spot lng wins over home', cheeseStop.lng, -106.708511);
+ok('meet spot address is preferred', /22nd St W/.test(cheeseStop.address || ''));
+const explicitStop = M.resolveStop({ id: 'explicit', text: 'Sam Lee\n99 Other Street', status: 'open' }, cheeseCust, cheeseMeets);
+eq('explicit post address wins', explicitStop.address, '99 Other Street');
+ok('explicit different address does not keep the home pin', explicitStop.lat !== 52.13);
+ok('note posts stay off the map', !M.openStops([{ id: 'n1', text: 'sample memo', status: 'open', kind: 'note', is_note: true }], cheeseCust, cheeseMeets).length);
+
+ok('photon search url is biased to Saskatoon', /photon\.komoot\.io/.test(M.photonSearchUrl('Buffet World')) && /lat=52\.1332/.test(M.photonSearchUrl('Buffet World')) && /lon=-106\.67/.test(M.photonSearchUrl('Buffet World')));
+const nomMartensville = decodeURIComponent(M.nominatimSearchUrl('Martensville'));
+ok('nominatim search url stays in Canada with a wide Saskatchewan viewbox', /nominatim\.openstreetmap\.org/.test(M.nominatimSearchUrl('Martensville')) && /countrycodes=ca/.test(M.nominatimSearchUrl('Martensville')) && /bounded=0/.test(M.nominatimSearchUrl('Martensville')) && M.nominatimSearchUrl('Martensville').indexOf(M.PLACE_VIEWBOX) >= 0);
+ok('nominatim query is the typed text and is not locked to Saskatoon', /q=Martensville$/.test(nomMartensville) && !/Saskatoon SK/.test(nomMartensville));
+ok('nominatim keeps a Saskatoon street query unchanged', /2410 22nd St W/.test(decodeURIComponent(M.nominatimSearchUrl('2410 22nd St W'))) && !/Saskatoon SK/.test(decodeURIComponent(M.nominatimSearchUrl('2410 22nd St W'))));
+eq('missing city is not defaulted to Saskatoon', M.cleanPlaceAddress({ housenumber: '12', street: 'Main St', town: 'Martensville', state: 'Saskatchewan' }), '12 Main St, Martensville, SK');
+eq('rural municipality uses the real place name', M.cleanPlaceAddress({ street: 'Range Road 3050', municipality: 'Corman Park', state: 'Saskatchewan' }), 'Range Road 3050, Corman Park, SK');
+eq('hamlet is used when city is missing', M.placeLocality({ hamlet: 'Clavet' }), 'Clavet');
+ok('blank locality stays blank', M.cleanPlaceAddress({ street: 'Township Road 384', state: 'Saskatchewan' }) === 'Township Road 384, SK');
+
+const photonMock = {
+  features: [{
+    properties: { name: 'Buffet World', housenumber: '1601', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan' },
+    geometry: { coordinates: [-106.7085, 52.1311] },
+  }],
+};
+const parsedPhoton = M.parsePhotonPlaces(photonMock);
+eq('photon parser keeps the place name', parsedPhoton[0].name, 'Buffet World');
+ok('photon parser builds a Saskatoon street address', /22nd St W/.test(parsedPhoton[0].address) && /Saskatoon, SK/.test(parsedPhoton[0].address));
+eq('photon parser street line keeps the west quadrant', parsedPhoton[0].streetLine, '1601 22nd St W');
+eq('photon parser region line', parsedPhoton[0].regionLine, 'Saskatoon, SK');
+eq('photon parser reads lat', parsedPhoton[0].lat, 52.1311);
+eq('photon parser reads lng', parsedPhoton[0].lng, -106.7085);
+
+const mixedPhoton = {
+  features: [
+    { properties: { name: '22nd Street', housenumber: '2410', street: '22nd St W', city: 'Minneapolis', state: 'Minnesota', country: 'United States', countrycode: 'US' }, geometry: { coordinates: [-93.27, 44.96] } },
+    { properties: { name: '2410 22nd Street', housenumber: '2410', street: '22nd Street', city: 'Regina', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-104.61, 50.45] } },
+    { properties: { name: '2410 22nd St W', housenumber: '2410', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.70, 52.13] } },
+    { properties: { name: '2410 22nd St W', housenumber: '2410', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.7001, 52.1301] } },
+    { properties: { name: 'Martensville', city: 'Martensville', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.6667, 52.2897] } },
+  ],
+};
+const ranked = M.parsePhotonPlaces(mixedPhoton);
+ok('photon ranking prefers Saskatchewan near Saskatoon', ranked[0] && /Saskatoon/.test(ranked[0].address) && /22nd St W/.test(ranked[0].streetLine));
+ok('photon ranking drops non-Canada matches', ranked.every(hit => hit.countrycode !== 'US' && !/Minneapolis/.test(hit.address)));
+ok('photon ranking keeps surrounding towns', ranked.some(hit => hit.city === 'Martensville' && hit.regionLine === 'Martensville, SK'));
+ok('photon ranking deduplicates near-identical Saskatoon rows', ranked.filter(hit => /2410 22nd St W/.test(hit.address) && /Saskatoon/.test(hit.address)).length === 1);
+ok('surrounding town is not labeled Saskatoon', ranked.filter(hit => hit.city === 'Martensville').every(hit => !/Saskatoon/.test(hit.address) && !/Saskatoon/.test(hit.regionLine)));
+
+const nominatimMock = [{
+  name: 'Buffet World',
+  display_name: 'Buffet World, 1601, 22nd Street West, Saskatoon, Saskatchewan, Canada',
+  lat: '52.1311',
+  lon: '-106.7085',
+  address: { house_number: '1601', road: '22nd Street West', city: 'Saskatoon', state: 'Saskatchewan' },
+}];
+const parsedNom = M.parseNominatimPlaces(nominatimMock);
+eq('nominatim parser keeps the place name', parsedNom[0].name, 'Buffet World');
+eq('nominatim parser lat', parsedNom[0].lat, 52.1311);
+
+async function mockFetch(url) {
+  if (/photon\.komoot\.io/.test(url)) {
+    return { ok: true, json: async () => photonMock };
+  }
+  if (/nominatim\.openstreetmap\.org/.test(url)) {
+    return { ok: true, json: async () => nominatimMock };
+  }
+  return { ok: false, json: async () => ({}) };
+}
+(async () => {
+  const found = await M.searchPlaces('Buffet World', mockFetch);
+  eq('mocked place search finds Buffet World', found.results[0] && found.results[0].name, 'Buffet World');
+  ok('mocked place search fills address and pin', /Saskatoon/.test(found.results[0].address) && found.results[0].lat === 52.1311 && found.results[0].lng === -106.7085);
+  ok('business place name is detected for meet spots', M.isBusinessPlaceName(found.results[0]));
+  const seenUrls = [];
+  const photonDown = await M.searchPlaces('Warman', async url => {
+    seenUrls.push(String(url));
+    if (/photon\.komoot\.io/.test(url)) throw new Error('offline');
+    return {
+      ok: true,
+      json: async () => ([{
+        name: 'Warman',
+        display_name: 'Warman, Saskatchewan, Canada',
+        lat: '52.3219',
+        lon: '-106.5842',
+        address: { town: 'Warman', state: 'Saskatchewan', country: 'Canada', country_code: 'ca' },
+      }]),
+    };
+  });
+  eq('nominatim fallback still finds surrounding towns', photonDown.source, 'nominatim');
+  eq('Warman fallback keeps the real town name', photonDown.results[0] && photonDown.results[0].city, 'Warman');
+  ok('Warman fallback is not labeled Saskatoon', photonDown.results[0] && !/Saskatoon/.test(photonDown.results[0].address));
+  ok('nominatim fallback searches the typed Warman query', seenUrls.some(url => /nominatim/.test(url) && /q=Warman/.test(decodeURIComponent(url)) && !/Saskatoon SK/.test(decodeURIComponent(url))));
+  const streetHit = M.parseNominatimPlaces([{
+    display_name: '2410, 22nd Street West, Saskatoon, Saskatchewan, Canada',
+    lat: '52.1330',
+    lon: '-106.7010',
+    address: { house_number: '2410', road: '22nd Street West', city: 'Saskatoon', state: 'Saskatchewan', country_code: 'ca' },
+  }]);
+  ok('nominatim street parser keeps the west quadrant', streetHit[0] && /22nd Street West/.test(streetHit[0].streetLine) && /Saskatoon, SK/.test(streetHit[0].regionLine));
+  const none = await M.searchPlaces('zzzz-not-a-place', async () => ({ ok: true, json: async () => ([]) }));
+  eq('no match status', none.status, 'none');
+  ok('no match message is friendly', /No matching place/.test(M.placeSearchStatus('none')));
+  const offline = await M.searchPlaces('Buffet World', async () => { throw new Error('offline'); });
+  eq('offline status', offline.status, 'offline');
+  ok('offline message mentions paste pin', /paste a pin/.test(M.placeSearchStatus('offline')));
+
+  if (failed) { console.log(failed + ' failed'); process.exit(1); }
+  console.log('all passed');
+})();

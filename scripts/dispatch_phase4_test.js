@@ -89,6 +89,13 @@ eq('google csv round trip phone', C.phoneKey(round[0].phones[0]), '3065550199');
 eq('google csv round trip second phone', C.phoneKey(round[0].phones[1]), '3065550100');
 eq('google csv round trip email', round[0].email, 'sam@example.test');
 eq('google csv round trip address', round[0].addresses[0].text, '44 Pine');
+ok('google csv omits usual meet', !/usual_meet/i.test(google));
+const labeled = C.customersToGoogleCsv([
+  C.coerceCustomer({ first_name: 'Pat', last_name: 'Ng', phones: [{ number: '3065557777', type: 'Mobile' }], addresses: [{ label: 'Home', text: '18 River' }, { label: 'Work', text: '90 Broad' }], usual_meet_id: 'cheesetoast-restaurant' }),
+]);
+ok('google csv exports a second labeled address', /Work/.test(labeled) && /90 Broad/.test(labeled));
+ok('google csv still omits usual_meet_id', !/usual_meet/i.test(labeled) && !/cheesetoast-restaurant/.test(labeled));
+eq('google csv parses the work address back', C.parseCsv(labeled)[0].addresses[1].text, '90 Broad');
 eq('google csv round trip notes', round[0].notes, 'side door');
 ok('google csv import feeds preview', C.previewImport(round, []).length === 1);
 

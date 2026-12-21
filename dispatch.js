@@ -226,6 +226,8 @@ function dspCoerce(p) {
   b.surfaced_on = p.surfaced_on || '';
   b.claimed_by = p.claimed_by || '';
   b.claimed_by_id = p.claimed_by_id || '';
+  b.kind = p.kind === 'note' || p.is_note ? 'note' : (p.kind || '');
+  b.is_note = !!(p.is_note || p.kind === 'note');
   return b;
 }
 function dspOnline() {
@@ -329,6 +331,8 @@ const DspUI = {
       parkingId: null,
       composeFirst: false,
       composePark: '',
+      composeNote: false,
+      pickQuery: '',
       parkOpen: false,
       saving: false,
       destroyed: false,
@@ -390,10 +394,13 @@ const DspUI = {
         <div id="dsp-suggest-wrap"></div>
         <div class="dsp-compose-flags" id="dsp-compose-drawer" hidden>
           <button type="button" class="chip" id="dsp-first">New Customer</button>
+          <button type="button" class="chip" id="dsp-pick">Pick Customer</button>
           <button type="button" class="chip" id="dsp-park">Future Post</button>
+          <button type="button" class="chip" id="dsp-note">Note</button>
           <button type="button" class="chip" id="dsp-paste">Paste</button>
         </div>
         <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
+        <div id="dsp-note-chip" class="dsp-park-chip" hidden></div>
         <div class="dsp-compose-row">
           <button type="button" class="dsp-plus" id="dsp-plus" aria-label="More composer tools">+</button>
           <textarea id="dsp-text" rows="1" placeholder="Paste or type..." autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
@@ -465,8 +472,10 @@ const DspUI = {
     function paintFlags() {
       const first = root.querySelector('#dsp-first');
       const park = root.querySelector('#dsp-park');
+      const note = root.querySelector('#dsp-note');
       if (first) first.classList.toggle('on', state.composeFirst);
       if (park) park.classList.toggle('on', state.parkOpen || !!state.composePark);
+      if (note) note.classList.toggle('on', !!state.composeNote);
       const drawer = root.querySelector('#dsp-compose-drawer');
       if (drawer) drawer.hidden = !state.composeOpen;
       const plus = root.querySelector('#dsp-plus');
@@ -587,12 +596,25 @@ const DspUI = {
     }
     function paintParkChip() {
       const chip = root.querySelector('#dsp-park-chip');
-      if (!chip) return;
-      if (!state.composePark) { chip.hidden = true; chip.innerHTML = ''; return; }
-      chip.hidden = false;
-      chip.innerHTML = `<button type="button" class="chip on" id="dsp-park-chip-btn" aria-label="Remove Future Post date">Future Post · ${dspEsc(parkChipLabel(state.composePark))} ✕</button>`;
-      chip.querySelector('#dsp-park-chip-btn').onclick = () => {
-        state.composePark = '';
+      if (chip) {
+        if (!state.composePark) { chip.hidden = true; chip.innerHTML = ''; }
+        else {
+          chip.hidden = false;
+          chip.innerHTML = `<button type="button" class="chip on" id="dsp-park-chip-btn" aria-label="Remove Future Post date">Future Post · ${dspEsc(parkChipLabel(state.composePark))} ✕</button>`;
+          chip.querySelector('#dsp-park-chip-btn').onclick = () => {
+            state.composePark = '';
+            paintParkChip();
+            paintFlags();
+          };
+        }
+      }
+      const noteChip = root.querySelector('#dsp-note-chip');
+      if (!noteChip) return;
+      if (!state.composeNote) { noteChip.hidden = true; noteChip.innerHTML = ''; return; }
+      noteChip.hidden = false;
+      noteChip.innerHTML = `<button type="button" class="chip on" id="dsp-note-chip-btn" aria-label="Remove Note">Note ✕</button>`;
+      noteChip.querySelector('#dsp-note-chip-btn').onclick = () => {
+        state.composeNote = false;
         paintParkChip();
         paintFlags();
       };
@@ -710,6 +732,7 @@ const DspUI = {
       if (band === 'circle') flags.push('<span class="dsp-badge circle">No answer</span>');
       if (band === 'scheduled') flags.push(`<span class="dsp-badge future">Future · ${dspEsc(parkChipLabel(post.scheduled_for) || L.dayLabel(post.scheduled_for, todayIso()))}</span>`);
       if (band === 'done') flags.push('<span class="dsp-badge done">Delivered</span>');
+      if (L.isNote(post)) flags.push('<span class="dsp-badge note">Note</span>');
       if (post.claimed_by && window.DspSync) flags.push(`<span class="dsp-badge claim">${dspEsc(DspSync.claimLabel(post.claimed_by))}</span>`);
       const alert = state.alerts[post.id];
       if (alert === 'updated') flags.push('<span class="dsp-badge alert">Updated</span>');
@@ -730,11 +753,11 @@ const DspUI = {
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
            </div>`
-        : `<pre class="dsp-text">${dspEsc(post.text)}</pre>
-           ${notes.length ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
+        : `<pre class="dsp-text">${postTextHtml(post)}</pre>
+           ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}${alert ? ' dsp-alert' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
         ${body}
       </article>`;
     }
@@ -745,8 +768,37 @@ const DspUI = {
       const p = L.zoneParts(post.circle_at, state.timeZone);
       return 'No answer · ' + L.formatMin(p.hour * 60 + p.minute) + ' · ' + tries;
     }
+    function matchedFeedCustomer(post) {
+      const text = String((post && post.text) || '');
+      const first = text.split('\n')[0].trim();
+      const byFirst = state.customers.find(c => DspContacts.normText(c.name) === DspContacts.normText(first));
+      if (byFirst) return byFirst;
+      const resolved = DspContacts.resolvePostCustomer(text, state.customers);
+      return resolved && resolved.saved ? resolved.customer : null;
+    }
+    function postTextHtml(post) {
+      const raw = String((post && post.text) || '');
+      const customer = matchedFeedCustomer(post);
+      if (!customer || !customer.name) return dspEsc(raw);
+      const lines = raw.split('\n');
+      const first = lines[0] || '';
+      const name = customer.name;
+      const idx = first.toLowerCase().indexOf(name.toLowerCase());
+      if (idx < 0) return dspEsc(raw);
+      const before = first.slice(0, idx);
+      const hit = first.slice(idx, idx + name.length);
+      const after = first.slice(idx + name.length);
+      const rest = lines.length > 1 ? '\n' + lines.slice(1).join('\n') : '';
+      return dspEsc(before)
+        + `<a href="#" class="dsp-cust-link" data-cust="${dspEsc(customer.id)}">${dspEsc(hit)}</a>`
+        + dspEsc(after)
+        + dspEsc(rest);
+    }
     function actionsHtml(post, band) {
       const more = '<button type="button" class="dsp-more" data-act="more" aria-label="More">•••</button>';
+      if (L.isNote(post)) {
+        return `<div class="dsp-actions dsp-actions-slim">${more}</div>`;
+      }
       if (band === 'done') {
         return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-quiet" data-act="reopen">Undo</button>${more}</div>`;
       }
@@ -1152,13 +1204,16 @@ const DspUI = {
         number: (row.querySelector('.sheet-phone-num') || {}).value || '',
         type: (row.querySelector('.sheet-phone-type') || {}).value || 'Mobile',
       }));
-      const addr = ((document.getElementById('sheet-address') || {}).value || '').trim();
-      const pin = DspMap.parsePin((document.getElementById('sheet-pin') || {}).value || '');
-      const address = DspContacts.blankAddress(addr);
-      if (pin) { address.lat = pin.lat; address.lng = pin.lng; }
-      draft.addresses = (addr || pin) ? [address] : [];
+      draft.addresses = [...document.querySelectorAll('#sheet-addresses .dsp-addr-row')].map(row => {
+        const text = ((row.querySelector('.sheet-addr-text') || {}).value || '').trim();
+        const pin = DspMap.parsePin((row.querySelector('.sheet-addr-pin') || {}).value || '');
+        const address = DspContacts.blankAddress(text, (row.querySelector('.sheet-addr-label') || {}).value || 'Home');
+        if (pin) { address.lat = pin.lat; address.lng = pin.lng; }
+        return (text || pin) ? address : null;
+      }).filter(Boolean);
       draft.referred_by = (document.getElementById('sheet-referred') || {}).value || '';
-      draft.usual_meet = (document.getElementById('sheet-usual') || {}).value || '';
+      draft.usual_meet_id = (document.getElementById('sheet-usual') || {}).value || '';
+      draft.usual_meet = draft.usual_meet_id;
       draft.notes = (document.getElementById('sheet-notes') || {}).value || '';
       draft.aliases = (state.sheet && state.sheet.draft && state.sheet.draft.aliases) || [];
       return DspContacts.coerceCustomer(draft);
@@ -1243,9 +1298,170 @@ const DspUI = {
         const box = document.getElementById('sheet-phones');
         if (!box) return;
         box.insertAdjacentHTML('beforeend', DspDir.phoneRowHtml({ number: '', type: 'Mobile' }, box.children.length));
+        bindCustomerRowActs();
       };
+      const addAddr = document.getElementById('sheet-address-add');
+      if (addAddr) addAddr.onclick = () => {
+        const box = document.getElementById('sheet-addresses');
+        if (!box) return;
+        box.insertAdjacentHTML('beforeend', DspDir.addressRowHtml({ text: '', label: 'Home' }, box.children.length));
+        bindCustomerRowActs();
+        bindAddressAutocomplete(document.getElementById('dsp-sheet'));
+      };
+      bindCustomerRowActs();
+      bindAddressAutocomplete(wrap);
+      bindMeetPinSync();
     }
-    function fillPinFromPhone(kind) {
+    function bindMeetPinSync() {
+      const pinEl = document.getElementById('sheet-meet-pin');
+      if (!pinEl || pinEl._bound) return;
+      pinEl._bound = true;
+      pinEl.addEventListener('input', () => {
+        const pin = DspMap.parsePin(pinEl.value || '');
+        if (!pin) return;
+        const latEl = document.getElementById('sheet-meet-lat');
+        const lngEl = document.getElementById('sheet-meet-lng');
+        if (latEl) latEl.value = String(pin.lat);
+        if (lngEl) lngEl.value = String(pin.lng);
+      });
+    }
+    function hideAddressSuggest(lookup) {
+      if (!lookup) return;
+      const list = lookup.querySelector('.dsp-addr-suggest');
+      const status = lookup.querySelector('.dsp-addr-status');
+      if (list) { list.hidden = true; list.innerHTML = ''; }
+      if (status) { status.hidden = true; status.textContent = ''; }
+    }
+    function bindAddressAutocomplete(wrap) {
+      if (!wrap) return;
+      wrap.querySelectorAll('.dsp-addr-lookup input').forEach(input => {
+        if (input._addrBound) return;
+        input._addrBound = true;
+        const lookup = input.closest('.dsp-addr-lookup');
+        input.addEventListener('input', () => {
+          input._addrSeq = (input._addrSeq || 0) + 1;
+          const seq = input._addrSeq;
+          clearTimeout(input._addrTimer);
+          const query = String(input.value || '').trim();
+          if (query.length < 3) { hideAddressSuggest(lookup); return; }
+          input._addrTimer = setTimeout(() => {
+            if (seq !== input._addrSeq) return;
+            runAddressSuggest(input, lookup, seq);
+          }, 300);
+        });
+        input.addEventListener('keydown', e => {
+          if (e.key === 'Escape') hideAddressSuggest(lookup);
+        });
+        input.addEventListener('blur', () => {
+          setTimeout(() => {
+            if (!lookup) return;
+            if (lookup.contains(document.activeElement)) return;
+            if (lookup._picking) return;
+            hideAddressSuggest(lookup);
+          }, 180);
+        });
+      });
+    }
+    async function runAddressSuggest(input, lookup, seq) {
+      if (!input || !lookup || !window.DspMap || !DspMap.searchPlaces) return;
+      const status = lookup.querySelector('.dsp-addr-status');
+      const list = lookup.querySelector('.dsp-addr-suggest');
+      const query = String(input.value || '').trim();
+      if (query.length < 3) { hideAddressSuggest(lookup); return; }
+      if (status) { status.hidden = false; status.textContent = 'Searching…'; }
+      let found;
+      try { found = await DspMap.searchPlaces(query); }
+      catch (e) { found = { results: [], status: 'offline' }; }
+      if (seq !== input._addrSeq) return;
+      if (String(input.value || '').trim() !== query) return;
+      const results = (found && found.results) || [];
+      if (!results.length) {
+        if (list) { list.hidden = true; list.innerHTML = ''; }
+        if (status) {
+          status.hidden = false;
+          status.textContent = DspMap.placeSearchStatus(found && found.status);
+        }
+        return;
+      }
+      if (status) { status.hidden = true; status.textContent = ''; }
+      if (!list) return;
+      list.hidden = false;
+      list.innerHTML = DspDir.placeResultsHtml(results);
+      list.querySelectorAll('[data-place-hit]').forEach(btn => {
+        const pick = e => {
+          if (e) { e.preventDefault(); e.stopPropagation(); }
+          if (lookup._picking) return;
+          lookup._picking = true;
+          applyAddressHit(input, lookup, results[Number(btn.dataset.placeHit)]);
+          setTimeout(() => { lookup._picking = false; }, 250);
+        };
+        btn.addEventListener('pointerdown', pick);
+        btn.addEventListener('mousedown', e => { e.preventDefault(); });
+        btn.addEventListener('click', pick);
+      });
+    }
+    function applyAddressHit(input, lookup, hit) {
+      if (!input || !hit) return;
+      input._addrSeq = (input._addrSeq || 0) + 1;
+      clearTimeout(input._addrTimer);
+      if (hit.address) input.value = hit.address;
+      const meet = input.id === 'sheet-meet-address';
+      if (meet) {
+        const nameEl = document.getElementById('sheet-meet-name');
+        if (nameEl && !String(nameEl.value || '').trim() && DspMap.isBusinessPlaceName && DspMap.isBusinessPlaceName(hit)) {
+          nameEl.value = hit.name;
+        }
+        const latEl = document.getElementById('sheet-meet-lat');
+        const lngEl = document.getElementById('sheet-meet-lng');
+        const pinEl = document.getElementById('sheet-meet-pin');
+        if (latEl) latEl.value = String(hit.lat);
+        if (lngEl) lngEl.value = String(hit.lng);
+        if (pinEl) pinEl.value = hit.lat + ', ' + hit.lng;
+        const kind = document.getElementById('sheet-pin-kind');
+        if (kind) kind.querySelectorAll('[data-pin]').forEach(btn => btn.classList.toggle('on', btn.dataset.pin === 'exact'));
+      } else {
+        const row = input.closest('.dsp-addr-row');
+        const pin = row && row.querySelector('.sheet-addr-pin');
+        if (pin) pin.value = hit.lat + ', ' + hit.lng;
+      }
+      hideAddressSuggest(lookup);
+    }
+    function bindCustomerRowActs() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      wrap.querySelectorAll('.sheet-phone-remove').forEach(btn => {
+        btn.onclick = () => {
+          const row = btn.closest('.dsp-phone-row');
+          const box = document.getElementById('sheet-phones');
+          if (!row || !box) return;
+          if (box.children.length <= 1) {
+            const num = row.querySelector('.sheet-phone-num');
+            if (num) num.value = '';
+            return;
+          }
+          row.remove();
+        };
+      });
+      wrap.querySelectorAll('.sheet-addr-remove').forEach(btn => {
+        btn.onclick = () => {
+          const row = btn.closest('.dsp-addr-row');
+          const box = document.getElementById('sheet-addresses');
+          if (!row || !box) return;
+          if (box.children.length <= 1) {
+            const text = row.querySelector('.sheet-addr-text');
+            const pin = row.querySelector('.sheet-addr-pin');
+            if (text) text.value = '';
+            if (pin) pin.value = '';
+            return;
+          }
+          row.remove();
+        };
+      });
+      wrap.querySelectorAll('.sheet-addr-here').forEach(btn => {
+        btn.onclick = () => fillPinFromPhone('customer', btn.closest('.dsp-addr-row'));
+      });
+    }
+    function fillPinFromPhone(kind, addrRow) {
       if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
       navigator.geolocation.getCurrentPosition(pos => {
         const lat = pos.coords.latitude;
@@ -1259,11 +1475,94 @@ const DspUI = {
           if (pinEl) pinEl.value = lat + ', ' + lng;
           dspToast('Pin filled. Save to keep it on this meet spot.');
         } else {
-          const pinEl = document.getElementById('sheet-pin');
+          const pinEl = (addrRow && addrRow.querySelector('.sheet-addr-pin')) || document.getElementById('sheet-pin');
           if (pinEl) pinEl.value = lat + ', ' + lng;
           dspToast('Pin filled. Save to keep it on this customer card.');
         }
       }, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+    }
+    function insertComposerText(insert) {
+      const value = String(insert || '');
+      text.value = value;
+      text.focus();
+      text.setSelectionRange(value.length, value.length);
+      paintSuggest();
+      pause();
+      growComposer();
+    }
+    function openPickCustomerSheet() {
+      closeSheet();
+      pause();
+      state.pickQuery = '';
+      state.sheet = { kind: 'pick' };
+      document.body.insertAdjacentHTML('beforeend', DspDir.pickCustomerSheetHtml(state));
+      bindPickSheet();
+    }
+    function bindPickSheet() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      const search = document.getElementById('dsp-pick-q');
+      if (search) {
+        search.addEventListener('input', () => {
+          state.pickQuery = search.value;
+          const list = document.getElementById('dsp-pick-list');
+          if (!list) return;
+          const fresh = document.createElement('div');
+          fresh.innerHTML = DspDir.pickCustomerSheetHtml(state);
+          const next = fresh.querySelector('#dsp-pick-list');
+          if (next) list.innerHTML = next.innerHTML;
+          bindPickRows();
+        });
+        search.focus();
+      }
+      bindPickRows();
+    }
+    function bindPickRows() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      wrap.querySelectorAll('.dsp-pick-choice').forEach(btn => {
+        btn.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSheet();
+          insertComposerText(String(btn.dataset.insert || '').replace(/\u000a/g, '\n'));
+        };
+      });
+      wrap.querySelectorAll('.dsp-pick-main').forEach(btn => {
+        btn.onclick = e => {
+          e.preventDefault();
+          const row = btn.closest('.dsp-pick-row');
+          if (row && row.dataset.needsChoice === '1') return;
+          const card = state.customers.find(c => c.id === btn.dataset.pickId);
+          if (!card) return;
+          closeSheet();
+          insertComposerText(DspContacts.defaultCustomerInsert(card, state.meets));
+        };
+      });
+    }
+    function openContactSheet(custId) {
+      const card = state.customers.find(c => c.id === custId);
+      if (!card) return;
+      closeSheet();
+      pause();
+      state.sheet = { kind: 'contact', customerId: custId };
+      document.body.insertAdjacentHTML('beforeend', DspDir.contactSheetHtml(card, state.meets));
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      const edit = document.getElementById('dsp-contact-edit');
+      if (edit) edit.onclick = () => openCustomerSheet(card);
     }
     function bindPanel() {
       const panel = root.querySelector('#dsp-panel');
@@ -1426,7 +1725,8 @@ const DspUI = {
       feed.innerHTML = sections.map(([band, title, id, empty]) => {
         const items = ordered.filter(p => L.bandOf(p) === band);
         if (!items.length && !empty) return '';
-        return `<h2 class="dsp-sec" id="${id}">${title}${items.length ? ' <span class="dsp-count">' + items.length + '</span>' : ''}</h2>` + (items.length ? items.map(cardHtml).join('') : empty);
+        const count = band === 'active' ? items.filter(p => !L.isNote(p)).length : items.length;
+        return `<h2 class="dsp-sec" id="${id}">${title}${count ? ' <span class="dsp-count">' + count + '</span>' : ''}</h2>` + (items.length ? items.map(cardHtml).join('') : empty);
       }).join('');
       feed.dataset.ids = ordered.map(p => p.id).join(',');
       if (state.editingId) {
@@ -1492,6 +1792,7 @@ const DspUI = {
         let next = Object.assign({}, post, { text: ta ? ta.value : post.text, updated_at: now });
         if (next.done_via === 'reopened') next.done_via = '';
         next = L.applyText(next, todayIso());
+        if (L.isNote(post)) { next.is_note = true; next.kind = 'note'; next = L.applyText(next, todayIso()); }
         state.editingId = null;
         state.paused = false;
         state.frozenIds = null;
@@ -1531,6 +1832,12 @@ const DspUI = {
       catch (e) { dspToast('Select the text and copy it.'); }
     }
     feed.addEventListener('click', e => {
+      const link = e.target.closest('.dsp-cust-link');
+      if (link && feed.contains(link)) {
+        e.preventDefault();
+        openContactSheet(link.dataset.cust);
+        return;
+      }
       const btn = e.target.closest('button');
       if (!btn || !feed.contains(btn)) return;
       const card = btn.closest('[data-id]');
@@ -1566,7 +1873,13 @@ const DspUI = {
     });
     root.querySelector('#dsp-plus').onclick = () => { state.composeOpen = !state.composeOpen; paintFlags(); };
     root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); };
+    root.querySelector('#dsp-pick').onclick = () => { openPickCustomerSheet(); };
     root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
+    root.querySelector('#dsp-note').onclick = () => {
+      state.composeNote = !state.composeNote;
+      paintParkChip();
+      paintFlags();
+    };
     root.querySelector('#dsp-paste').onclick = async () => {
       try {
         const clip = await navigator.clipboard.readText();
@@ -1679,6 +1992,8 @@ const DspUI = {
         first_manual: state.composeFirst,
         scheduled_for: state.composePark || '',
         schedule_manual: !!state.composePark,
+        kind: state.composeNote ? 'note' : '',
+        is_note: !!state.composeNote,
       });
       post = L.applyText(post, partsNow(now).iso);
       state.paused = false;
@@ -1689,6 +2004,7 @@ const DspUI = {
         text.value = '';
         state.composeFirst = false;
         state.composePark = '';
+        state.composeNote = false;
         state.parkOpen = false;
         state.composeOpen = false;
         paintFlags();
