@@ -1278,23 +1278,66 @@
     });
     return preview;
   }
+  function rebuildDupIndex(byId) {
+    const index = emptyDupIndex();
+    Object.keys(byId || {}).forEach(id => indexDupCard(index, byId[id]));
+    return index;
+  }
+  function findApplyMatch(incoming, index, byId) {
+    const card = coerceCustomer(incoming);
+    const dup = findDuplicateIndexed(card, index);
+    if (dup && dup.customer) return dup;
+    const keys = (card.addresses || []).map(addressKey).filter(Boolean);
+    if (!keys.length) return null;
+    const name = normText(card.name);
+    let best = null;
+    Object.keys(byId || {}).forEach(id => {
+      const existing = byId[id];
+      const their = (existing.addresses || []).map(addressKey).filter(Boolean);
+      if (!keys.some(k => their.indexOf(k) >= 0)) return;
+      const theirName = normText(existing.name);
+      if (name && theirName && name !== theirName) return;
+      best = { customer: existing, reasons: ['same address'], score: 1 };
+    });
+    return best;
+  }
   function applyImport(preview, existingList) {
     const byId = {};
-    (existingList || []).map(coerceCustomer).forEach(c => { if (c.id) byId[c.id] = c; });
+    (existingList || []).map(coerceCustomer).forEach(c => {
+      if (!c.id) c.id = newId();
+      byId[c.id] = c;
+    });
     const created = [];
+    let index = rebuildDupIndex(byId);
+    function keepMerged(base, incoming) {
+      const merged = mergeCustomers(base, incoming);
+      merged.id = base.id;
+      merged.created_at = base.created_at;
+      byId[merged.id] = merged;
+      index = rebuildDupIndex(byId);
+      return merged;
+    }
     (preview || []).forEach(row => {
-      if (!row || row.action === 'skip') return;
+      if (!row || row.action === 'skip' || row.committed) return;
+      const incoming = coerceCustomer(row.incoming);
       if (row.action === 'merge' && row.match && row.match.id && byId[row.match.id]) {
-        const merged = mergeCustomers(byId[row.match.id], row.incoming);
-        merged.id = row.match.id;
-        merged.created_at = byId[row.match.id].created_at;
-        byId[row.match.id] = merged;
-      } else {
-        const card = coerceCustomer(row.incoming);
-        card.id = card.id || newId();
-        created.push(card);
-        byId[card.id] = card;
+        keepMerged(byId[row.match.id], incoming);
+        return;
       }
+      if (incoming.id && byId[incoming.id]) {
+        keepMerged(byId[incoming.id], incoming);
+        return;
+      }
+      const match = findApplyMatch(incoming, index, byId);
+      if (match && match.customer && match.customer.id && byId[match.customer.id]) {
+        keepMerged(byId[match.customer.id], incoming);
+        return;
+      }
+      const card = incoming;
+      card.id = card.id || newId();
+      created.push(card);
+      byId[card.id] = card;
+      indexDupCard(index, card);
     });
     return { customers: Object.keys(byId).map(id => byId[id]), created: created };
   }

@@ -356,6 +356,7 @@ const DspUI = {
       meetQuery: '',
       sheet: null,
       importPreview: [],
+      importing: false,
       driverFix: null,
       etas: {},
       mapNearest: false,
@@ -1740,7 +1741,11 @@ const DspUI = {
       const importBtn = panel.querySelector('#dsp-cust-import');
       if (importBtn) importBtn.onclick = () => { state.tab = 'import'; paintTabs(); };
       const importBack = panel.querySelector('#dsp-import-back');
-      if (importBack) importBack.onclick = () => { state.tab = 'customers'; paintTabs(); };
+      if (importBack) importBack.onclick = () => {
+        if (state.importing) return;
+        state.tab = 'customers';
+        paintTabs();
+      };
       const vcfAll = panel.querySelector('#dsp-cust-vcf-all');
       if (vcfAll) vcfAll.onclick = () => DspDir.shareFile('depot-customers.vcf', DspContacts.customersToVcf(state.customers), 'text/vcard');
       const csvAll = panel.querySelector('#dsp-cust-csv-all');
@@ -1776,6 +1781,7 @@ const DspUI = {
       });
       const file = panel.querySelector('#dsp-import-file');
       if (file) file.onchange = async () => {
+        if (state.importing) return;
         const picked = file.files && file.files[0];
         if (!picked) return;
         const text = await picked.text();
@@ -1785,6 +1791,7 @@ const DspUI = {
       };
       panel.querySelectorAll('[data-imp]').forEach(row => {
         row.querySelectorAll('[data-imp-act]').forEach(btn => btn.onclick = () => {
+          if (state.importing) return;
           const item = state.importPreview[Number(row.dataset.imp)];
           if (!item) return;
           if (btn.dataset.impAct === 'merge' && !item.match) return;
@@ -1821,45 +1828,64 @@ const DspUI = {
       bindMapStopActs();
       const clearImport = panel.querySelector('#dsp-import-clear');
       if (clearImport) clearImport.onclick = () => {
+        if (state.importing) return;
         state.importPreview = [];
         paintPanel();
       };
       const apply = panel.querySelector('#dsp-import-apply');
-      if (apply) apply.onclick = async () => {
-        if (apply.disabled) return;
-        apply.disabled = true;
-        const preview = state.importPreview || [];
-        const result = DspContacts.applyImport(preview, state.customers);
-        const next = result.customers.map(c => {
-          if (!c.created_at) c.created_at = new Date().toISOString();
-          c.updated_at = new Date().toISOString();
-          return DspContacts.coerceCustomer(c);
-        });
-        const touched = new Set();
-        preview.forEach(row => {
-          if (!row || row.action === 'skip') return;
-          if (row.action === 'merge' && row.match && row.match.id) touched.add(row.match.id);
-        });
-        (result.created || []).forEach(card => { if (card && card.id) touched.add(card.id); });
-        try {
-          const saving = next.filter(card => touched.has(card.id));
-          rememberCache();
-          for (let i = 0; i < saving.length; i += 8) {
-            await Promise.all(saving.slice(i, i + 8).map(card => queueOrSave('customer', card, null, { quiet: true })));
-          }
-          state.customers = next;
-          rememberCache();
-          paintSyncChip();
-          state.importPreview = [];
-          state.custQuery = '';
-          dspToast('Contacts saved');
-          state.tab = 'customers';
-          paintTabs();
-        } catch (e) {
-          apply.disabled = false;
-          dspToast('Could not save the import.');
+      if (apply) apply.onclick = () => { runContactImport(); };
+    }
+    async function runContactImport() {
+      if (state.importing) return;
+      const preview = (state.importPreview || []).map(row => Object.assign({}, row));
+      if (!preview.length) return;
+      const ready = preview.filter(row => row && row.action !== 'skip');
+      if (!ready.length) return;
+      state.importing = true;
+      state.importPreview = preview.map(row => Object.assign({}, row, { committed: true }));
+      paintPanel();
+      const previous = state.customers;
+      const result = DspContacts.applyImport(preview, state.customers);
+      const next = result.customers.map(c => {
+        if (!c.created_at) c.created_at = new Date().toISOString();
+        c.updated_at = new Date().toISOString();
+        return DspContacts.coerceCustomer(c);
+      });
+      const touched = new Set();
+      preview.forEach(row => {
+        if (!row || row.action === 'skip') return;
+        if (row.action === 'merge' && row.match && row.match.id) touched.add(row.match.id);
+      });
+      (result.created || []).forEach(card => { if (card && card.id) touched.add(card.id); });
+      next.forEach(card => {
+        if (!card || !card.id) return;
+        const before = previous.find(c => c.id === card.id);
+        if (!before) touched.add(card.id);
+        else if (JSON.stringify(before) !== JSON.stringify(card)) touched.add(card.id);
+      });
+      state.customers = next;
+      rememberCache();
+      try {
+        const saving = next.filter(card => touched.has(card.id));
+        for (let i = 0; i < saving.length; i += 8) {
+          await Promise.all(saving.slice(i, i + 8).map(card => queueOrSave('customer', card, null, { quiet: true })));
         }
-      };
+        rememberCache();
+        paintSyncChip();
+        state.importPreview = [];
+        state.importing = false;
+        state.custQuery = '';
+        dspToast('Contacts saved');
+        state.tab = 'customers';
+        paintTabs();
+      } catch (e) {
+        state.customers = previous;
+        state.importPreview = preview;
+        state.importing = false;
+        rememberCache();
+        paintPanel();
+        dspToast('Could not save the import.');
+      }
     }
     function bindMapStopActs() {
       const panel = root.querySelector('#dsp-panel');
@@ -2114,6 +2140,7 @@ const DspUI = {
       if (exp) exp.onclick = () => DspDir.shareFile('google-contacts.csv', DspContacts.customersToGoogleCsv(state.customers), 'text/csv');
       const file = document.getElementById('dsp-google-file');
       if (file) file.onchange = async () => {
+        if (state.importing) return;
         const picked = file.files && file.files[0];
         if (!picked) return;
         const raw = await picked.text();
@@ -2205,8 +2232,10 @@ const DspUI = {
       const over = overlayQueued(mapped, state.customers, state.meets);
       mapped = over.posts;
       mapped = keepLocalPosts(mapped);
-      state.customers = over.customers;
-      state.meets = over.meets;
+      if (!state.importing) {
+        state.customers = over.customers;
+        state.meets = over.meets;
+      }
       const surfaced = mapped.filter(p => {
         const old = remote.find(r => String(r.id || '') === p.id);
         return old && old.status === 'scheduled' && p.status !== 'scheduled';
@@ -2215,8 +2244,10 @@ const DspUI = {
         try {
           const dir = await api.pullDirectory();
           if (dir && !state.destroyed) {
-            state.customers = (dir.customers || []).map(DspContacts.coerceCustomer);
-            state.meets = (dir.meets || []).map(DspContacts.coerceMeet);
+            if (!state.importing) {
+              state.customers = (dir.customers || []).map(DspContacts.coerceCustomer);
+              state.meets = (dir.meets || []).map(DspContacts.coerceMeet);
+            }
             if (state.driverFix) refreshEtas();
           }
         } catch (e) { /* keep the cards already on screen */ }
@@ -2250,6 +2281,7 @@ const DspUI = {
       const typingDir = active && active.closest && active.closest('#dsp-panel, #dsp-sheet');
       if (state.tab === 'feed') renderFeed({ force: true });
       else if (!typingDir && !sheetLocked() && state.tab === 'map') paintMapPanel();
+      else if (state.importing && state.tab === 'import') paintPanel();
       else if (!typingDir && !sheetLocked()) paintTabs();
       paintPocket();
       for (const p of surfaced) {

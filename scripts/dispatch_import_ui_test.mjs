@@ -56,6 +56,66 @@ await page.waitForSelector('#dsp-cust-import');
 await page.click('#dsp-cust-import');
 await page.waitForSelector('#dsp-import-file');
 
+const racePath = path.join(ROOT, 'scripts', '_import_race.vcf');
+const raceCards = [];
+for (let i = 1; i <= 8; i++) {
+  raceCards.push('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Race ' + i + '\r\nTEL;TYPE=CELL:30655520' + String(10 + i) + '\r\nADR:;;' + i + ' Race St;;;;\r\nEND:VCARD\r\n');
+}
+fs.writeFileSync(racePath, raceCards.join(''));
+await page.evaluate(() => { window.__store.saveDelayMs = 400; });
+const raceInput = await page.$('#dsp-import-file');
+await raceInput.uploadFile(racePath);
+await page.waitForSelector('#dsp-import-apply');
+await page.click('#dsp-import-apply');
+await page.waitForSelector('#dsp-import-status', { timeout: 5000 });
+await page.evaluate(async () => {
+  if (window._dspHandle && window._dspHandle.pull) await window._dspHandle.pull();
+});
+const inFlight = await page.evaluate(() => {
+  const apply = document.getElementById('dsp-import-apply');
+  const clear = document.getElementById('dsp-import-clear');
+  const status = document.getElementById('dsp-import-status');
+  return {
+    importing: !!(window._dspHandle && window._dspHandle.getState && window._dspHandle.getState().importing),
+    applyDisabled: !!(apply && apply.disabled),
+    applyLabel: apply ? apply.textContent.trim() : '',
+    clearDisabled: !!(clear && clear.disabled),
+    status: status ? status.textContent.trim() : '',
+    preview: ((window._dspHandle && window._dspHandle.getState && window._dspHandle.getState().importPreview) || []).length,
+  };
+});
+if (!inFlight.importing || !inFlight.applyDisabled || inFlight.applyLabel !== 'Importing…' || !inFlight.clearDisabled || inFlight.status !== 'Saving contacts…' || inFlight.preview !== 8) {
+  fail('pull re-render keeps import locked', JSON.stringify(inFlight));
+} else ok('Background pull re-render keeps Import all disabled while contacts are saving');
+await page.evaluate(() => {
+  const apply = document.getElementById('dsp-import-apply');
+  if (apply) apply.click();
+  const clear = document.getElementById('dsp-import-clear');
+  if (clear) clear.click();
+});
+await page.waitForSelector('.dsp-cust', { timeout: 15000 });
+await page.waitForFunction(() => [...document.querySelectorAll('.dsp-cust h2')].filter(el => /^Race /.test(el.textContent)).length === 8, { timeout: 15000 });
+const raceSaved = await page.evaluate(() => {
+  const rows = (window.__store.settings || []).filter(r => String(r.key || '').indexOf('dsp:cust:') === 0);
+  const cards = rows.map(r => { try { return JSON.parse(r.value); } catch (e) { return null; } }).filter(Boolean);
+  const race = cards.filter(c => /^Race /.test(c.name || ''));
+  const names = [...document.querySelectorAll('.dsp-cust h2')].map(el => el.textContent).filter(n => /^Race /.test(n));
+  return { rows: race.length, unique: new Set(race.map(c => c.name)).size, names: names.length, importing: !!(window._dspHandle && window._dspHandle.getState().importing) };
+});
+if (raceSaved.rows !== 8 || raceSaved.unique !== 8 || raceSaved.names !== 8 || raceSaved.importing) fail('second import tap duplicated contacts', JSON.stringify(raceSaved));
+else ok('Re-tapping Import all during a pull re-render does not save a second batch');
+fs.unlinkSync(racePath);
+await page.evaluate(() => { window.__store.saveDelayMs = 0; });
+
+await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
+await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
+await page.click('button[data-h="#/dispatch"]');
+await page.waitForSelector('#dsp-tabs');
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-import');
+await page.click('#dsp-cust-import');
+await page.waitForSelector('#dsp-import-file');
+
 const vcfPath = path.join(ROOT, 'scripts', '_import_500.vcf');
 const cards = [];
 for (let i = 500; i >= 1; i--) {
