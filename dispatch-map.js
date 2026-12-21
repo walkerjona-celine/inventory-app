@@ -53,6 +53,16 @@
     const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
   }
+  function acceptLiveFix(prev, next, prevAt, now, opts) {
+    if (!next || next.lat == null || next.lng == null) return false;
+    if (!prev || !prevAt) return true;
+    const minMs = (opts && opts.minMs) || 12000;
+    const minM = (opts && opts.minMeters) || 50;
+    const dt = Number(now) - Number(prevAt);
+    const meters = (haversineKm(prev, next) || 0) * 1000;
+    if (dt < minMs && meters <= minM) return false;
+    return true;
+  }
   function fallbackEta(from, to) {
     const km = haversineKm(from, to);
     if (km == null) return null;
@@ -212,7 +222,7 @@
 
   const api = {
     URBAN_KMH, ETA_TEMPLATES,
-    parsePin, mapsLinkIn, phonesInText, haversineKm, fallbackEta, etaLabel, osrmEta,
+    parsePin, mapsLinkIn, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
     googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
     isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,

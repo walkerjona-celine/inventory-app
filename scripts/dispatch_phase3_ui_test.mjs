@@ -121,20 +121,38 @@ await post('Riley at Saskatoon Inn');
 await post('Drop 52.1200, -106.6500 call 306-555-0101');
 await post('Maya 1 box');
 
-const feedTools = await page.evaluate(() => {
+await page.evaluate(() => {
   const sam = [...document.querySelectorAll('#dsp-feed article')].find(el => /Sam Lee 2 boxes/.test((el.querySelector('.dsp-text') || {}).textContent || ''));
-  const drop = [...document.querySelectorAll('#dsp-feed article')].find(el => /52\.1200/.test((el.querySelector('.dsp-text') || {}).textContent || ''));
+  sam.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet');
+const feedTools = await page.evaluate(() => {
+  const sheet = document.getElementById('dsp-sheet');
   return {
-    google: !!(sam && [...sam.querySelectorAll('a')].some(a => /Google Maps/.test(a.textContent) && /google\.com\/maps/.test(a.href))),
-    apple: !!(sam && [...sam.querySelectorAll('a')].some(a => /Apple Maps/.test(a.textContent) && /maps\.apple\.com/.test(a.href))),
-    call: !!(sam && [...sam.querySelectorAll('a')].some(a => a.textContent.trim() === 'Call' && /^tel:/.test(a.getAttribute('href') || ''))),
-    text: !!(sam && [...sam.querySelectorAll('a')].some(a => a.textContent.trim() === 'Text' && /^sms:/.test(a.getAttribute('href') || ''))),
-    five: !!(sam && [...sam.querySelectorAll('a')].some(a => a.textContent.trim() === '5 mins away' && /body=/.test(a.getAttribute('href') || ''))),
-    save: !!(drop && [...drop.querySelectorAll('button')].some(b => /Save pin to Customer|Save pin to Meet Spot/.test(b.textContent))),
+    google: !!(sheet && [...sheet.querySelectorAll('a')].some(a => /Google Maps/.test(a.textContent) && /google\.com\/maps/.test(a.href))),
+    apple: !!(sheet && [...sheet.querySelectorAll('a')].some(a => /Apple Maps/.test(a.textContent) && /maps\.apple\.com/.test(a.href))),
+    call: !!(sheet && [...sheet.querySelectorAll('a')].some(a => a.textContent.trim() === 'Call' && /^tel:/.test(a.getAttribute('href') || ''))),
+    text: !!(sheet && [...sheet.querySelectorAll('a')].some(a => a.textContent.trim() === 'Text' && /^sms:/.test(a.getAttribute('href') || ''))),
+    five: !!(sheet && [...sheet.querySelectorAll('a')].some(a => a.textContent.trim() === '5 mins away' && /body=/.test(a.getAttribute('href') || ''))),
+    faceMaps: [...document.querySelectorAll('#dsp-feed article a')].some(a => /Google Maps/.test(a.textContent)),
   };
 });
-if (!feedTools.google || !feedTools.apple || !feedTools.call || !feedTools.text || !feedTools.five || !feedTools.save) fail('feed road tools', JSON.stringify(feedTools));
-else ok('Feed cards offer Maps, Call, Text, ETA chips, and Save pin');
+if (!feedTools.google || !feedTools.apple || !feedTools.call || !feedTools.text || !feedTools.five || feedTools.faceMaps) fail('feed road tools', JSON.stringify(feedTools));
+else ok('More sheet offers Maps, Call, Text, and ETA chips');
+await page.click('#sheet-close');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+await page.evaluate(() => {
+  const drop = [...document.querySelectorAll('#dsp-feed article')].find(el => /52\.1200/.test((el.querySelector('.dsp-text') || {}).textContent || ''));
+  drop.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet');
+const savePinFace = await page.evaluate(() => {
+  const sheet = document.getElementById('dsp-sheet');
+  return !!(sheet && [...sheet.querySelectorAll('button')].some(b => /Save pin to Customer|Save pin to Meet Spot/.test(b.textContent)));
+});
+if (!savePinFace) fail('save pin in more sheet');
+else ok('More sheet offers Save pin when the post has a pin');
+await page.click('#sheet-close');
 
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
 await page.waitForSelector('#dsp-map');
@@ -194,7 +212,11 @@ await page.evaluate(() => {
 await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /52\.1200/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  const btn = [...el.querySelectorAll('button')].find(b => /Save pin to Meet Spot/.test(b.textContent));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet');
+await page.evaluate(() => {
+  const btn = [...document.querySelectorAll('#dsp-sheet button')].find(b => /Save pin to Meet Spot/.test(b.textContent));
   if (btn) btn.click();
 });
 await delay(80);

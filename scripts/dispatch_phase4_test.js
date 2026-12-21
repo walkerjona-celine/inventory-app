@@ -51,15 +51,23 @@ eq('claim badge', S.claimLabel('Lee'), 'Claimed · Lee');
 eq('unclaimed pin stays steel blue', S.claimColor(''), '#4F8AC9');
 ok('two drivers get distinct pin colors', S.claimColor('Lee') !== S.claimColor('Habeeb'));
 
-eq('light default map style', S.defaultMapStyle(false), 'clean');
+eq('light default map style', S.defaultMapStyle(false), 'classic');
 eq('dark default map style', S.defaultMapStyle(true), 'dark');
 eq('unsaved style follows night mode', S.resolveMapStyle(true), 'dark');
 S.saveMapStyle('satellite');
 eq('manual map style is remembered', S.resolveMapStyle(true), 'satellite');
-ok('clean road uses carto voyager', /voyager/.test(S.mapStyle('clean').url));
-ok('dark road uses carto dark', /dark_all/.test(S.mapStyle('dark').url));
-ok('satellite uses esri imagery', /World_Imagery/.test(S.mapStyle('satellite').url));
-ok('classic street uses osm', /openstreetmap/.test(S.mapStyle('classic').url));
+ok('classic street uses osm', /tile\.openstreetmap\.org/.test(S.mapStyle('classic').url));
+ok('dark road uses osm tiles', /tile\.openstreetmap\.org/.test(S.mapStyle('dark').url) && S.mapStyle('dark').darkTiles);
+ok('satellite uses esri imagery', /World_Imagery/.test(S.mapStyle('satellite').url) && /\{z\}\/\{y\}\/\{x\}/.test(S.mapStyle('satellite').url));
+ok('clean terrain uses opentopo', /opentopomap/.test(S.mapStyle('terrain').url));
+ok('no carto tile urls remain', Object.keys(S.MAP_STYLES).every(id => !/cartocdn/.test(S.MAP_STYLES[id].url)));
+S.saveMapStyle('classic');
+localStorage.setItem('depot.mapStyle', 'clean');
+eq('saved clean falls back to classic in light mode', S.resolveMapStyle(false), 'classic');
+eq('saved clean falls back to dark in dark mode', S.resolveMapStyle(true), 'dark');
+ok('clean style lookup uses classic osm', /openstreetmap/.test(S.mapStyle('clean').url));
+ok('gps throttle ignores tiny moves', M.acceptLiveFix({ lat: 52.1332, lng: -106.67 }, { lat: 52.13321, lng: -106.67001 }, 1000, 2000) === false);
+ok('gps throttle accepts a 50m move', M.acceptLiveFix({ lat: 52.1332, lng: -106.67 }, { lat: 52.1342, lng: -106.67 }, 1000, 2000) === true);
 
 const prev = [{ id: 'a', text: 'Sam', status: 'open', updated_at: '1' }];
 const edited = S.detectAlerts(prev, [{ id: 'a', text: 'Sam edited', status: 'open', updated_at: '2' }]);
