@@ -268,7 +268,9 @@ else ok('resume returns the stop');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
-  el.querySelector('button[data-act="close"]').click();
+  el.querySelector('button[data-act="status"]').click();
+  const opt = [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid');
+  if (opt) opt.click();
 });
 await delay(50);
 const delivered = await page.evaluate(() => {

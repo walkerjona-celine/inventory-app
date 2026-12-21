@@ -535,6 +535,17 @@
     </div>`;
   }
 
+  function undoSheetHtml() {
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Send back to Active">
+        ${sheetTop('Send back to Active')}
+        <p class="dsp-undo-copy">Are you sure you want to send this post back to Active?</p>
+        <button type="button" class="big" id="undo-confirm">Send to Active</button>
+        <button type="button" class="big alt" id="undo-cancel">Cancel</button>
+      </div>
+    </div>`;
+  }
+
   function postActionsSheetHtml(post, opts) {
     const o = opts || {};
     const band = o.band || 'active';
@@ -542,6 +553,8 @@
     const rows = [];
     if (post && (post.is_note || post.kind === 'note')) {
       rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
+      rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="insert-above">Insert post above</button>`);
+      rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="insert-below">Insert post below</button>`);
       rows.push(`<button type="button" class="chip dsp-sheet-act danger" data-act="del">Delete</button>`);
       return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Post actions">
@@ -553,6 +566,8 @@
     }
     if (o.stopTools) rows.push(o.stopTools);
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
+    rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="insert-above">Insert post above</button>`);
+    rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="insert-below">Insert post below</button>`);
     if (band !== 'done') {
       if (band === 'circle') rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="resume">Resume</button>`);
       else rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="circle">No Answer</button>`);
@@ -864,7 +879,7 @@
 
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
-    customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
+    customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
     postTextHtml, addressRowsPreview, addrLinkHtml,
   };
