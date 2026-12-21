@@ -106,6 +106,39 @@
     }
     return '';
   }
+  const MAP_TOWNS = [
+    'saskatoon', 'martensville', 'warman', 'osler', 'dalmeny', 'langham', 'clavet',
+    'regina', 'prince albert', 'moose jaw', 'north battleford', 'yorkton', 'swift current',
+  ];
+  function hasCityOrProvince(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return false;
+    if (/\b(?:SK|Sask(?:atchewan)?)\b/i.test(raw)) return true;
+    const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+    if (parts.length >= 2 && /[A-Za-z]{3,}/.test(parts[parts.length - 1])) return true;
+    const n = C && C.normText ? C.normText(raw) : raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    return MAP_TOWNS.some(town => (' ' + n + ' ').indexOf(' ' + town + ' ') >= 0);
+  }
+  function mapsQueryAddress(text) {
+    const t = String(text || '').trim();
+    if (!t) return '';
+    if (hasCityOrProvince(t)) return t;
+    return t + ', Saskatoon, SK';
+  }
+  function looksLikeStreetAddress(line) {
+    const t = String(line || '').trim();
+    if (!t) return false;
+    if (/^\$/.test(t)) return false;
+    if (/^\d+(?:\.\d+)?\s*(?:co|r|cf|boxes?|cartons?|pcs?)?$/i.test(t)) return false;
+    if (C && C.phoneKey && C.phoneKey(t) && C.digits(t).length >= 7 && !/[A-Za-z]/.test(t)) return false;
+    return /^\d+[A-Za-z]?\s+[A-Za-z0-9.'\-]+(?:\s+[A-Za-z0-9.'\-]+){0,6}\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Blvd|Boulevard|Way|Cres|Crescent|Pl|Place|Ct|Court|Lane|Ln|Terr|Terrace|Hwy|Highway|Cir|Circle|Trail|Tr|Gate|Bay|Close|Grove|Park|Row|Sq|Square)\.?(?:\s+(?:[NSEW]|West|East|North|South))?\.?(?:\s*,.*)?$/i.test(t);
+  }
+  function streetAddressInLine(line) {
+    const raw = String(line || '');
+    const re = /\b\d+[A-Za-z]?\s+[A-Za-z0-9.'\-]+(?:\s+[A-Za-z0-9.'\-]+){0,6}\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Blvd|Boulevard|Way|Cres|Crescent|Pl|Place|Ct|Court|Lane|Ln|Terr|Terrace|Hwy|Highway|Cir|Circle|Trail|Tr|Gate|Bay|Close|Grove|Park|Row|Sq|Square)\.?(?:\s+(?:[NSEW]|West|East|North|South))?\.?(?:\s*,\s*[A-Za-z][A-Za-z .'-]*)?/ig;
+    const m = re.exec(raw);
+    return m ? m[0].trim() : '';
+  }
   function appleNavUrl(stop) {
     if (stop && stop.lat != null && stop.lng != null) {
       return 'https://maps.apple.com/?daddr=' + stop.lat + ',' + stop.lng + '&dirflg=d';
@@ -500,6 +533,7 @@
     URBAN_KMH, ETA_TEMPLATES,
     parsePin, mapsLinkIn, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
     googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
+    hasCityOrProvince, mapsQueryAddress, looksLikeStreetAddress, streetAddressInLine,
     isNotePost, isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,
     PLACE_LAT, PLACE_LON, PLACE_VIEWBOX, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,

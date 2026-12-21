@@ -20,17 +20,47 @@
     }).filter(Boolean);
     return rows.join(' · ');
   }
+  function navStopFromAddress(addr) {
+    if (!addr) return null;
+    const text = (addr.text || (C.addressPlaceLine ? C.addressPlaceLine(addr) : '') || '').trim();
+    if (addr.lat != null && addr.lng != null) return { lat: addr.lat, lng: addr.lng, address: text };
+    if (text) return { address: M.mapsQueryAddress ? M.mapsQueryAddress(text) : text };
+    return null;
+  }
+  function navStopFromMeet(meet) {
+    if (!meet) return null;
+    const m = C.coerceMeet ? C.coerceMeet(meet) : meet;
+    if (m.lat != null && m.lng != null) return { lat: m.lat, lng: m.lng, address: m.address || '' };
+    if (m.address) return { address: M.mapsQueryAddress ? M.mapsQueryAddress(m.address) : m.address };
+    return null;
+  }
+  function addrLinkHtml(label, stop) {
+    const text = String(label || '');
+    if (!text) return '';
+    const href = M && M.googleNavUrl ? M.googleNavUrl(stop) : '';
+    if (!href) return esc(text);
+    return `<a class="dsp-addr-link" href="${esc(href)}" target="_blank" rel="noopener">${esc(text)}</a>`;
+  }
   function addressRowsPreview(card) {
     return (card.addresses || []).map(addr => {
       const place = C.addressPlaceLine ? C.addressPlaceLine(addr) : ((addr && addr.text) || '');
       if (!place) return '';
-      return `<p>${esc((addr.label || 'Home') + ' · ' + place)}</p>`;
+      return `<p>${esc(addr.label || 'Home')} · ${addrLinkHtml(place, navStopFromAddress(addr))}</p>`;
     }).join('');
   }
   function meetPlaceLine(meet) {
     if (meet.address) return meet.address;
     if (meet.lat != null && meet.lng != null) return meet.lat + ', ' + meet.lng;
     return 'No pin or address yet';
+  }
+  function usualMeetPreviewHtml(card, meets) {
+    const usual = C.usualMeetFor(card, meets);
+    const fallback = card.usual_meet_id || card.usual_meet || '';
+    if (!usual && !fallback) return '';
+    const name = usual ? usual.name : fallback;
+    const stop = usual && C.meetHasPlace(usual) ? navStopFromMeet(usual) : null;
+    const shown = stop ? addrLinkHtml(name, stop) : esc(name);
+    return `<p class="muted">Usual Meet Spot ${shown}</p>`;
   }
   function phoneLine(card) {
     return (card.phones || []).map(p => {
@@ -42,7 +72,6 @@
 
   function customerCardHtml(card, meets) {
     const miss = C.customerMissing(card);
-    const usual = C.usualMeetFor(card, meets);
     const pin = (card.addresses || []).find(a => a && a.lat != null && a.lng != null);
     return `<article class="card dsp-cust" data-cust="${esc(card.id)}">
       <h2>${esc(card.name || 'Customer')}</h2>
@@ -52,7 +81,7 @@
       ${addressRowsPreview(card) || '<p>No delivery address yet</p>'}
       ${pin ? `<p class="muted">Pin ${esc(pin.lat)}, ${esc(pin.lng)}</p>` : ''}
       ${card.referred_by ? `<p class="muted">Referred by ${esc(card.referred_by)}</p>` : ''}
-      ${usual || card.usual_meet_id || card.usual_meet ? `<p class="muted">Usual Meet Spot ${esc(usual ? usual.name : (card.usual_meet_id || card.usual_meet))}</p>` : ''}
+      ${usualMeetPreviewHtml(card, meets)}
       ${card.notes ? `<p class="dsp-note">${esc(card.notes)}</p>` : ''}
       ${miss.length ? `<p class="dsp-miss">Missing ${esc(miss.join(', '))}</p>` : ''}
       <div class="dsp-dir-actions">
@@ -85,10 +114,14 @@
 
   function meetCardHtml(meet) {
     const kind = meetHasPlaceSafe(meet) ? (meet.pin_exact ? 'Exact pin' : 'Nearby / approximate') : 'Pin needed';
+    const place = meetPlaceLine(meet);
+    const placeHtml = place === 'No pin or address yet'
+      ? `<p class="muted">${esc(place)}</p>`
+      : `<p>${addrLinkHtml(place, navStopFromMeet(meet))}</p>`;
     return `<article class="card dsp-meet" data-meet="${esc(meet.id)}">
       <h2>${esc(meet.name || 'Meet spot')}</h2>
       ${(meet.aliases || []).length ? `<p class="muted">Also ${esc(meet.aliases.join(', '))}</p>` : ''}
-      <p>${esc(meetPlaceLine(meet))}</p>
+      ${placeHtml}
       <p class="dsp-pin-kind">${esc(kind)}</p>
       ${meet.lat != null && meet.lng != null ? `<p class="muted">Pin ${esc(meet.lat)}, ${esc(meet.lng)}</p>` : ''}
       ${meet.notes ? `<p class="dsp-note">${esc(meet.notes)}</p>` : ''}
@@ -576,23 +609,176 @@
     }).join('');
     const addrs = (c.addresses || []).map(addr => {
       const place = C.addressPlaceLine(addr);
+      const shown = place ? addrLinkHtml(place, navStopFromAddress(addr)) : '';
       return `<div class="dsp-contact-addr">
-        <p>${esc((addr.label || 'Home') + (place ? ' · ' + place : ''))}</p>
+        <p>${esc(addr.label || 'Home')}${shown ? ' · ' + shown : ''}</p>
         <div class="dsp-road">${contactMapsButtons(addr)}</div>
       </div>`;
     }).join('');
+    const usualStop = usual && C.meetHasPlace(usual) ? navStopFromMeet(usual) : null;
+    const usualName = usual ? (usualStop ? addrLinkHtml(usual.name, usualStop) : esc(usual.name)) : '';
+    const usualAddr = usual && usual.address
+      ? ' · ' + (usualStop ? addrLinkHtml(usual.address, usualStop) : esc(usual.address))
+      : '';
     return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Customer contact">
         ${sheetTop(c.name || 'Customer')}
         ${c.company ? `<p class="muted">${esc(c.company)}</p>` : ''}
         ${phones || '<p class="muted">No phone yet</p>'}
         ${addrs || '<p class="muted">No delivery address yet</p>'}
-        ${usual ? `<p>Usual Meet Spot · ${esc(usual.name)}${usual.address ? ' · ' + esc(usual.address) : ''}</p>` : ''}
+        ${usual ? `<p>Usual Meet Spot · ${usualName}${usualAddr}</p>` : ''}
         ${c.notes ? `<p class="dsp-note">${esc(c.notes)}</p>` : ''}
         <button type="button" class="big" id="dsp-contact-edit">Edit / Add Address</button>
         <button type="button" class="big alt" id="sheet-cancel">Close</button>
       </div>
     </div>`;
+  }
+
+  function matchedFeedCustomer(post, customers) {
+    const text = String((post && post.text) || '');
+    const first = text.split('\n')[0].trim();
+    const byFirst = (customers || []).find(c => C.normText(c.name) === C.normText(first));
+    if (byFirst) return byFirst;
+    const resolved = C.resolvePostCustomer(text, customers);
+    return resolved && resolved.saved ? resolved.customer : null;
+  }
+  function isPlainFeedLine(line, customerName) {
+    const t = String(line || '').trim();
+    if (!t) return true;
+    if (/^\$\s*\d/.test(t) || /^\$/.test(t)) return true;
+    if (/^\d+(?:\.\d+)?\s*(?:co|r|cf|boxes?|cartons?|pcs?)?$/i.test(t)) return true;
+    if (C.phoneKey(t) && C.digits(t).length >= 7 && !/[A-Za-z]/.test(t)) return true;
+    if (customerName && C.normText(t) === C.normText(customerName)) return true;
+    return false;
+  }
+  function indexOfPhrase(hay, phrase) {
+    const h = String(hay || '').toLowerCase();
+    const p = String(phrase || '').toLowerCase();
+    if (!p) return -1;
+    let from = 0;
+    while (from <= h.length) {
+      const i = h.indexOf(p, from);
+      if (i < 0) return -1;
+      const before = i === 0 || !/[a-z0-9]/i.test(hay.charAt(i - 1));
+      const after = i + p.length === hay.length || !/[a-z0-9]/i.test(hay.charAt(i + p.length));
+      if (before && after) return i;
+      from = i + 1;
+    }
+    return -1;
+  }
+  function addressTextsMatch(line, saved) {
+    const a = C.normText(line);
+    const b = C.normText(saved);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (a.indexOf(b) === 0 || b.indexOf(a) === 0) return true;
+    return false;
+  }
+  function meetHitInLine(line, meets) {
+    const raw = String(line || '');
+    let best = null;
+    (meets || []).forEach(item => {
+      const meet = C.coerceMeet(item);
+      C.uniq([meet.name].concat(meet.aliases || [])).forEach(label => {
+        const idx = indexOfPhrase(raw, label);
+        if (idx < 0) return;
+        if (!best || label.length > best.label.length) best = { meet: meet, label: raw.slice(idx, idx + label.length), start: idx, end: idx + label.length };
+      });
+    });
+    return best;
+  }
+  function meetForAddressLine(line, meets) {
+    let hit = null;
+    (meets || []).forEach(item => {
+      if (hit) return;
+      const meet = C.coerceMeet(item);
+      if (meet.address && addressTextsMatch(line, meet.address)) hit = meet;
+    });
+    return hit;
+  }
+  function savedAddressForLine(line, customer) {
+    if (!customer) return null;
+    const list = C.savedAddresses ? C.savedAddresses(customer) : (customer.addresses || []);
+    return list.find(addr => addressTextsMatch(line, C.addressPlaceLine(addr) || addr.text || '')) || null;
+  }
+  function navStopForFeedLine(line, customer, meets) {
+    const meetName = meetHitInLine(line, meets);
+    if (meetName && C.meetHasPlace(meetName.meet)) return { stop: navStopFromMeet(meetName.meet), hit: meetName };
+    const meetAddr = meetForAddressLine(line, meets);
+    if (meetAddr && C.meetHasPlace(meetAddr)) {
+      const label = String(line || '').trim();
+      return { stop: navStopFromMeet(meetAddr), hit: { start: String(line).indexOf(label), end: String(line).indexOf(label) + label.length, label: label } };
+    }
+    const saved = savedAddressForLine(String(line || '').trim(), customer);
+    if (saved) {
+      const label = String(line || '').trim();
+      const start = String(line).indexOf(label);
+      return { stop: navStopFromAddress(saved), hit: { start: start, end: start + label.length, label: label } };
+    }
+    const street = (M.looksLikeStreetAddress && M.looksLikeStreetAddress(line))
+      ? String(line || '').trim()
+      : ((M.streetAddressInLine && M.streetAddressInLine(line)) || '');
+    if (street) {
+      const start = String(line).toLowerCase().indexOf(street.toLowerCase());
+      const savedStreet = savedAddressForLine(street, customer);
+      const meetStreet = meetForAddressLine(street, meets);
+      const stop = savedStreet ? navStopFromAddress(savedStreet)
+        : (meetStreet ? navStopFromMeet(meetStreet) : { address: M.mapsQueryAddress(street) });
+      return { stop: stop, hit: { start: start < 0 ? 0 : start, end: (start < 0 ? 0 : start) + street.length, label: street } };
+    }
+    return null;
+  }
+  function feedLineHtml(line, ctx) {
+    const raw = String(line || '');
+    const ranges = [];
+    if (ctx.isFirst && ctx.linkName) {
+      const idx = raw.toLowerCase().indexOf(ctx.linkName.toLowerCase());
+      if (idx >= 0) {
+        ranges.push({
+          start: idx,
+          end: idx + ctx.linkName.length,
+          html: `<a href="#" class="dsp-cust-link" data-cust="${esc(ctx.customerId)}">${esc(raw.slice(idx, idx + ctx.linkName.length))}</a>`,
+        });
+      }
+    }
+    if (!isPlainFeedLine(raw, ctx.linkName || (ctx.customer && ctx.customer.name) || '')) {
+      const nav = navStopForFeedLine(raw, ctx.customer, ctx.meets);
+      if (nav && nav.hit && nav.stop) {
+        const overlap = ranges.some(r => nav.hit.start < r.end && nav.hit.end > r.start);
+        if (!overlap) {
+          ranges.push({
+            start: nav.hit.start,
+            end: nav.hit.end,
+            html: addrLinkHtml(raw.slice(nav.hit.start, nav.hit.end), nav.stop),
+          });
+        }
+      }
+    }
+    ranges.sort((a, b) => a.start - b.start);
+    let out = '';
+    let cursor = 0;
+    ranges.forEach(range => {
+      if (range.start < cursor) return;
+      out += esc(raw.slice(cursor, range.start)) + range.html;
+      cursor = range.end;
+    });
+    out += esc(raw.slice(cursor));
+    return out;
+  }
+  function postTextHtml(post, customers, meets) {
+    const raw = String((post && post.text) || '');
+    const customer = matchedFeedCustomer(post, customers);
+    const lines = raw.split('\n');
+    const linkName = customer && customer.name ? customer.name : '';
+    const first = lines[0] || '';
+    const nameOnFirst = !!(linkName && first.toLowerCase().indexOf(linkName.toLowerCase()) >= 0);
+    return lines.map((line, i) => feedLineHtml(line, {
+      customer: customer,
+      meets: meets || [],
+      isFirst: i === 0,
+      linkName: nameOnFirst ? linkName : '',
+      customerId: customer && customer.id,
+    })).join('\n');
   }
 
   async function shareFile(filename, text, mime) {
@@ -620,5 +806,7 @@
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, contactSheetHtml, shareFile,
+    postTextHtml, addressRowsPreview, addrLinkHtml,
   };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
