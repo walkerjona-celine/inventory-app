@@ -224,7 +224,21 @@ function dspCoerce(p) {
   b.by_id = p.by_id || '';
   b.done_via = p.done_via || '';
   b.surfaced_on = p.surfaced_on || '';
+  b.claimed_by = p.claimed_by || '';
+  b.claimed_by_id = p.claimed_by_id || '';
   return b;
+}
+function dspOnline() {
+  if (typeof window !== 'undefined' && window.__dspForceOffline) return false;
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+function dspCacheWrite(posts, customers, meets) {
+  if (!window.DspSync) return;
+  const bag = {};
+  if (posts) bag.posts = posts;
+  if (customers) bag.customers = customers;
+  if (meets) bag.meets = meets;
+  DspSync.writeCache(bag);
 }
 async function dspLoad() {
   const rows = await q(sb.from('app_settings').select('key,value').like('key', 'dsp:%').limit(5000));
@@ -340,28 +354,43 @@ const DspUI = {
       mapFuture: false,
       leaflet: null,
       leafletMarkers: [],
+      liveEtas: false,
+      liveWatch: null,
+      mapStyle: window.DspSync ? DspSync.resolveMapStyle(document.body.classList.contains('night')) : 'clean',
+      mapStyleManual: !!(window.DspSync && DspSync.savedMapStyle()),
+      composeOpen: false,
+      alerts: {},
+      localTouch: {},
+      syncing: false,
+      offline: !dspOnline(),
+      alertsMuted: window.DspSync ? DspSync.alertsMuted() : false,
+      primed: false,
+      jumpWatch: null,
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
       <div class="dsp-head" id="dsp-head">
-        <div class="dsp-pocket" id="dsp-pocket"></div>
-        <button type="button" class="dsp-jump" id="dsp-jump">Open stops</button>
+        <button type="button" class="dsp-cash-strip" id="dsp-pocket"></button>
+        <span class="dsp-sync-chip" id="dsp-sync-chip" hidden></span>
       </div>
-      <p class="dsp-hint">Paste anything. Finished posts stay up top. Open posts stay down here and sort by priority. Sorting pauses while you type.</p>
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
       <div id="dsp-feed"></div>
+      <button type="button" class="dsp-jump" id="dsp-jump" hidden>↓ Open</button>
       </div>
       <div id="dsp-panel" hidden></div>
       <div class="dsp-compose" id="dsp-compose">
         <div id="dsp-suggest-wrap"></div>
-        <textarea id="dsp-text" rows="3" placeholder="Paste or type anything" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
-        <div class="dsp-compose-flags">
+        <div class="dsp-compose-flags" id="dsp-compose-drawer" hidden>
           <button type="button" class="chip" id="dsp-first">New Customer</button>
           <button type="button" class="chip" id="dsp-park">Future Post</button>
           <button type="button" class="chip" id="dsp-paste">Paste</button>
         </div>
         <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
-        <button type="button" class="dsp-post" id="dsp-post">Post</button>
+        <div class="dsp-compose-row">
+          <button type="button" class="dsp-plus" id="dsp-plus" aria-label="More composer tools">+</button>
+          <textarea id="dsp-text" rows="1" placeholder="Paste or type..." autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
+          <button type="button" class="dsp-post" id="dsp-post">Post</button>
+        </div>
       </div>`;
     let topClock = document.getElementById('dsp-topclock');
     if (!topClock) {
@@ -372,6 +401,7 @@ const DspUI = {
       const header = document.getElementById('top');
       if (header) header.appendChild(topClock);
     }
+    document.body.classList.add('dsp-feed');
     const feed = root.querySelector('#dsp-feed');
     const text = root.querySelector('#dsp-text');
 
@@ -383,11 +413,13 @@ const DspUI = {
       const head = root.querySelector('.dsp-head');
       const tabs = root.querySelector('#dsp-tabs-wrap');
       const offset = top ? top.offsetHeight : 0;
-      if (tabs) tabs.style.top = offset + 'px';
-      if (top && head) head.style.top = (offset + (tabs ? tabs.offsetHeight : 0)) + 'px';
+      if (tabs && getComputedStyle(tabs).position === 'sticky') tabs.style.top = offset + 'px';
+      else if (tabs) tabs.style.top = '';
+      if (top && head && getComputedStyle(head).position === 'sticky') head.style.top = (offset + (tabs ? tabs.offsetHeight : 0)) + 'px';
     }
     function paintNight() {
       state.night = document.body.classList.contains('night');
+      if (!state.mapStyleManual && window.DspSync) state.mapStyle = DspSync.defaultMapStyle(state.night);
     }
     function paintSuggest() {
       const wrap = root.querySelector('#dsp-suggest-wrap');
@@ -410,13 +442,130 @@ const DspUI = {
       const tally = L.pocketToday(posts || state.posts, todayIso(), state.timeZone);
       const el = root.querySelector('#dsp-pocket');
       if (!el) return;
-      el.innerHTML = `<div><span>Pocket</span><strong>${dspMoney(tally.pocket)}</strong></div>
-        <div><span>E-transfer</span><strong>${dspMoney(tally.etransfer)}</strong></div>
-        <p class="dsp-pocket-sub">Cash ${dspMoney(tally.cash)} − expenses ${dspMoney(tally.expense)}</p>`;
+      el.innerHTML = `<span>Pocket ${dspMoney(tally.pocket)} · E-tr ${dspMoney(tally.etransfer)}</span><span class="dsp-cash-more">Details</span>`;
+    }
+    function paintSyncChip() {
+      const chip = root.querySelector('#dsp-sync-chip');
+      if (!chip || !window.DspSync) return;
+      const queued = DspSync.queueCount();
+      const offline = !dspOnline();
+      state.offline = offline;
+      const label = DspSync.statusLabel({ offline: offline, queued: queued, syncing: state.syncing });
+      chip.hidden = !label;
+      chip.textContent = label;
     }
     function paintFlags() {
-      root.querySelector('#dsp-first').classList.toggle('on', state.composeFirst);
-      root.querySelector('#dsp-park').classList.toggle('on', state.parkOpen || !!state.composePark);
+      const first = root.querySelector('#dsp-first');
+      const park = root.querySelector('#dsp-park');
+      if (first) first.classList.toggle('on', state.composeFirst);
+      if (park) park.classList.toggle('on', state.parkOpen || !!state.composePark);
+      const drawer = root.querySelector('#dsp-compose-drawer');
+      if (drawer) drawer.hidden = !state.composeOpen;
+      const plus = root.querySelector('#dsp-plus');
+      if (plus) plus.classList.toggle('on', state.composeOpen);
+    }
+    function syncComposePad() {
+      const wrap = root.querySelector('#dsp-feed-wrap');
+      const compose = root.querySelector('#dsp-compose');
+      if (!wrap || !compose || compose.hidden) return;
+      wrap.style.paddingBottom = Math.max(62, compose.offsetHeight + 8) + 'px';
+    }
+    function growComposer() {
+      if (!text) return;
+      const writing = document.activeElement === text || !!String(text.value || '').trim();
+      const compose = root.querySelector('#dsp-compose');
+      if (compose) compose.classList.toggle('dsp-compose-writing', writing);
+      if (!writing) {
+        text.rows = 1;
+        text.style.height = '44px';
+        syncComposePad();
+        return;
+      }
+      text.rows = 4;
+      text.style.height = 'auto';
+      text.style.height = Math.min(Math.max(text.scrollHeight, 112), 160) + 'px';
+      syncComposePad();
+    }
+    function shrinkComposer() {
+      state.composeOpen = false;
+      paintFlags();
+      if (text) {
+        text.rows = 1;
+        text.style.height = '44px';
+      }
+      const compose = root.querySelector('#dsp-compose');
+      if (compose) compose.classList.remove('dsp-compose-writing');
+      syncComposePad();
+    }
+    function paintJump() {
+      const jump = root.querySelector('#dsp-jump');
+      const open = document.getElementById('dsp-active');
+      const scroller = feed;
+      if (!jump || !scroller) return;
+      if (!open || state.tab !== 'feed') { jump.hidden = true; return; }
+      const box = scroller.getBoundingClientRect();
+      const target = open.getBoundingClientRect();
+      jump.hidden = target.top <= box.bottom - 24 && target.bottom >= box.top + 8;
+    }
+    function touchLocal(id, updatedAt) {
+      if (!id) return;
+      state.localTouch[id] = updatedAt || true;
+    }
+    function recentLocalIds(mapped) {
+      const skip = new Set();
+      Object.keys(state.localTouch).forEach(id => {
+        const local = state.posts.find(p => p.id === id);
+        const remote = (mapped || []).find(p => p.id === id);
+        if (!remote) { skip.add(id); return; }
+        if (local && String(local.updated_at || '') === String(remote.updated_at || '')) skip.add(id);
+        else delete state.localTouch[id];
+      });
+      return skip;
+    }
+    function rememberCache() {
+      dspCacheWrite(state.posts, state.customers, state.meets);
+    }
+    async function queueOrSave(kind, payload, idKey) {
+      rememberCache();
+      paintSyncChip();
+      if (!state.storageOk) return;
+      const run = async () => {
+        if (kind === 'post') await api.persist(payload);
+        else if (kind === 'post-del') await api.remove(idKey);
+        else if (kind === 'customer') await api.saveCustomer(payload);
+        else if (kind === 'customer-del') await api.removeCustomer(idKey);
+        else if (kind === 'meet') await api.saveMeet(payload);
+        else if (kind === 'meet-del') await api.removeMeet(idKey);
+      };
+      try {
+        if (!dspOnline()) throw new Error('offline');
+        await run();
+      } catch (e) {
+        if (window.DspSync) DspSync.enqueue({ kind: kind, payload: payload, idKey: idKey || (payload && payload.id) || '' });
+        paintSyncChip();
+      }
+    }
+    async function flushQueue() {
+      if (!window.DspSync || !state.storageOk || state.syncing) return;
+      const rows = DspSync.readQueue();
+      if (!rows.length) { paintSyncChip(); return; }
+      if (!dspOnline()) { paintSyncChip(); return; }
+      state.syncing = true;
+      paintSyncChip();
+      const left = [];
+      for (const row of rows) {
+        try {
+          if (row.kind === 'post') await api.persist(row.payload);
+          else if (row.kind === 'post-del') await api.remove(row.idKey);
+          else if (row.kind === 'customer') await api.saveCustomer(row.payload);
+          else if (row.kind === 'customer-del') await api.removeCustomer(row.idKey);
+          else if (row.kind === 'meet') await api.saveMeet(row.payload);
+          else if (row.kind === 'meet-del') await api.removeMeet(row.idKey);
+        } catch (e) { left.push(row); }
+      }
+      DspSync.writeQueue(left);
+      state.syncing = false;
+      paintSyncChip();
     }
     function parkChipLabel(iso) {
       if (!iso) return '';
@@ -506,6 +655,10 @@ const DspUI = {
       const flags = [];
       if (post.first_time) flags.push('<span class="dsp-badge new">New Customer</span>');
       if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
+      if (post.claimed_by && window.DspSync) flags.push(`<span class="dsp-badge claim">${dspEsc(DspSync.claimLabel(post.claimed_by))}</span>`);
+      const alert = state.alerts[post.id];
+      if (alert === 'updated') flags.push('<span class="dsp-badge alert">Updated</span>');
+      if (alert === 'cancelled') flags.push('<span class="dsp-badge alert">Cancelled</span>');
       let banner = '';
       if (band === 'circle') banner = `<p class="dsp-banner-line">${dspEsc(circleLine(post))}</p>`;
       if (band === 'scheduled') banner = `<p class="dsp-banner-line">Future Post · ${dspEsc(L.dayLabel(post.scheduled_for, todayIso()))}</p>`;
@@ -524,7 +677,7 @@ const DspUI = {
            ${band !== 'done' ? DspDir.savePinHtml(post, state.customers, state.meets) : ''}
            <p class="dsp-meta">${dspEsc(post.by || '')}${post.by && when ? ' · ' : ''}${dspEsc(when)}</p>
            ${actionsHtml(post, band)}`;
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}${alert ? ' dsp-alert' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
         ${banner}
         <div class="dsp-card-top">${flags.join('')}<span class="dsp-when">${dspEsc(when)}</span></div>
         ${body}
@@ -543,16 +696,19 @@ const DspUI = {
       if (band === 'done') {
         return `<div class="dsp-actions">${copy}<button type="button" data-act="reopen">Reopen</button>${edit}</div>`;
       }
+      const mine = (state.meId && post.claimed_by_id === state.meId) || (state.me && post.claimed_by === state.me);
+      const claim = `<button type="button" data-act="claim" class="${post.claimed_by ? 'on' : ''}">${mine ? 'Unclaim' : 'Claim'}</button>`;
       if (band === 'circle') {
-        return `<div class="dsp-actions"><button type="button" class="go-resume" data-act="resume">Resume</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${copy}${edit}</div>`;
+        return `<div class="dsp-actions"><button type="button" class="go-resume" data-act="resume">Resume</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${claim}${copy}${edit}</div>`;
       }
       if (band === 'scheduled') {
-        return `<div class="dsp-actions"><button type="button" data-act="unpark">Today's queue</button><button type="button" data-act="park">Change Future Post</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${copy}${edit}</div>`;
+        return `<div class="dsp-actions"><button type="button" data-act="unpark">Today's queue</button><button type="button" data-act="park">Change Future Post</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${claim}${copy}${edit}</div>`;
       }
       return `<div class="dsp-actions">
         <button type="button" data-act="first" class="${post.first_time ? 'on' : ''}">New Customer</button>
         <button type="button" data-act="progress" class="${post.status === 'progress' ? 'on' : ''}">In progress</button>
         <button type="button" data-act="park">Future Post</button>
+        ${claim}
         <button type="button" class="go-circle" data-act="circle">No answer</button>
         <button type="button" class="go-done" data-act="delivered">Delivered</button>
         ${copy}${edit}
@@ -577,8 +733,39 @@ const DspUI = {
       const topLimit = (head ? head.getBoundingClientRect().bottom : 0) + 8;
       const bottomLimit = (compose ? compose.getBoundingClientRect().top : window.innerHeight) - 8;
       const r = el.getBoundingClientRect();
-      if (r.bottom > bottomLimit) window.scrollBy(0, r.bottom - bottomLimit);
-      else if (r.top < topLimit) window.scrollBy(0, r.top - topLimit);
+      if (r.bottom > bottomLimit) feed.scrollTop += r.bottom - bottomLimit;
+      else if (r.top < topLimit) feed.scrollTop += r.top - topLimit;
+    }
+    function overlayQueued(posts, customers, meets) {
+      if (!window.DspSync) return { posts: posts, customers: customers, meets: meets };
+      let nextPosts = (posts || []).slice();
+      let nextCust = (customers || []).slice();
+      let nextMeets = (meets || []).slice();
+      DspSync.readQueue().forEach(row => {
+        if (row.kind === 'post' && row.payload) {
+          const rec = dspCoerce(row.payload);
+          const i = nextPosts.findIndex(p => p.id === rec.id);
+          if (i >= 0) nextPosts[i] = rec;
+          else nextPosts.push(rec);
+        } else if (row.kind === 'post-del') {
+          nextPosts = nextPosts.filter(p => p.id !== row.idKey);
+        } else if (row.kind === 'customer' && row.payload) {
+          const rec = DspContacts.coerceCustomer(row.payload);
+          const i = nextCust.findIndex(c => c.id === rec.id);
+          if (i >= 0) nextCust[i] = rec;
+          else nextCust.push(rec);
+        } else if (row.kind === 'customer-del') {
+          nextCust = nextCust.filter(c => c.id !== row.idKey);
+        } else if (row.kind === 'meet' && row.payload) {
+          const rec = DspContacts.coerceMeet(row.payload);
+          const i = nextMeets.findIndex(m => m.id === rec.id);
+          if (i >= 0) nextMeets[i] = rec;
+          else nextMeets.push(rec);
+        } else if (row.kind === 'meet-del') {
+          nextMeets = nextMeets.filter(m => m.id !== row.idKey);
+        }
+      });
+      return { posts: nextPosts, customers: nextCust, meets: nextMeets };
     }
     function paintTabs() {
       const wrap = root.querySelector('#dsp-tabs-wrap');
@@ -591,8 +778,10 @@ const DspUI = {
       if (panel) panel.hidden = onFeed;
       if (compose) compose.hidden = !onFeed;
       document.body.classList.toggle('dsp-dir', !onFeed);
+      document.body.classList.toggle('dsp-feed', onFeed);
       if (!onFeed) paintPanel();
       stick();
+      paintJump();
     }
     function paintPanel() {
       const panel = root.querySelector('#dsp-panel');
@@ -625,9 +814,10 @@ const DspUI = {
       canvas.hidden = false;
       try {
         const map = window.L.map(canvas, { zoomControl: true, attributionControl: true });
-        const tiles = window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '&copy; OpenStreetMap',
+        const style = window.DspSync ? DspSync.mapStyle(state.mapStyle) : { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap', maxZoom: 19 };
+        const tiles = window.L.tileLayer(style.url, {
+          maxZoom: style.maxZoom || 19,
+          attribution: style.attribution || '',
         });
         tiles.on('tileerror', () => {
           canvas.classList.add('dsp-map-offline');
@@ -636,9 +826,17 @@ const DspUI = {
         tiles.addTo(map);
         const markers = [];
         stops.forEach(stop => {
-          const marker = window.L.marker([stop.lat, stop.lng]).addTo(map);
+          const color = window.DspSync ? DspSync.claimColor(stop.post && stop.post.claimed_by) : '#4F8AC9';
+          const icon = window.L.divIcon({
+            className: 'dsp-pin',
+            html: '<span class="dsp-pin-dot" style="background:' + color + '"></span>',
+            iconSize: [18, 18],
+            iconAnchor: [9, 9],
+          });
+          const marker = window.L.marker([stop.lat, stop.lng], { icon: icon }).addTo(map);
           const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
-          marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+          const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
+          marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
           markers.push(marker);
         });
         if (stops.length) {
@@ -673,15 +871,42 @@ const DspUI = {
       }
       state.etas = next;
     }
-    function locateDriver() {
+    function stopLiveEtas() {
+      state.liveEtas = false;
+      if (state.liveWatch != null && navigator.geolocation && navigator.geolocation.clearWatch) {
+        try { navigator.geolocation.clearWatch(state.liveWatch); } catch (e) { /* watch already gone */ }
+      }
+      state.liveWatch = null;
+      state.driverFix = null;
+      state.etas = {};
+    }
+    function startLiveEtas() {
       if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
-      navigator.geolocation.getCurrentPosition(async pos => {
+      state.liveEtas = true;
+      const onFix = pos => {
+        if (!state.liveEtas || state.destroyed || !pos || !pos.coords) return;
         state.driverFix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        await refreshEtas();
+        refreshEtas().then(() => {
+          if (state.tab === 'map') paintPanel();
+          else if (state.tab === 'feed') renderFeed({ force: true });
+        });
+      };
+      navigator.geolocation.getCurrentPosition(onFix, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+      if (navigator.geolocation.watchPosition) {
+        try {
+          state.liveWatch = navigator.geolocation.watchPosition(onFix, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+        } catch (e) { /* one-shot still updates this phone */ }
+      }
+    }
+    function toggleLiveEtas() {
+      if (state.liveEtas) {
+        stopLiveEtas();
         if (state.tab === 'map') paintPanel();
         else if (state.tab === 'feed') renderFeed({ force: true });
-        dspToast('Drive times updated. Location stays on this phone only.');
-      }, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+        return;
+      }
+      startLiveEtas();
+      if (state.tab === 'map') paintPanel();
     }
     function closeSheet() {
       const old = document.getElementById('dsp-sheet');
@@ -747,7 +972,7 @@ const DspUI = {
       const idx = state.customers.findIndex(c => c.id === rec.id);
       if (idx >= 0) state.customers[idx] = rec;
       else state.customers.push(rec);
-      if (state.storageOk && api.saveCustomer) await api.saveCustomer(rec);
+      await queueOrSave('customer', rec);
       return rec;
     }
     async function persistMeet(meet) {
@@ -758,7 +983,7 @@ const DspUI = {
       const idx = state.meets.findIndex(m => m.id === rec.id);
       if (idx >= 0) state.meets[idx] = rec;
       else state.meets.push(rec);
-      if (state.storageOk && api.saveMeet) await api.saveMeet(rec);
+      await queueOrSave('meet', rec);
       return rec;
     }
     function bindSheet() {
@@ -855,7 +1080,7 @@ const DspUI = {
           if (btn.dataset.custAct === 'del') {
             if (!confirm('Delete this customer card?')) return;
             state.customers = state.customers.filter(c => c.id !== rec.id);
-            try { if (state.storageOk && api.removeCustomer) await api.removeCustomer(rec.id); dspToast('Deleted'); }
+            try { await queueOrSave('customer-del', null, rec.id); dspToast('Deleted'); }
             catch (e) { dspToast('Could not delete that customer.'); }
             paintPanel();
           }
@@ -869,7 +1094,7 @@ const DspUI = {
           if (btn.dataset.meetAct === 'del') {
             if (!confirm('Delete this meet spot?')) return;
             state.meets = state.meets.filter(m => m.id !== rec.id);
-            try { if (state.storageOk && api.removeMeet) await api.removeMeet(rec.id); dspToast('Deleted'); }
+            try { await queueOrSave('meet-del', null, rec.id); dspToast('Deleted'); }
             catch (e) { dspToast('Could not delete that meet spot.'); }
             paintPanel();
           }
@@ -893,8 +1118,15 @@ const DspUI = {
           paintPanel();
         });
       });
-      const locate = panel.querySelector('#dsp-locate');
-      if (locate) locate.onclick = () => locateDriver();
+      const live = panel.querySelector('#dsp-live-eta');
+      if (live) live.onclick = () => toggleLiveEtas();
+      const styleSel = panel.querySelector('#dsp-map-style');
+      if (styleSel) styleSel.onchange = () => {
+        if (window.DspSync) DspSync.saveMapStyle(styleSel.value);
+        state.mapStyle = styleSel.value;
+        state.mapStyleManual = true;
+        paintPanel();
+      };
       const nearest = panel.querySelector('#dsp-nearest');
       if (nearest) nearest.onclick = () => { state.mapNearest = !state.mapNearest; paintPanel(); };
       const future = panel.querySelector('#dsp-map-future');
@@ -903,10 +1135,14 @@ const DspUI = {
       if (multi) multi.onclick = () => {
         let stops = DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture }).filter(s => s.hasPin);
         if (state.mapNearest && state.driverFix) stops = DspMap.sortNearest(stops, state.driverFix);
+        const hint = DspMap.multiStopHint(stops);
+        if (hint) { dspToast(hint); return; }
         const url = DspMap.googleMultiStopUrl(stops);
-        if (!url) { dspToast('Pin at least one open stop first.'); return; }
+        if (!url) { dspToast('Pin at least two open stops to launch a multi-stop route.'); return; }
         window.open(url, '_blank', 'noopener');
       };
+      const googleBtn = panel.querySelector('#dsp-cust-google');
+      if (googleBtn) googleBtn.onclick = () => openGoogleSheet();
       panel.querySelectorAll('[data-map-act="add-pin"]').forEach(btn => btn.onclick = () => {
         const post = state.posts.find(p => p.id === btn.dataset.stop);
         if (!post) return;
@@ -925,9 +1161,7 @@ const DspUI = {
           return DspContacts.coerceCustomer(c);
         });
         try {
-          if (state.storageOk && api.saveCustomer) {
-            for (const card of next) await api.saveCustomer(card);
-          }
+          for (const card of next) await queueOrSave('customer', card);
           state.customers = next;
           state.importPreview = [];
           state.custQuery = '';
@@ -957,7 +1191,7 @@ const DspUI = {
       const now = partsNow();
       const frozen = opts.keepFrozen ? state.frozenIds : null;
       const ordered = L.orderPosts(state.posts, now, frozen);
-      const y = window.scrollY;
+      const y = feed.scrollTop;
       const sections = [
         ['done', 'Done', 'dsp-done', ''],
         ['scheduled', 'Future Post', 'dsp-scheduled', ''],
@@ -981,7 +1215,7 @@ const DspUI = {
           if (opts.focusEdit) ta.focus();
         }
       }
-      window.scrollTo(0, y);
+      feed.scrollTop = y;
       if (!state.didScroll) {
         state.didScroll = true;
         if (state.posts.length) {
@@ -990,23 +1224,20 @@ const DspUI = {
         }
       }
       stick();
+      paintJump();
     }
     async function commit(post) {
       const prev = state.posts.map(p => Object.assign({}, p));
       const idx = state.posts.findIndex(p => p.id === post.id);
       if (idx >= 0) state.posts[idx] = post;
       else state.posts.push(post);
+      touchLocal(post.id, post.updated_at);
       renderFeed({ force: true });
       paintPocket();
       reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
-      if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); return; }
-      try { await api.persist(post); }
-      catch (e) {
-        state.posts = prev;
-        renderFeed({ force: true });
-        paintPocket();
-        dspToast('Could not save that post.');
-      }
+      if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); rememberCache(); return; }
+      await queueOrSave('post', post);
+      if (!dspOnline() || (window.DspSync && DspSync.queueCount())) paintSyncChip();
     }
     async function onAct(id, act, extra) {
       const post = state.posts.find(p => p.id === id);
@@ -1043,14 +1274,16 @@ const DspUI = {
         renderFeed({ force: true });
         paintPocket();
         if (!state.storageOk) return;
-        try { await api.remove(id); dspToast('Deleted'); }
+        touchLocal(id, true);
+        try { await queueOrSave('post-del', null, id); dspToast('Deleted'); }
         catch (e) { state.posts = prev; renderFeed({ force: true }); dspToast('Could not delete that post.'); }
         return;
       }
       if (act === 'park') { openParkSheet(id); return; }
       const nowIso = nowDate().toISOString();
       let next = post;
-      if (act === 'park-day' || act === 'unpark') next = L.parkPost(post, act === 'unpark' ? '' : extra, todayIso(), nowIso);
+      if (act === 'claim') next = window.DspSync ? DspSync.applyClaim(post, state.me, state.meId, nowIso) : post;
+      else if (act === 'park-day' || act === 'unpark') next = L.parkPost(post, act === 'unpark' ? '' : extra, todayIso(), nowIso);
       else next = L.setStatus(post, act, nowIso);
       state.paused = false;
       state.frozenIds = null;
@@ -1099,12 +1332,22 @@ const DspUI = {
       onAct(card.dataset.id, 'park-day', e.target.value || '');
     });
 
-    text.addEventListener('focus', pause);
-    text.addEventListener('input', () => { pause(); paintSuggest(); });
-    text.addEventListener('blur', resumeSoon);
+    text.addEventListener('focus', () => { pause(); growComposer(); });
+    text.addEventListener('input', () => { pause(); paintSuggest(); growComposer(); });
+    text.addEventListener('blur', () => {
+      resumeSoon();
+      setTimeout(() => {
+        if (state.destroyed) return;
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#dsp-compose, #dsp-sheet')) return;
+        if (!String(text.value || '').trim()) shrinkComposer();
+        else growComposer();
+      }, 0);
+    });
     text.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); postNow(); }
     });
+    root.querySelector('#dsp-plus').onclick = () => { state.composeOpen = !state.composeOpen; paintFlags(); };
     root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); };
     root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
     root.querySelector('#dsp-paste').onclick = async () => {
@@ -1116,6 +1359,7 @@ const DspUI = {
         text.focus();
         pause();
         paintSuggest();
+        growComposer();
       } catch (e) { text.focus(); dspToast('Tap the box and paste.'); }
     };
     root.querySelector('#dsp-post').onclick = () => postNow();
@@ -1123,6 +1367,58 @@ const DspUI = {
       const el = document.getElementById('dsp-active');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
+    root.querySelector('#dsp-pocket').onclick = () => openCashSheet();
+    feed.addEventListener('scroll', paintJump);
+    function openCashSheet() {
+      closeSheet();
+      const tally = L.pocketToday(state.posts, todayIso(), state.timeZone);
+      state.sheet = { kind: 'cash' };
+      document.body.insertAdjacentHTML('beforeend', DspDir.cashSheetHtml(tally, state.alertsMuted));
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      const alerts = document.getElementById('dsp-alerts-toggle');
+      if (alerts) alerts.onclick = () => {
+        state.alertsMuted = window.DspSync ? DspSync.setAlertsMuted(!state.alertsMuted) : !state.alertsMuted;
+        alerts.textContent = state.alertsMuted ? 'Alerts: Muted' : 'Alerts: On';
+        alerts.classList.toggle('on', !state.alertsMuted);
+      };
+    }
+    function openGoogleSheet() {
+      closeSheet();
+      state.sheet = { kind: 'google' };
+      document.body.insertAdjacentHTML('beforeend', DspDir.googleSheetHtml(window.DspSync ? DspSync.googleClientId() : ''));
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      const exp = document.getElementById('dsp-google-export');
+      if (exp) exp.onclick = () => DspDir.shareFile('google-contacts.csv', DspContacts.customersToGoogleCsv(state.customers), 'text/csv');
+      const file = document.getElementById('dsp-google-file');
+      if (file) file.onchange = async () => {
+        const picked = file.files && file.files[0];
+        if (!picked) return;
+        const raw = await picked.text();
+        const incoming = DspContacts.parseContactFile(raw, picked.name);
+        state.importPreview = DspContacts.previewImport(incoming, state.customers);
+        closeSheet();
+        state.tab = 'import';
+        paintTabs();
+      };
+      const saveClient = document.getElementById('dsp-google-client-save');
+      if (saveClient) saveClient.onclick = () => {
+        const field = document.getElementById('dsp-google-client');
+        if (window.DspSync) DspSync.saveGoogleClientId(field ? field.value : '');
+        dspToast('Optional Client ID saved on this phone.');
+      };
+    }
     async function savePostPin(postId, btn) {
       const post = state.posts.find(p => p.id === postId);
       const pin = post && DspMap.parsePin(post.text);
@@ -1173,19 +1469,29 @@ const DspUI = {
         state.composeFirst = false;
         state.composePark = '';
         state.parkOpen = false;
+        state.composeOpen = false;
         paintFlags();
         paintParkChip();
         paintSuggest();
+        shrinkComposer();
+        if (text) text.blur();
       } finally { state.saving = false; }
     }
 
     async function pull() {
-      if (!api.pull || state.destroyed) return;
+      if (state.destroyed) return;
+      await flushQueue();
+      if (!api.pull) { paintSyncChip(); return; }
       let remote;
-      try { remote = await api.pull(); } catch (e) { return; }
+      try { remote = await api.pull(); } catch (e) { state.offline = true; paintSyncChip(); return; }
       if (state.destroyed || !remote) return;
+      state.offline = !dspOnline();
       const today = todayIso();
-      const mapped = remote.map(p => L.resyncForToday(dspCoerce(p), today));
+      let mapped = remote.map(p => L.resyncForToday(dspCoerce(p), today));
+      const over = overlayQueued(mapped, state.customers, state.meets);
+      mapped = over.posts;
+      state.customers = over.customers;
+      state.meets = over.meets;
       const surfaced = mapped.filter(p => {
         const old = remote.find(r => String(r.id || '') === p.id);
         return old && old.status === 'scheduled' && p.status !== 'scheduled';
@@ -1200,6 +1506,25 @@ const DspUI = {
           }
         } catch (e) { /* keep the cards already on screen */ }
       }
+      if (state.primed && window.DspSync) {
+        const found = DspSync.detectAlerts(state.posts, mapped, { skipIds: recentLocalIds(mapped) });
+        if (found.length) {
+          found.forEach(item => { state.alerts[item.id] = item.kind; });
+          found.filter(item => item.kind === 'cancelled').forEach(item => {
+            if (!mapped.some(p => p.id === item.id)) mapped.push(dspCoerce(item.post));
+          });
+          if (!state.alertsMuted) DspSync.playChime();
+          const gone = found.filter(item => item.kind === 'cancelled').map(item => item.id);
+          setTimeout(() => {
+            found.forEach(item => { delete state.alerts[item.id]; });
+            state.posts = state.posts.filter(p => gone.indexOf(p.id) < 0 || remote.some(r => String(r.id || '') === p.id));
+            if (!state.paused && !state.editingId && state.tab === 'feed') renderFeed({ force: true });
+          }, 4200);
+        }
+      }
+      state.primed = true;
+      rememberCache();
+      paintSyncChip();
       if (state.paused || state.editingId) {
         state.held = mapped;
         paintPocket(mapped);
@@ -1212,7 +1537,7 @@ const DspUI = {
       else if (!typingDir && !state.sheet) paintTabs();
       paintPocket();
       for (const p of surfaced) {
-        try { if (state.storageOk) await api.persist(Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
+        try { if (state.storageOk) await queueOrSave('post', Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
       }
     }
 
@@ -1220,25 +1545,7 @@ const DspUI = {
       if (state.destroyed) return;
       const parts = partsNow();
       const clock = document.getElementById('dsp-clock');
-      if (clock) {
-        const label = L.clockLabel(parts);
-        const cut = label.indexOf(' · ');
-        let date = clock.querySelector('.d');
-        let time = clock.querySelector('.t');
-        if (!date || !time) {
-          clock.textContent = '';
-          date = document.createElement('span');
-          date.className = 'd';
-          time = document.createElement('span');
-          time.className = 't';
-          const sep = document.createElement('span');
-          sep.className = 'sep';
-          sep.textContent = ' · ';
-          clock.append(date, sep, time);
-        }
-        date.textContent = cut < 0 ? label : label.slice(0, cut);
-        time.textContent = cut < 0 ? '' : label.slice(cut + 3);
-      }
+      if (clock) clock.textContent = L.clockShort(parts);
       if (state.lastIso && state.lastIso !== parts.iso) pull();
       state.lastIso = parts.iso;
       stick();
@@ -1288,19 +1595,25 @@ const DspUI = {
     paintNight();
     paintFlags();
     paintPocket();
+    paintSyncChip();
     bindTabs();
     paintTabs();
     renderFeed({ force: true });
+    shrinkComposer();
     tick();
     state.stopZone = startZoneWatch();
     const clockEl = document.getElementById('dsp-clock');
     if (clockEl) clockEl.title = state.timeZone;
     state.clock = setInterval(tick, 1000);
-    if (api.pull) state.poll = setInterval(pull, 4000);
+    state.poll = setInterval(pull, 4000);
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     function onVisible() {
       if (document.visibilityState === 'visible' && !state.destroyed) { tick(); pull(); }
     }
+    function onOnline() { state.offline = false; flushQueue().then(() => pull()); }
+    function onOffline() { state.offline = true; paintSyncChip(); }
 
     return {
       softRender() { renderFeed(); },
@@ -1311,10 +1624,11 @@ const DspUI = {
         clearTimeout(state.resumeTimer);
         if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
+        window.removeEventListener('online', onOnline);
+        window.removeEventListener('offline', onOffline);
         closeSheet();
         dropLeaflet();
-        state.driverFix = null;
-        state.etas = {};
+        stopLiveEtas();
         const row = document.getElementById('dsp-topclock');
         if (row) row.remove();
       },
@@ -1336,6 +1650,7 @@ function dspTeardown() {
   document.body.classList.remove('dsp-on');
   document.body.classList.remove('dsp-park-open');
   document.body.classList.remove('dsp-dir');
+  document.body.classList.remove('dsp-feed');
   const sheet = document.getElementById('dsp-sheet');
   if (sheet) sheet.remove();
   if (dspHandle) { dspHandle.destroy(); dspHandle = null; }
@@ -1360,15 +1675,27 @@ async function viewDispatch() {
   let meets = [];
   let storageOk = true;
   try {
+    if (!dspOnline()) throw new Error('offline');
     posts = await dspLoad();
     customers = await dspLoadCustomers();
     meets = await dspLoadMeets();
     meets = await dspEnsureMeetSeed(meets, true);
+    dspCacheWrite(posts, customers, meets);
   }
   catch (e) {
-    storageOk = false;
-    if (!DSP_MISS(e) && typeof fail === 'function') fail(e);
-    meets = DspContacts.seedMeetSpots(meets, null).meets;
+    const cached = window.DspSync ? DspSync.readCache() : { posts: [], customers: [], meets: [] };
+    let hadCache = false;
+    try { hadCache = localStorage.getItem('depot.dsp.posts') != null; } catch (err) { hadCache = false; }
+    if (hadCache || (window.DspSync && DspSync.cacheHasData(cached))) {
+      posts = cached.posts || [];
+      customers = cached.customers || [];
+      meets = cached.meets || [];
+      storageOk = true;
+    } else {
+      storageOk = false;
+      if (!DSP_MISS(e) && typeof fail === 'function' && dspOnline()) fail(e);
+      meets = DspContacts.seedMeetSpots(meets, null).meets;
+    }
   }
   const today = DspLogic.zoneParts(new Date(), DspLogic.resolveZone({ intlZone: readBrowserZone() })).iso;
   const surfaced = [];
@@ -1393,8 +1720,19 @@ async function viewDispatch() {
   }, {
     persist: dspSave,
     remove: dspDelete,
-    pull: storageOk ? dspLoad : null,
-    pullDirectory: storageOk ? async () => ({ customers: await dspLoadCustomers(), meets: await dspEnsureMeetSeed(await dspLoadMeets(), true) }) : null,
+    pull: storageOk ? async () => {
+      if (!dspOnline()) throw new Error('offline');
+      const rows = await dspLoad();
+      dspCacheWrite(rows, null, null);
+      return rows;
+    } : null,
+    pullDirectory: storageOk ? async () => {
+      if (!dspOnline()) throw new Error('offline');
+      const customersNow = await dspLoadCustomers();
+      const meetsNow = await dspEnsureMeetSeed(await dspLoadMeets(), true);
+      dspCacheWrite(null, customersNow, meetsNow);
+      return { customers: customersNow, meets: meetsNow };
+    } : null,
     saveCustomer: dspSaveCustomer,
     saveMeet: dspSaveMeet,
     removeCustomer: dspDeleteCustomer,

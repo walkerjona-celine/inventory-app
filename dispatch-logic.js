@@ -202,6 +202,14 @@
     const zone = p.zoneLabel || 'CST';
     return WEEK_SHORT[p.dow] + ' ' + MONTH_SHORT[p.month - 1] + ' ' + p.day + ' · ' + h + ':' + pad(p.minute) + ':' + pad(p.second) + ' ' + ap + ' ' + zone;
   }
+  function clockShort(parts) {
+    const p = asParts(parts);
+    let h = p.hour;
+    const ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12;
+    if (h === 0) h = 12;
+    return h + ':' + pad(p.minute) + ' ' + ap;
+  }
   function formatMin(min) {
     let h = Math.floor(min / 60);
     const m = min % 60;
@@ -388,6 +396,8 @@
       circle_count: 0,
       completed_at: '',
       done_via: '',
+      claimed_by: '',
+      claimed_by_id: '',
     };
   }
   function applyText(post, todayIso) {
@@ -636,7 +646,7 @@
 
   const api = {
     SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS,
-    pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, formatMin, dayLabel,
+    pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, clockShort, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
     blankPost, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     parseMoney, pocketToday, amountsIn,
