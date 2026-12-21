@@ -158,16 +158,26 @@ async function post(text) {
   await delay(80);
 }
 await post('Sam Lee 2 boxes');
+await page.evaluate(async () => {
+  const before = [...document.querySelectorAll('#dsp-feed .dsp-text')].map(el => el.textContent);
+  window.__store.settings = window.__store.settings.filter(r => !/Sam Lee 2 boxes/.test(r.value || ''));
+  await window._dspHandle.pull();
+  window.__feedAfterStalePull = [...document.querySelectorAll('#dsp-feed .dsp-text')].map(el => el.textContent);
+  window.__feedBeforeStalePull = before;
+});
+const stalePull = await page.evaluate(() => ({ before: window.__feedBeforeStalePull, after: window.__feedAfterStalePull }));
+if (!stalePull.after.some(t => t === 'Sam Lee 2 boxes')) fail('local post kept across stale pull', JSON.stringify(stalePull));
+else ok('a just-posted card stays on the Feed if a background pull is briefly stale');
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
-await page.click('#dsp-cust-add');
+await page.$eval('#dsp-cust-add', el => el.click());
 await page.waitForSelector('#sheet-first');
 await page.type('#sheet-first', 'Sam');
 await page.type('#sheet-last', 'Lee');
 await page.$eval('#sheet-pin', el => { el.value = '52.1300, -106.6700'; });
 await page.click('#sheet-save');
 await page.waitForSelector('.dsp-cust');
-await page.click('#dsp-cust-add');
+await page.$eval('#dsp-cust-add', el => el.click());
 await page.waitForSelector('#sheet-first');
 await page.type('#sheet-first', 'Riley');
 await page.$eval('#sheet-pin', el => { el.value = '52.1400, -106.6600'; });
@@ -178,8 +188,10 @@ await post('Riley 1 box');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sam Lee 2 boxes/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  el.querySelector('button[data-act="claim"]').click();
+  el.querySelector('button[data-act="more"]').click();
 });
+await page.waitForSelector('#dsp-sheet [data-act="claim"]');
+await page.click('#dsp-sheet [data-act="claim"]');
 await delay(80);
 const claimed = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sam Lee 2 boxes/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
@@ -204,8 +216,8 @@ const mapBits = await page.evaluate(() => {
     toastZ: toast ? getComputedStyle(toast).zIndex : '',
   };
 });
-if (mapBits.styles !== 'Clean Road|Dark Road|Satellite|Classic Street') fail('map styles', mapBits.styles);
-else ok('Map Style lists Clean Road, Dark Road, Satellite, and Classic Street');
+if (mapBits.styles !== 'Classic Street|Dark Road|Satellite|Clean Terrain') fail('map styles', mapBits.styles);
+else ok('Map Style lists Classic Street, Dark Road, Satellite, and Clean Terrain');
 if (mapBits.live !== 'Live ETAs: Off') fail('live eta wording', mapBits.live);
 else ok('Live ETAs starts Off');
 if (mapBits.isolate !== 'isolate' || Number(mapBits.z) > 1 || Number(mapBits.toastZ) < 3000) fail('map stacking setup', JSON.stringify(mapBits));
@@ -217,6 +229,8 @@ const savedStyle = await page.evaluate(() => localStorage.getItem('depot.mapStyl
 if (savedStyle !== 'satellite') fail('map style persist', savedStyle);
 else ok('picked Map Style is saved in depot.mapStyle');
 await page.reload({ waitUntil: 'networkidle0' });
+await page.waitForFunction(() => typeof viewDispatch === 'function' && (document.getElementById('dsp-tabs') || [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch')));
+if (!(await page.$('#dsp-tabs'))) await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-tabs');
 if (!(await page.$('#dsp-map-style'))) {
   await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
@@ -353,6 +367,212 @@ await page.waitForFunction(() => [...document.querySelectorAll('#dsp-feed articl
 const alerted = await page.evaluate(() => [...document.querySelectorAll('#dsp-feed article')].some(el => /Updated/.test(el.innerText) && /edited/.test(el.innerText)));
 if (!alerted) fail('live edit alert', await page.$eval('#dsp-feed', el => el.innerText));
 else ok('a remote edit highlights the open stop as Updated');
+
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-feed');
+await page.evaluate(() => {
+  const st = window._dspHandle.getState();
+  const now = new Date().toISOString();
+  st.posts = [1, 2, 3, 4, 5].map(n => ({
+    id: 'line' + n,
+    text: 'Karen\n2 co\n$60',
+    status: 'open',
+    created_at: now,
+    updated_at: now,
+    by: 'Lee',
+  }));
+  window._dspHandle.softRender();
+});
+await delay(80);
+const bubbles = await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  const box = feed.getBoundingClientRect();
+  const cards = [...document.querySelectorAll('#dsp-feed article')].filter(el => /Karen/.test((el.querySelector('.dsp-text') || {}).textContent || ''));
+  const visible = cards.filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > box.top + 4 && r.top < box.bottom - 4 && r.top >= box.top - 2;
+  });
+  const first = cards[0];
+  const text = first && first.querySelector('.dsp-text');
+  const face = first ? [...first.querySelectorAll('button')].map(b => b.textContent.trim()) : [];
+  return {
+    text: text ? text.textContent : '',
+    lineHeight: text ? getComputedStyle(text).lineHeight : '',
+    add: [...document.querySelectorAll('#dsp-feed button, #dsp-feed .dsp-nudge')].some(b => /\+ Add contact/.test(b.textContent)),
+    face: face.join('|'),
+    visible: visible.length,
+    feedTop: Math.round(box.top),
+    feedBottom: Math.round(box.bottom),
+  };
+});
+if (bubbles.text !== 'Karen\n2 co\n$60' || bubbles.add || bubbles.face !== 'Delivered|•••') fail('telegram bubbles', JSON.stringify(bubbles));
+else ok('Feed bubbles keep multi-line text and only Delivered plus More on the card face');
+if (bubbles.visible < 4) fail('four 3-line posts visible', JSON.stringify(bubbles));
+else ok('at least 4 typical 3-line posts fit in the 375x812 Feed');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Karen/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet');
+const sheetActs = await page.$eval('#dsp-sheet', el => el.innerText);
+if (!/Edit/.test(sheetActs) || !/In progress/.test(sheetActs) || !/No answer/.test(sheetActs) || !/Future Post/.test(sheetActs) || !/Claim/.test(sheetActs) || !/New Customer/.test(sheetActs) || !/Delete/.test(sheetActs)) fail('more sheet actions', sheetActs);
+else ok('More opens a dismissible sheet with the secondary post actions');
+await page.click('#sheet-close');
+
+await page.focus('#dsp-text');
+await delay(180);
+await page.$eval('#dsp-text', (el) => { el.value = 'Gap check post'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.click('#dsp-post');
+await delay(80);
+const gap = await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  const compose = document.querySelector('.dsp-compose');
+  const wrap = document.getElementById('dsp-feed-wrap');
+  return {
+    gap: Math.round(compose.getBoundingClientRect().top - feed.getBoundingClientRect().bottom),
+    pad: wrap ? getComputedStyle(wrap).paddingBottom : '',
+    composeH: Math.round(document.getElementById('dsp-text').getBoundingClientRect().height),
+  };
+});
+if (gap.gap > 12 || gap.gap < -2 || gap.composeH > 52) fail('dead white gap after post', JSON.stringify(gap));
+else ok('after Post the Feed reaches the composer with no dead white gap');
+
+const openHead = await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  const head = document.querySelector('.dsp-head');
+  const open = document.getElementById('dsp-active');
+  if (!head || !open || !feed) return { missing: true };
+  open.scrollIntoView({ block: 'start' });
+  const hr = head.getBoundingClientRect();
+  const or = open.getBoundingClientRect();
+  const fr = feed.getBoundingClientRect();
+  return {
+    headBottom: Math.round(hr.bottom),
+    openTop: Math.round(or.top),
+    feedTop: Math.round(fr.top),
+    clipped: or.top < hr.bottom - 1 || or.bottom > fr.bottom + 1,
+    behindHead: or.top < hr.bottom - 1,
+    text: open.textContent.trim(),
+  };
+});
+if (openHead.missing || openHead.behindHead || !/^Open/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
+else ok('Open heading stays fully below the Pocket strip');
+
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-first');
+await page.type('#sheet-first', 'Pat');
+await page.type('#sheet-address', '18 River');
+await page.click('#sheet-save');
+await page.waitForSelector('.dsp-cust');
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.$eval('#dsp-text', el => { el.value = 'Pa'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await delay(40);
+const addrChip = await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => /Pat/.test(el.textContent) && /18 River/.test(el.textContent));
+  if (chip) chip.click();
+  return { labels: [...document.querySelectorAll('#dsp-suggest .chip')].map(el => el.textContent.trim()), value: document.getElementById('dsp-text').value };
+});
+if (!/Pat/.test(addrChip.value) || !/18 River/.test(addrChip.value) || addrChip.value.indexOf('\n') < 0) fail('name plus address insert', JSON.stringify(addrChip));
+else ok('customer autocomplete inserts the name and saved address on the next line');
+await page.$eval('#dsp-text', el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+await page.waitForSelector('#dsp-map-canvas');
+await delay(120);
+const styleUrls = await page.evaluate(() => {
+  const styles = DspSync.MAP_STYLES;
+  return {
+    urls: Object.keys(styles).map(id => styles[id].url).join('|'),
+    carto: Object.keys(styles).some(id => /cartocdn/.test(styles[id].url)) || /cartocdn/.test(document.documentElement.innerHTML),
+    selected: (document.getElementById('dsp-map-style') || {}).value,
+  };
+});
+if (styleUrls.carto || !/tile\.openstreetmap\.org/.test(styleUrls.urls)) fail('zero key tiles', JSON.stringify(styleUrls));
+else ok('every Map Style uses a zero-API-key tile source');
+await page.evaluate(() => { localStorage.setItem('depot.mapStyle', 'clean'); });
+await page.reload({ waitUntil: 'networkidle0' });
+await page.waitForFunction(() => typeof viewDispatch === 'function' && (document.getElementById('dsp-tabs') || [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch')));
+if (!(await page.$('#dsp-tabs'))) await page.click('button[data-h="#/dispatch"]');
+await page.waitForSelector('#dsp-tabs');
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+await page.waitForSelector('#dsp-map-style');
+const cleanFallback = await page.$eval('#dsp-map-style', el => el.value);
+if (cleanFallback !== 'classic' && cleanFallback !== 'dark') fail('clean style fallback', cleanFallback);
+else ok('saved clean Map Style falls back to Classic Street');
+
+await page.evaluate(() => {
+  const st = window._dspHandle.getState();
+  st.posts = [
+    { id: 'eta1', text: 'Sam Lee 2 boxes', status: 'open', created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+  ];
+  st.customers = [
+    { id: 'c1', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: [{ text: '44 Pine', lat: 52.13, lng: -106.67 }], phones: [] },
+  ];
+});
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+await page.waitForSelector('#dsp-map-canvas');
+await delay(120);
+await page.click('#dsp-live-eta');
+await delay(80);
+const mapIds = await page.evaluate(() => {
+  const canvas = document.getElementById('dsp-map-canvas');
+  window.__mapId = canvas && canvas._leaflet_id;
+  window.__mapObj = window._dspHandle.getState().leaflet;
+  return { id: window.__mapId, eta: (document.querySelector('#dsp-map-stops .dsp-eta') || {}).textContent || '' };
+});
+await page.evaluate(() => {
+  window._dspHandle.applyLiveFix(52.1400, -106.6600, Date.now() + 13000);
+  window._dspHandle.applyLiveFix(52.1500, -106.6500, Date.now() + 26000);
+  window._dspHandle.applyLiveFix(52.1600, -106.6400, Date.now() + 39000);
+});
+await delay(80);
+const mapStable = await page.evaluate(() => {
+  const canvas = document.getElementById('dsp-map-canvas');
+  return {
+    id: canvas && canvas._leaflet_id,
+    sameObj: window._dspHandle.getState().leaflet === window.__mapObj,
+    eta: (document.querySelector('#dsp-map-stops .dsp-eta') || {}).textContent || '',
+    stored: /52\.15|52\.16|52\.1400|52\.1500|52\.1600/.test(JSON.stringify(localStorage)),
+  };
+});
+if (!mapIds.id || mapStable.id !== mapIds.id || !mapStable.sameObj || !/min/.test(mapStable.eta) || mapStable.stored) fail('map stays intact across gps ticks', JSON.stringify({ mapIds, mapStable }));
+else ok('Live ETA GPS ticks update badges without recreating the Leaflet map');
+
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-io');
+const ioLabels = await page.$eval('#dsp-cust-io', el => el.innerText);
+if (!/Import Contacts/.test(ioLabels) || !/Phone files \(\.vcf\)/.test(ioLabels) || !/Export for Phone \(\.vcf\)/.test(ioLabels) || !/Best for iPhone/.test(ioLabels) || !/Export for Google \/ Sheets \(\.csv\)/.test(ioLabels) || !/Best for Google Contacts/.test(ioLabels)) fail('import export labels', ioLabels);
+else ok('Customers shows clear Import and Export labels with helper descriptions');
+
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-feed article');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => node.querySelector('button[data-act="more"]'));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet [data-act="park"]');
+await page.click('#dsp-sheet [data-act="park"]');
+await page.waitForSelector('#dsp-sheet #dsp-date');
+await page.focus('#dsp-date');
+await page.evaluate(async () => {
+  window._dspHandle.softRender();
+  await window._dspHandle.pull();
+});
+await delay(120);
+const parkStay = await page.evaluate(() => ({
+  sheet: !!document.getElementById('dsp-sheet'),
+  date: !!document.getElementById('dsp-date'),
+  title: ((document.querySelector('#dsp-sheet h2') || {}).textContent || ''),
+  parkOpen: !!(window._dspHandle.getState().parkOpen),
+}));
+if (!parkStay.sheet || !parkStay.date || !/Future Post/.test(parkStay.title) || !parkStay.parkOpen) fail('future post sheet stays open across poll', JSON.stringify(parkStay));
+else ok('Future Post sheet stays open while the date picker is focused and a background poll fires');
+await page.click('#sheet-cancel');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+ok('Cancel closes the Future Post sheet');
 
 const banned = await page.evaluate(() => /Rush|promoter commission/i.test(document.body.innerText));
 if (banned) fail('banned dispatch wording');

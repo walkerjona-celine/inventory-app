@@ -574,6 +574,14 @@
       caret: at,
     };
   }
+  function customerPlaceLine(card) {
+    const c = coerceCustomer(card);
+    const first = (c.addresses || [])[0];
+    if (!first) return '';
+    if (first.text) return first.text;
+    if (first.lat != null && first.lng != null) return first.lat + ', ' + first.lng;
+    return '';
+  }
   function suggestComposer(text, customers, meets, caret) {
     const token = composerToken(text, caret);
     const q = normText(token.word || token.line);
@@ -582,7 +590,14 @@
     (customers || []).map(coerceCustomer).forEach(c => {
       const blob = normText([c.name, c.first_name, c.last_name, c.company].join(' '));
       if (blob.indexOf(q) >= 0 || fuzzyClose(c.name, q) || (c.first_name && fuzzyClose(c.first_name, q))) {
-        out.push({ kind: 'customer', id: c.id, label: c.name, insert: c.name });
+        const place = customerPlaceLine(c);
+        out.push({
+          kind: 'customer',
+          id: c.id,
+          label: place ? (c.name + ' · ' + place) : c.name,
+          insert: place ? (c.name + '\n' + place) : c.name,
+          address: place,
+        });
       }
     });
     meetPhrases(meets).forEach(item => {
@@ -1054,7 +1069,7 @@
     customerHasPhone, customerHasAddress, customerMissing, searchCustomers,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
-    postNudges, nudgeLabel, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots,
+    postNudges, nudgeLabel, customerPlaceLine, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,

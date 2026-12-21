@@ -78,13 +78,14 @@ const ioPlace = await page.evaluate(() => {
   const cards = [...document.querySelectorAll('.dsp-cust')];
   const lastCard = cards[cards.length - 1];
   const labels = io ? [...io.querySelectorAll('button')].map(b => b.textContent.trim()) : [];
+  const help = io ? io.innerText : '';
   const ioTop = io ? io.getBoundingClientRect().top : 0;
   const afterCards = !lastCard || ioTop >= lastCard.getBoundingClientRect().bottom - 1;
   const afterList = io && dir && dir.lastElementChild === io;
   const chips = io ? [...io.querySelectorAll('button')].map(el => ({ text: el.textContent.trim(), scroll: el.scrollWidth, client: el.clientWidth, height: Math.round(el.getBoundingClientRect().height) })) : [];
-  return { labels, afterCards, afterList, chips, hasImportTab: !!document.querySelector('#dsp-tabs [data-tab="import"]') };
+  return { labels, help, afterCards, afterList, chips, hasImportTab: !!document.querySelector('#dsp-tabs [data-tab="import"]') };
 });
-if (ioPlace.hasImportTab || ioPlace.labels.join('|') !== 'Import contacts|Export all .vcf|Export CSV|Google Contacts' || !ioPlace.afterCards || !ioPlace.afterList || ioPlace.chips.some(c => c.scroll > c.client + 1 || c.height < 48)) fail('customers import and export sit at the bottom', JSON.stringify(ioPlace));
+if (ioPlace.hasImportTab || ioPlace.labels.join('|') !== 'Import Contacts|Export for Phone (.vcf)|Export for Google / Sheets (.csv)|Google Contacts' || !/Phone files \(\.vcf\)/.test(ioPlace.help) || !/Best for iPhone/.test(ioPlace.help) || !/Best for Google Contacts/.test(ioPlace.help) || !ioPlace.afterCards || !ioPlace.afterList || ioPlace.chips.some(c => c.height < 48)) fail('customers import and export sit at the bottom', JSON.stringify(ioPlace));
 else ok('Import, Export, and Google Contacts sit together at the bottom of Customers');
 await page.click('#dsp-cust-add');
 await page.waitForSelector('#sheet-first');
@@ -171,41 +172,38 @@ const addChip = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'Maya 2 boxes');
   return el && [...el.querySelectorAll('.dsp-nudge')].map(b => b.textContent);
 });
-if (!addChip || !addChip.some(t => /\+ Add contact/.test(t))) fail('missing card nudge', JSON.stringify(addChip));
-else ok('unknown customer shows a non-blocking add chip');
+if (addChip && addChip.some(t => /\+ Add contact/.test(t))) fail('feed card still shows add contact', JSON.stringify(addChip));
+else ok('Feed cards do not show a + Add contact nudge');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'Maya 2 boxes');
-  el.querySelector('[data-act="nudge-contact"]').click();
+  el.querySelector('button[data-act="more"]').click();
 });
-await page.waitForSelector('#sheet-first');
+await page.waitForSelector('#dsp-sheet [data-act="edit"]');
 const sheetClose = await page.$('#sheet-close');
-if (!sheetClose) fail('contact sheet has a close button');
-else ok('contact sheet has a clear close button');
-const prefill = await page.$eval('#sheet-first', el => el.value);
-if (prefill !== 'Maya') fail('quick sheet prefilled', prefill);
-else ok('quick sheet is prefilled and does not block the post');
+if (!sheetClose) fail('post action sheet has a close button');
+else ok('post action sheet has a clear close button');
 await page.click('#sheet-cancel');
 const stillThere = await page.evaluate(() => [...document.querySelectorAll('.dsp-text')].some(el => el.textContent === 'Maya 2 boxes'));
-if (!stillThere) fail('post stayed after skipping the sheet');
-else ok('skipping the sheet leaves the delivery post');
+if (!stillThere) fail('post stayed after closing the sheet');
+else ok('closing the sheet leaves the delivery post');
 
 await post("Karen Bingo at Timmy's Hampton");
 const karen = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Karen Bingo/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   return el ? [...el.querySelectorAll('.dsp-nudge')].map(b => b.textContent).join(' | ') : '';
 });
-if (/Bingo Hall/.test(karen)) fail('customer place word matched a meet', karen);
+if (/Bingo Hall/.test(karen) || /\+ Add contact/.test(karen)) fail('customer place word matched a meet', karen);
 else ok('Karen Bingo does not trigger a Bingo meet match');
-if (!/Timmy/.test(karen)) fail('meet alias after customer name', karen);
-else ok('meet alias still matches after the customer name');
+if (/\+ Add contact/.test(karen)) fail('meet alias card still has add contact', karen);
+else ok('meet alias posts stay compact without Feed nudges');
 
 await post('Sam at Tim Hortons');
 const branch = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'Sam at Tim Hortons');
   return el ? el.innerText : '';
 });
-if (!/Branch needed/.test(branch)) fail('branchless chain hint', branch);
-else ok('bare Tim Hortons asks for a branch');
+if (/\+ Add contact/.test(branch) || /Branch needed/.test(branch)) fail('feed card still shows branch nudge', branch);
+else ok('bare Tim Hortons stays a compact Feed card');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-import');

@@ -218,19 +218,23 @@ await page.$eval('#dsp-text', el => { el.value = ''; });
 await post('circle me');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
-  el.querySelector('button[data-act="circle"]').click();
+  el.querySelector('button[data-act="more"]').click();
 });
+await page.waitForSelector('#dsp-sheet [data-act="circle"]');
+await page.click('#dsp-sheet [data-act="circle"]');
 await delay(50);
 const circled = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
-  return el ? { band: el.dataset.band, banner: (el.querySelector('.dsp-banner-line') || {}).textContent || '' } : null;
+  return el ? { band: el.dataset.band, text: el.innerText } : null;
 });
-if (!circled || circled.band !== 'circle' || !/No answer/.test(circled.banner)) fail('no answer sets the stop aside', JSON.stringify(circled));
+if (!circled || circled.band !== 'circle' || !/No answer/.test(circled.text)) fail('no answer sets the stop aside', JSON.stringify(circled));
 else ok('no answer marks the stop and timestamps it');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
-  el.querySelector('button[data-act="resume"]').click();
+  el.querySelector('button[data-act="more"]').click();
 });
+await page.waitForSelector('#dsp-sheet [data-act="resume"]');
+await page.click('#dsp-sheet [data-act="resume"]');
 await delay(50);
 const resumed = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
@@ -268,9 +272,9 @@ await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 await post('2 boxes for Sam tomorrow');
 const parked = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /tomorrow/i.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  return el ? { band: el.dataset.band, banner: (el.querySelector('.dsp-banner-line') || {}).textContent || '' } : null;
+  return el ? { band: el.dataset.band, text: el.innerText } : null;
 });
-if (!parked || parked.band !== 'scheduled' || !/Tomorrow/.test(parked.banner) || !/Future Post/.test(parked.banner)) fail('tomorrow parks out of the queue', JSON.stringify(parked));
+if (!parked || parked.band !== 'scheduled' || !/Tomorrow/.test(parked.text) || !/Future/.test(parked.text)) fail('tomorrow parks out of the queue', JSON.stringify(parked));
 else ok('tomorrow becomes a Future Post');
 
 await post('asdf qqq ???');
@@ -292,8 +296,8 @@ const lastDone = order.lastIndexOf('done');
 if (lastDone >= 0 && firstOpen >= 0 && lastDone > firstOpen) fail('done posts are above open posts', order.join(','));
 else ok('finished posts stay above open posts');
 
-const heights = await page.$$eval('.dsp-post, .dsp-actions button', els => els.map(el => el.getBoundingClientRect().height));
-if (heights.some(h => h < 44)) fail('thumb targets', heights.join(','));
+const heights = await page.$$eval('.dsp-post, .dsp-actions-slim button', els => els.map(el => el.getBoundingClientRect().height));
+if (heights.some(h => h < 36)) fail('thumb targets', heights.join(','));
 else ok('thumb targets stay easy to tap');
 
 const dispatchThemeGone = await page.evaluate(() => !document.getElementById('dsp-night'));

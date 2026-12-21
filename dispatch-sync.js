@@ -11,20 +11,22 @@
   const GOOGLE_CLIENT_KEY = 'depot.google.clientId';
   const UNCLAIMED_PIN = '#4F8AC9';
   const CLAIM_COLORS = ['#C47B4A', '#3D9B7A', '#8B6BB5', '#C45B6A', '#C4A24A', '#4A9BB5', '#6B8F71', '#B56B8A'];
+  const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const MAP_STYLES = {
-    clean: {
-      id: 'clean',
-      label: 'Clean Road',
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      maxZoom: 20,
+    classic: {
+      id: 'classic',
+      label: 'Classic Street',
+      url: OSM_TILES,
+      attribution: '&copy; OpenStreetMap',
+      maxZoom: 19,
     },
     dark: {
       id: 'dark',
       label: 'Dark Road',
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      maxZoom: 20,
+      url: OSM_TILES,
+      attribution: '&copy; OpenStreetMap',
+      maxZoom: 19,
+      darkTiles: true,
     },
     satellite: {
       id: 'satellite',
@@ -33,12 +35,12 @@
       attribution: 'Tiles &copy; Esri',
       maxZoom: 19,
     },
-    classic: {
-      id: 'classic',
-      label: 'Classic Street',
-      url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19,
+    terrain: {
+      id: 'terrain',
+      label: 'Clean Terrain',
+      url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+      attribution: '&copy; OpenStreetMap, SRTM &copy; OpenTopoMap',
+      maxZoom: 17,
     },
   };
 
@@ -207,21 +209,28 @@
 
   function savedMapStyle() {
     const id = readText(MAP_STYLE_KEY);
+    if (!id || id === 'clean') return '';
     return MAP_STYLES[id] ? id : '';
   }
   function defaultMapStyle(night) {
-    return night ? 'dark' : 'clean';
+    return night ? 'dark' : 'classic';
   }
   function resolveMapStyle(night) {
-    return savedMapStyle() || defaultMapStyle(!!night);
+    const saved = savedMapStyle();
+    if (saved) return saved;
+    const raw = readText(MAP_STYLE_KEY);
+    if (raw === 'clean') return defaultMapStyle(!!night);
+    return defaultMapStyle(!!night);
   }
   function saveMapStyle(id) {
-    if (!MAP_STYLES[id]) return resolveMapStyle(false);
-    writeText(MAP_STYLE_KEY, id);
-    return id;
+    const next = id === 'clean' ? defaultMapStyle(false) : id;
+    if (!MAP_STYLES[next]) return resolveMapStyle(false);
+    writeText(MAP_STYLE_KEY, next);
+    return next;
   }
   function mapStyle(id) {
-    return MAP_STYLES[id] || MAP_STYLES.clean;
+    if (id === 'clean' || !MAP_STYLES[id]) return MAP_STYLES.classic;
+    return MAP_STYLES[id];
   }
 
   function alertsMuted() {
