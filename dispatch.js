@@ -767,31 +767,8 @@ const DspUI = {
       const p = L.zoneParts(post.circle_at, state.timeZone);
       return 'No answer · ' + L.formatMin(p.hour * 60 + p.minute) + ' · ' + tries;
     }
-    function matchedFeedCustomer(post) {
-      const text = String((post && post.text) || '');
-      const first = text.split('\n')[0].trim();
-      const byFirst = state.customers.find(c => DspContacts.normText(c.name) === DspContacts.normText(first));
-      if (byFirst) return byFirst;
-      const resolved = DspContacts.resolvePostCustomer(text, state.customers);
-      return resolved && resolved.saved ? resolved.customer : null;
-    }
     function postTextHtml(post) {
-      const raw = String((post && post.text) || '');
-      const customer = matchedFeedCustomer(post);
-      if (!customer || !customer.name) return dspEsc(raw);
-      const lines = raw.split('\n');
-      const first = lines[0] || '';
-      const name = customer.name;
-      const idx = first.toLowerCase().indexOf(name.toLowerCase());
-      if (idx < 0) return dspEsc(raw);
-      const before = first.slice(0, idx);
-      const hit = first.slice(idx, idx + name.length);
-      const after = first.slice(idx + name.length);
-      const rest = lines.length > 1 ? '\n' + lines.slice(1).join('\n') : '';
-      return dspEsc(before)
-        + `<a href="#" class="dsp-cust-link" data-cust="${dspEsc(customer.id)}">${dspEsc(hit)}</a>`
-        + dspEsc(after)
-        + dspEsc(rest);
+      return DspDir.postTextHtml(post, state.customers, state.meets);
     }
     function actionsHtml(post, band) {
       const more = '<button type="button" class="dsp-more" data-act="more" aria-label="More">•••</button>';
