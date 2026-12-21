@@ -266,9 +266,11 @@ const DspUI = {
       held: null,
       didScroll: false,
       lastIso: '',
+      timeZone: L.resolveZone({ intlZone: readBrowserZone() }),
       clock: null,
       poll: null,
       resumeTimer: null,
+      stopZone: null,
     };
     root.innerHTML = `<div class="dsp-head" id="dsp-head">
         <div class="dsp-pocket" id="dsp-pocket"></div>
@@ -293,7 +295,7 @@ const DspUI = {
       topClock = document.createElement('div');
       topClock.id = 'dsp-topclock';
       topClock.className = 'dsp-topclock';
-      topClock.innerHTML = '<span id="dsp-clock" title="America/Regina, CST, UTC-6, no daylight saving"></span><button type="button" class="dsp-night" id="dsp-night" aria-pressed="false">Night</button>';
+      topClock.innerHTML = '<span id="dsp-clock" title="Local time"></span><button type="button" class="dsp-night" id="dsp-night" aria-pressed="false">Night</button>';
       const header = document.getElementById('top');
       if (header) header.appendChild(topClock);
     }
@@ -301,7 +303,8 @@ const DspUI = {
     const text = root.querySelector('#dsp-text');
 
     function nowDate() { return (api.now ? api.now() : new Date()); }
-    function todayIso() { return L.reginaParts(nowDate()).iso; }
+    function partsNow(date) { return L.zoneParts(date || nowDate(), state.timeZone); }
+    function todayIso() { return partsNow().iso; }
     function stick() {
       const top = document.getElementById('top');
       const head = root.querySelector('.dsp-head');
@@ -314,7 +317,7 @@ const DspUI = {
       btn.setAttribute('aria-pressed', state.night ? 'true' : 'false');
     }
     function paintPocket(posts) {
-      const tally = L.pocketToday(posts || state.posts, todayIso());
+      const tally = L.pocketToday(posts || state.posts, todayIso(), state.timeZone);
       const el = root.querySelector('#dsp-pocket');
       if (!el) return;
       el.innerHTML = `<div><span>Pocket</span><strong>${dspMoney(tally.pocket)}</strong></div>
@@ -370,9 +373,9 @@ const DspUI = {
     }
     function cardHtml(post) {
       const band = L.bandOf(post);
-      const parts = post.created_at ? L.reginaParts(post.created_at) : null;
+      const parts = post.created_at ? L.zoneParts(post.created_at, state.timeZone) : null;
       const when = parts ? L.formatMin(parts.hour * 60 + parts.minute) : '';
-      const notes = band === 'active' ? L.rankNotes(post, L.reginaParts(nowDate())) : [];
+      const notes = band === 'active' ? L.rankNotes(post, partsNow()) : [];
       const flags = [];
       if (post.rush) flags.push('<span class="dsp-badge rush">Rush</span>');
       if (post.first_time) flags.push('<span class="dsp-badge new">New</span>');
@@ -403,7 +406,7 @@ const DspUI = {
       const n = Number(post.circle_count || 0);
       const tries = n <= 1 ? '1 try' : n + ' tries';
       if (!post.circle_at) return 'No answer · ' + tries;
-      const p = L.reginaParts(post.circle_at);
+      const p = L.zoneParts(post.circle_at, state.timeZone);
       return 'No answer · ' + L.formatMin(p.hour * 60 + p.minute) + ' · ' + tries;
     }
     function actionsHtml(post, band) {
@@ -454,7 +457,7 @@ const DspUI = {
       opts = opts || {};
       if (state.destroyed) return;
       if (!opts.force && (state.paused || state.editingId)) { state.dirty = true; return; }
-      const now = L.reginaParts(nowDate());
+      const now = partsNow();
       const frozen = opts.keepFrozen ? state.frozenIds : null;
       const ordered = L.orderPosts(state.posts, now, frozen);
       const y = window.scrollY;
@@ -626,7 +629,7 @@ const DspUI = {
         scheduled_for: state.composePark || '',
         schedule_manual: !!state.composePark,
       });
-      post = L.applyText(post, L.reginaParts(now).iso);
+      post = L.applyText(post, partsNow(now).iso);
       state.paused = false;
       state.frozenIds = null;
       state.editingId = null;
@@ -648,7 +651,7 @@ const DspUI = {
       try { remote = await api.pull(); } catch (e) { return; }
       if (state.destroyed || !remote) return;
       const today = todayIso();
-      const mapped = remote.map(p => L.surfaceDue(dspCoerce(p), today));
+      const mapped = remote.map(p => L.resyncForToday(dspCoerce(p), today));
       const surfaced = mapped.filter(p => {
         const old = remote.find(r => String(r.id || '') === p.id);
         return old && old.status === 'scheduled' && p.status !== 'scheduled';
@@ -668,7 +671,7 @@ const DspUI = {
 
     function tick() {
       if (state.destroyed) return;
-      const parts = L.reginaParts(nowDate());
+      const parts = partsNow();
       const clock = document.getElementById('dsp-clock');
       if (clock) {
         const label = L.clockLabel(parts);
@@ -694,11 +697,55 @@ const DspUI = {
       stick();
     }
 
+    async function adoptZone(zone) {
+      if (state.destroyed || !zone) return;
+      const changed = zone !== state.timeZone;
+      state.timeZone = zone;
+      const clock = document.getElementById('dsp-clock');
+      if (clock) clock.title = zone;
+      if (!changed) { tick(); return; }
+      const today = todayIso();
+      const surfaced = [];
+      state.posts = state.posts.map(p => {
+        const n = L.resyncForToday(p, today);
+        if (n !== p && n.status !== p.status) surfaced.push(n);
+        return n;
+      });
+      if (!state.paused && !state.editingId) renderFeed({ force: true });
+      paintPocket();
+      tick();
+      for (const p of surfaced) {
+        try { if (state.storageOk && api.persist) await api.persist(Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* try again on the next pull */ }
+      }
+    }
+    function startZoneWatch() {
+      let stopped = false;
+      let watchId = null;
+      const fallback = () => { if (!stopped) adoptZone(L.resolveZone({ intlZone: readBrowserZone() })); };
+      fallback();
+      if (typeof navigator === 'undefined' || !navigator.geolocation || !navigator.geolocation.watchPosition) return () => { stopped = true; };
+      try {
+        watchId = navigator.geolocation.watchPosition(pos => {
+          if (stopped || !pos || !pos.coords) return;
+          // Use the fix only to name the zone. Do not keep the coordinates.
+          const zone = L.resolveZone({ lat: pos.coords.latitude, lon: pos.coords.longitude, intlZone: readBrowserZone() });
+          adoptZone(zone);
+        }, fallback, { enableHighAccuracy: false, maximumAge: 60000, timeout: 8000 });
+      } catch (e) { fallback(); }
+      return () => {
+        stopped = true;
+        if (watchId != null && navigator.geolocation && navigator.geolocation.clearWatch) navigator.geolocation.clearWatch(watchId);
+      };
+    }
+
     paintNight();
     paintFlags();
     paintPocket();
     renderFeed({ force: true });
     tick();
+    state.stopZone = startZoneWatch();
+    const clockEl = document.getElementById('dsp-clock');
+    if (clockEl) clockEl.title = state.timeZone;
     state.clock = setInterval(tick, 1000);
     if (api.pull) state.poll = setInterval(pull, 4000);
     document.addEventListener('visibilitychange', onVisible);
@@ -713,6 +760,7 @@ const DspUI = {
         clearInterval(state.clock);
         clearInterval(state.poll);
         clearTimeout(state.resumeTimer);
+        if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
         const row = document.getElementById('dsp-topclock');
         if (row) row.remove();
@@ -726,6 +774,11 @@ const DspUI = {
 window.DspUI = DspUI;
 
 let dspHandle = null;
+function readBrowserZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; }
+  catch (e) { return ''; }
+}
+
 function dspTeardown() {
   document.body.classList.remove('dsp-on');
   document.body.classList.remove('dsp-park-open');
@@ -753,7 +806,7 @@ async function viewDispatch() {
     storageOk = false;
     if (!DSP_MISS(e) && typeof fail === 'function') fail(e);
   }
-  const today = DspLogic.reginaParts(new Date()).iso;
+  const today = DspLogic.zoneParts(new Date(), DspLogic.resolveZone({ intlZone: readBrowserZone() })).iso;
   const surfaced = [];
   posts = posts.map(p => {
     const n = DspLogic.surfaceDue(p, today);

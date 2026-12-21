@@ -101,8 +101,9 @@ const parked = { id: 'p', text: 'Tuesday', status: 'scheduled', scheduled_for: '
 eq('still parked Monday', L.surfaceDue(parked, '2026-12-21').status, 'scheduled');
 const surfaced = L.surfaceDue(parked, '2026-12-22');
 eq('surfaces Tuesday', surfaced.status, 'open');
-eq('surface clears the date', surfaced.scheduled_for, '');
+eq('surface keeps the date', surfaced.scheduled_for, '2026-12-22');
 eq('surface remembers the day', surfaced.surfaced_on, '2026-12-22');
+eq('earlier zone date parks it again', L.resyncForToday(surfaced, '2026-12-21').status, 'scheduled');
 
 // applyText never blocks a post, and a future date wins over a completion word.
 eq('garbage stays open', L.applyText({ text: 'asdf qqq ???' }, TODAY).status, 'open');
@@ -174,6 +175,28 @@ eq('no full admin left', L.fullCount({ 'lee@inventory.local': { role: 'driver' }
 // Posts are free text. No location trail fields are part of the blank record.
 const blank = L.blankPost('paste');
 ok('blank post has no location fields', !('lat' in blank) && !('lng' in blank) && !('base' in blank) && !('trail' in blank) && !('stops' in blank));
+
+// GPS zone lookup. Coordinates stay in the test call; nothing is written anywhere.
+eq('Saskatoon is Regina', L.zoneFromCoords(52.1332, -106.6700), 'America/Regina');
+eq('Calgary is Edmonton', L.zoneFromCoords(51.0447, -114.0719), 'America/Edmonton');
+eq('Winnipeg is Winnipeg', L.zoneFromCoords(49.8954, -97.1384), 'America/Winnipeg');
+eq('Saskatoon summer is still CST', L.zoneParts('2026-07-15T18:00:00Z', L.zoneFromCoords(52.1332, -106.6700)).zoneLabel, 'CST');
+eq('Saskatoon winter is CST', L.zoneParts('2026-12-21T18:00:00Z', 'America/Regina').zoneLabel, 'CST');
+eq('Saskatoon summer hour', L.zoneParts('2026-07-15T18:00:00Z', 'America/Regina').hour, 12);
+eq('Calgary July is MDT', L.zoneParts('2026-07-15T18:00:00Z', 'America/Edmonton').zoneLabel, 'MDT');
+eq('Winnipeg July is CDT', L.zoneParts('2026-07-15T18:00:00Z', 'America/Winnipeg').zoneLabel, 'CDT');
+eq('GPS wins over the browser zone', L.resolveZone({ lat: 51.0447, lon: -114.0719, intlZone: 'America/Regina' }), 'America/Edmonton');
+eq('no GPS uses the browser zone', L.resolveZone({ intlZone: 'America/Toronto' }), 'America/Toronto');
+eq('no GPS and no browser zone falls back to Regina', L.resolveZone({}), 'America/Regina');
+eq('bad browser zone falls back to Regina', L.resolveZone({ intlZone: 'Not/AZone' }), 'America/Regina');
+eq('lookup miss uses the browser zone', L.resolveZone({ lat: 0, lon: 0, intlZone: 'America/Toronto' }), 'America/Toronto');
+// At 05:30 UTC on July 16, Regina is still July 15 and Winnipeg is already July 16.
+const late = '2026-07-16T05:30:00Z';
+eq('Regina date at 05:30 UTC in July', L.zoneParts(late, 'America/Regina').iso, '2026-07-15');
+eq('Winnipeg date at 05:30 UTC in July', L.zoneParts(late, 'America/Winnipeg').iso, '2026-07-16');
+const parkedTomorrow = { id: 'z', status: 'scheduled', scheduled_for: '2026-07-16' };
+eq('stays parked on the Regina date', L.surfaceDue(parkedTomorrow, L.zoneParts(late, 'America/Regina').iso).status, 'scheduled');
+eq('opens on the Winnipeg date', L.surfaceDue(parkedTomorrow, L.zoneParts(late, 'America/Winnipeg').iso).status, 'open');
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

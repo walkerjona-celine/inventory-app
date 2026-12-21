@@ -1,6 +1,8 @@
 /* Dispatch rules (pure, no DOM). Storage is app_settings, same as Accounts.
-   Regina time is fixed UTC-6 (America/Regina, CST, no daylight saving).
-   No base locations and no GPS or stop-location history are stored. */
+   The driver's time zone is resolved from coordinates only in memory, then the
+   coordinates are discarded. Nothing here keeps a GPS point, a base, or a trail.
+   Saskatchewan is America/Regina (CST, no daylight saving). If no fix is available,
+   use the browser zone, then America/Regina. */
 (function (root) {
   const SECTIONS = ['inventory', 'boxtiers', 'retail', 'mainpay', 'wholesale', 'retailacct', 'dispatch'];
   const HOME_BUTTONS = [
@@ -47,25 +49,146 @@
     return y + '-' + pad(m) + '-' + pad(d);
   }
 
-  // Fixed UTC-6. getUTC* on the shifted instant is the Regina wall clock.
-  function reginaParts(date) {
+  // Offline boxes for Canada and the rest of North America. First match wins.
+  // Saskatchewan is listed before the other central zones so it stays America/Regina.
+  // Each box is [south, north, west, east] in degrees.
+  const ZONE_BOXES = [
+    ['America/St_Johns', 46.4, 52.0, -59.6, -52.4],
+    ['America/Halifax', 43.3, 48.2, -69.2, -59.5],
+    ['America/Goose_Bay', 51.3, 60.6, -67.9, -55.5],
+    ['America/Regina', 48.99, 60.05, -109.99, -101.36],
+    ['America/Edmonton', 48.99, 60.05, -120.01, -110.0],
+    ['America/Dawson_Creek', 54.8, 60.05, -123.5, -119.9],
+    ['America/Creston', 48.9, 49.3, -116.7, -116.3],
+    ['America/Vancouver', 48.2, 60.05, -139.2, -120.0],
+    ['America/Winnipeg', 48.99, 60.05, -101.36, -88.8],
+    ['America/Whitehorse', 60.0, 69.8, -141.1, -123.5],
+    ['America/Yellowknife', 60.0, 79.0, -136.6, -101.5],
+    ['America/Iqaluit', 60.0, 74.0, -85.5, -61.0],
+    ['America/Toronto', 41.6, 62.7, -95.3, -57.0],
+    ['America/Phoenix', 31.3, 37.1, -114.9, -109.0],
+    ['America/Los_Angeles', 32.4, 49.05, -124.9, -114.0],
+    ['America/Denver', 31.3, 49.05, -114.1, -104.0],
+    ['America/Chicago', 25.7, 49.05, -104.1, -84.5],
+    ['America/New_York', 24.4, 47.6, -87.7, -66.8],
+    ['America/Anchorage', 51.0, 71.6, -170.0, -129.9],
+    ['Pacific/Honolulu', 18.8, 22.4, -160.4, -154.7],
+  ];
+  // Standard offset (hours, no daylight saving) and the short names for that zone.
+  // Regina and the other year-round zones use the same name either way.
+  const ZONE_CLOCK = {
+    'America/Regina': [-6, 'CST', 'CST'],
+    'America/Swift_Current': [-6, 'CST', 'CST'],
+    'America/Edmonton': [-7, 'MST', 'MDT'],
+    'America/Winnipeg': [-6, 'CST', 'CDT'],
+    'America/Vancouver': [-8, 'PST', 'PDT'],
+    'America/Toronto': [-5, 'EST', 'EDT'],
+    'America/Halifax': [-4, 'AST', 'ADT'],
+    'America/Goose_Bay': [-4, 'AST', 'ADT'],
+    'America/St_Johns': [-3.5, 'NST', 'NDT'],
+    'America/Whitehorse': [-7, 'MST', 'MST'],
+    'America/Yellowknife': [-7, 'MST', 'MDT'],
+    'America/Dawson_Creek': [-7, 'MST', 'MST'],
+    'America/Creston': [-7, 'MST', 'MST'],
+    'America/Iqaluit': [-5, 'EST', 'EDT'],
+    'America/Phoenix': [-7, 'MST', 'MST'],
+    'America/Denver': [-7, 'MST', 'MDT'],
+    'America/Chicago': [-6, 'CST', 'CDT'],
+    'America/Los_Angeles': [-8, 'PST', 'PDT'],
+    'America/New_York': [-5, 'EST', 'EDT'],
+    'America/Anchorage': [-9, 'AKST', 'AKDT'],
+    'Pacific/Honolulu': [-10, 'HST', 'HST'],
+  };
+
+  function zoneFromCoords(lat, lon) {
+    const y = Number(lat);
+    const x = Number(lon);
+    if (!isFinite(y) || !isFinite(x)) return null;
+    for (let i = 0; i < ZONE_BOXES.length; i++) {
+      const b = ZONE_BOXES[i];
+      if (y >= b[1] && y <= b[2] && x >= b[3] && x <= b[4]) return b[0];
+    }
+    return null;
+  }
+  function validZone(zone) {
+    if (!zone || typeof zone !== 'string') return false;
+    try {
+      Intl.DateTimeFormat('en-US', { timeZone: zone }).format(0);
+      return true;
+    } catch (e) { return false; }
+  }
+  // GPS fix wins. Otherwise the browser zone. Otherwise Saskatchewan.
+  function resolveZone(opts) {
+    const o = opts || {};
+    const lat = Number(o.lat);
+    const lon = Number(o.lon);
+    if (isFinite(lat) && isFinite(lon)) {
+      const fromFix = zoneFromCoords(lat, lon);
+      if (fromFix && validZone(fromFix)) return fromFix;
+    }
+    if (validZone(o.intlZone)) return o.intlZone;
+    return 'America/Regina';
+  }
+  function zoneOffsetHours(date, timeZone) {
+    const d = date instanceof Date ? date : new Date(date);
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: timeZone, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+    const bag = {};
+    fmt.formatToParts(d).forEach(p => { bag[p.type] = p.value; });
+    let hour = +bag.hour;
+    if (hour === 24) hour = 0;
+    const asUTC = Date.UTC(+bag.year, +bag.month - 1, +bag.day, hour, +bag.minute, +bag.second);
+    return Math.round((asUTC - d.getTime()) / 60000) / 60;
+  }
+  function zoneLabelFor(timeZone, offsetHours, intlLabel) {
+    if (timeZone === 'America/Regina' || timeZone === 'America/Swift_Current') return 'CST';
+    const known = ZONE_CLOCK[timeZone];
+    if (known) return Math.abs(offsetHours - known[0]) < 0.01 ? known[1] : known[2];
+    if (intlLabel && !/^(?:GMT|UTC)/.test(intlLabel)) return intlLabel;
+    return 'UTC' + (offsetHours >= 0 ? '+' : '') + offsetHours;
+  }
+  function zoneParts(date, timeZone) {
+    const zone = validZone(timeZone) ? timeZone : 'America/Regina';
     const d = date instanceof Date ? date : new Date(date);
     const t = d.getTime();
-    if (!isFinite(t)) return reginaParts(new Date(0));
-    const shifted = new Date(t - 6 * 60 * 60 * 1000);
-    const year = shifted.getUTCFullYear();
-    const month = shifted.getUTCMonth() + 1;
-    const day = shifted.getUTCDate();
-    const hour = shifted.getUTCHours();
-    const minute = shifted.getUTCMinutes();
-    const second = shifted.getUTCSeconds();
+    if (!isFinite(t)) return zoneParts(new Date(0), zone);
+    let bag = {};
+    let intlLabel = '';
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: zone, hourCycle: 'h23', weekday: 'short',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        timeZoneName: 'short',
+      });
+      fmt.formatToParts(d).forEach(p => { bag[p.type] = p.value; });
+      intlLabel = bag.timeZoneName || '';
+    } catch (e) {
+      if (zone !== 'America/Regina') return zoneParts(d, 'America/Regina');
+    }
+    let hour = +bag.hour;
+    if (hour === 24) hour = 0;
+    const year = +bag.year;
+    const month = +bag.month;
+    const day = +bag.day;
+    const minute = +bag.minute || 0;
+    const second = +bag.second || 0;
+    const dowIdx = WEEK_SHORT.indexOf(bag.weekday);
+    const offset = zoneOffsetHours(d, zone);
     return {
-      year, month, day, hour, minute, second,
-      dow: shifted.getUTCDay(),
+      year: year, month: month, day: day, hour: hour, minute: minute, second: second,
+      dow: dowIdx < 0 ? dow(year + '-' + pad(month) + '-' + pad(day)) : dowIdx,
       iso: year + '-' + pad(month) + '-' + pad(day),
       ts: t,
+      timeZone: zone,
+      offset: offset,
+      zoneLabel: zoneLabelFor(zone, offset, intlLabel),
     };
   }
+  function reginaParts(date) { return zoneParts(date, 'America/Regina'); }
   function asParts(now) {
     if (now && now.iso && now.hour != null && now.minute != null) return now;
     return reginaParts(now || new Date());
@@ -76,7 +199,8 @@
     const ap = h >= 12 ? 'PM' : 'AM';
     h = h % 12;
     if (h === 0) h = 12;
-    return WEEK_SHORT[p.dow] + ' ' + MONTH_SHORT[p.month - 1] + ' ' + p.day + ' · ' + h + ':' + pad(p.minute) + ':' + pad(p.second) + ' ' + ap + ' CST';
+    const zone = p.zoneLabel || 'CST';
+    return WEEK_SHORT[p.dow] + ' ' + MONTH_SHORT[p.month - 1] + ' ' + p.day + ' · ' + h + ':' + pad(p.minute) + ':' + pad(p.second) + ' ' + ap + ' ' + zone;
   }
   function formatMin(min) {
     let h = Math.floor(min / 60);
@@ -359,10 +483,17 @@
     if (!post.scheduled_for || post.scheduled_for > todayIso) return post;
     return Object.assign({}, post, {
       status: 'open',
-      scheduled_for: '',
-      schedule_manual: false,
       surfaced_on: todayIso,
     });
+  }
+  // If the resolved zone's date moves back, a stop that was opened only because the
+  // earlier date had arrived goes back to Scheduled. The date itself is kept.
+  function resyncForToday(post, todayIso) {
+    if (!post) return post;
+    if (post.status === 'scheduled') return surfaceDue(post, todayIso);
+    if (!post.surfaced_on || !post.scheduled_for || post.scheduled_for <= todayIso) return post;
+    if (post.status !== 'open' && post.status !== 'progress') return post;
+    return Object.assign({}, post, { status: 'scheduled', surfaced_on: '' });
   }
 
   function bandOf(post) {
@@ -438,10 +569,11 @@
     });
     return res;
   }
-  function pocketToday(posts, todayIso) {
+  function pocketToday(posts, todayIso, timeZone) {
+    const zone = timeZone || 'America/Regina';
     let cash = 0, etransfer = 0, expense = 0;
     (posts || []).forEach(p => {
-      const day = reginaParts(p.created_at || 0).iso;
+      const day = zoneParts(p.created_at || 0, zone).iso;
       if (day !== todayIso) return;
       const future = p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso;
       if (future) return;
@@ -516,9 +648,9 @@
 
   const api = {
     SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS,
-    pad, r2, addDays, dow, reginaParts, asParts, clockLabel, formatMin, dayLabel,
+    pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, looksRush, commitmentOf, priorityScore, rankNotes,
-    blankPost, applyText, setStatus, parkPost, surfaceDue, bandOf, orderPosts,
+    blankPost, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     parseMoney, pocketToday, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
   };

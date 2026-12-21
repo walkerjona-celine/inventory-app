@@ -33,6 +33,25 @@ const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  const state = { mode: 'saskatoon' };
+  window.__gps = state;
+  const points = {
+    saskatoon: { latitude: 52.1332, longitude: -106.6700 },
+    calgary: { latitude: 51.0447, longitude: -114.0719 },
+    winnipeg: { latitude: 49.8954, longitude: -97.1384 },
+  };
+  const fire = (ok, err) => {
+    if (state.mode === 'deny') { if (err) err({ code: 1 }); return; }
+    ok({ coords: points[state.mode] });
+  };
+  navigator.geolocation.getCurrentPosition = fire;
+  navigator.geolocation.watchPosition = (ok, err) => {
+    fire(ok, err);
+    return setInterval(() => fire(ok, err), 250);
+  };
+  navigator.geolocation.clearWatch = id => clearInterval(id);
+});
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch') && [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Inventory'));
 
@@ -54,11 +73,35 @@ await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-clock');
 await delay(1100);
 const clock = await page.$eval('#dsp-clock', el => el.textContent.replace(/\s+/g, ' ').trim());
-const expected = await page.evaluate(() => DspLogic.clockLabel(DspLogic.reginaParts(new Date())));
+const expected = await page.evaluate(() => DspLogic.clockLabel(DspLogic.zoneParts(new Date(), 'America/Regina')));
 const clockCore = s => s.replace(/:\d\d /, ':SS ');
 const zone = await page.$eval('#dsp-clock', el => el.title);
-if (clockCore(clock) !== clockCore(expected) || !/ CST$/.test(clock) || !/America\/Regina/.test(zone)) fail('Regina clock', clock + ' vs ' + expected + ' ' + zone);
+if (clockCore(clock) !== clockCore(expected) || !/ CST$/.test(clock) || zone !== 'America/Regina') fail('Regina clock', clock + ' vs ' + expected + ' ' + zone);
 else ok('live Regina CST clock');
+
+await page.evaluate(() => { window.__gps.mode = 'calgary'; });
+await page.waitForFunction(() => document.getElementById('dsp-clock') && document.getElementById('dsp-clock').title === 'America/Edmonton');
+const calgaryLabel = await page.$eval('#dsp-clock', el => el.textContent);
+const calgaryExpected = await page.evaluate(() => DspLogic.zoneParts(new Date(), 'America/Edmonton').zoneLabel);
+if (!calgaryLabel.includes(calgaryExpected)) fail('Calgary clock uses Edmonton', calgaryLabel + ' ' + calgaryExpected);
+else ok('Calgary GPS resolves America/Edmonton');
+
+await page.evaluate(() => { window.__gps.mode = 'winnipeg'; });
+await page.waitForFunction(() => document.getElementById('dsp-clock') && document.getElementById('dsp-clock').title === 'America/Winnipeg');
+ok('Winnipeg GPS resolves America/Winnipeg');
+
+await page.evaluate(() => { window.__gps.mode = 'deny'; });
+const fallbackZone = await page.evaluate(() => DspLogic.resolveZone({ intlZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+await page.waitForFunction(z => document.getElementById('dsp-clock') && document.getElementById('dsp-clock').title === z, {}, fallbackZone);
+ok('GPS denied falls back without a stored fix');
+const leaked = await page.evaluate(() => {
+  const blob = JSON.stringify(localStorage) + JSON.stringify(window.__store.settings);
+  return /52\.1332|51\.0447|49\.8954|-106\.67|-114\.07|-97\.1384|latitude|longitude/.test(blob);
+});
+if (leaked) fail('coordinates were stored');
+else ok('GPS coordinates stay out of storage');
+await page.evaluate(() => { window.__gps.mode = 'saskatoon'; });
+await page.waitForFunction(() => document.getElementById('dsp-clock') && document.getElementById('dsp-clock').title === 'America/Regina');
 
 async function post(text, opts = {}) {
   if (opts.park) {
