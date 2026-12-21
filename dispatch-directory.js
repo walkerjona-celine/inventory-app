@@ -562,9 +562,10 @@
     </div>`;
   }
 
-  function suggestHtml(items) {
+  function suggestHtml(items, id) {
     if (!items || !items.length) return '';
-    return `<div class="dsp-suggest" id="dsp-suggest">${items.map((item, i) => {
+    const sid = id || 'dsp-suggest';
+    return `<div class="dsp-suggest" id="${esc(sid)}">${items.map((item, i) => {
       if (item.kind === 'product') {
         const code = item.abbrev || item.label || item.insert;
         const name = item.label && item.label !== code ? `<span class="muted">${esc(item.label)}</span>` : '';
