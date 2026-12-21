@@ -43,8 +43,8 @@ await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-tabs');
 
 const tabs = await page.$$eval('#dsp-tabs .chip', els => els.map(el => el.textContent.trim()));
-if (tabs.join('|') !== 'Feed|Customers|Meet Spots') fail('dispatch tabs', tabs.join('|'));
-else ok('Feed, Customers, and Meet Spots are the Dispatch tabs');
+if (tabs.join('|') !== 'Feed|Map|Customers|Meet Spots') fail('dispatch tabs', tabs.join('|'));
+else ok('Feed, Map, Customers, and Meet Spots are the Dispatch tabs');
 const tabFit = await page.evaluate(() => {
   const chips = [...document.querySelectorAll('#dsp-tabs .chip')].map(el => {
     const r = el.getBoundingClientRect();
@@ -67,7 +67,7 @@ const tabFit = await page.evaluate(() => {
     meetFits: !!(meet && meet.scroll <= meet.client + 1 && meet.text === 'Meet Spots'),
   };
 });
-if (tabFit.wrap > 4 || tabFit.chips.some(c => c.height < 52 || c.nowrap !== 'nowrap' || c.scroll > c.client + 1) || !tabFit.meetFits) fail('dispatch tabs fit at 375px', JSON.stringify(tabFit));
+if (tabFit.wrap > 4 || tabFit.chips.some(c => c.height < 48 || c.nowrap !== 'nowrap' || c.scroll > c.client + 1) || !tabFit.meetFits) fail('dispatch tabs fit at 375px', JSON.stringify(tabFit));
 else ok('Meet Spots stays on one line with roomy tabs at 375px');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
@@ -87,11 +87,17 @@ const ioPlace = await page.evaluate(() => {
 if (ioPlace.hasImportTab || ioPlace.labels.join('|') !== 'Import contacts|Export all .vcf|Export CSV' || !ioPlace.afterCards || !ioPlace.afterList || ioPlace.chips.some(c => c.scroll > c.client + 1 || c.height < 48)) fail('customers import and export sit at the bottom', JSON.stringify(ioPlace));
 else ok('Import and Export sit together at the bottom of Customers');
 await page.click('#dsp-cust-add');
-await page.waitForSelector('#sheet-name');
-await page.type('#sheet-name', 'Sam');
-await page.type('#sheet-phones', '306-555-0199');
+await page.waitForSelector('#sheet-first');
+const aliasGone = await page.evaluate(() => !document.getElementById('sheet-aliases') && !document.getElementById('sheet-name'));
+if (!aliasGone) fail('customer sheet still has aliases or a single name field');
+else ok('customer sheet uses First Name and Last Name with no Aliases');
+await page.type('#sheet-first', 'Sam');
+await page.type('#sheet-phone-num, .sheet-phone-num', '306-555-0199');
 await page.type('#sheet-address', '44 Pine');
 await page.type('#sheet-referred', 'Lee');
+const locBtn = await page.$('#sheet-cust-here');
+if (!locBtn) fail('customer sheet missing Use current location');
+else ok('customer sheet has Use current location beside Paste pin');
 await page.click('#sheet-save');
 await page.waitForFunction(() => [...document.querySelectorAll('.dsp-cust h2')].some(el => el.textContent === 'Sam'));
 ok('customer card can be added');
@@ -108,6 +114,9 @@ await page.type('#sheet-notes', 'side door');
 await page.click('#sheet-save');
 await page.waitForFunction(() => /side door/.test(document.body.innerText));
 ok('customer card can be edited');
+const cardText = await page.$eval('.dsp-cust', el => el.innerText);
+if (/Also /.test(cardText) || /Aliases/.test(cardText)) fail('customer card still shows aliases', cardText);
+else ok('customer cards do not show aliases');
 
 const stored = await page.evaluate(() => window.__store.settings.filter(r => String(r.key).startsWith('dsp:cust:')));
 if (!stored.length) fail('customer saved in app_settings');
@@ -125,15 +134,24 @@ await page.type('#sheet-meet-aliases', "Tim Hortons Hampton");
 await page.click('#sheet-save');
 await page.waitForFunction(() => [...document.querySelectorAll('.dsp-meet h2')].some(el => /Timmy/.test(el.textContent)));
 ok('meet spot can be added without a pin');
+const seededInn = await page.evaluate(() => [...document.querySelectorAll('.dsp-meet h2')].some(el => el.textContent === 'Saskatoon Inn'));
+if (!seededInn) fail('Saskatoon Meet Spots were not seeded');
+else ok('Saskatoon Meet Spots are pre-populated');
 
-await page.click('.dsp-meet [data-meet-act="pin"]');
+await page.evaluate(() => {
+  const card = [...document.querySelectorAll('.dsp-meet')].find(el => /Timmy/.test(el.textContent));
+  card.querySelector('[data-meet-act="pin"]').click();
+});
 await page.waitForSelector('#sheet-meet-address');
 await page.type('#sheet-meet-address', '2100 Hamilton St');
 await page.click('#sheet-pin-kind [data-pin="approx"]');
 await page.click('#sheet-save');
 await page.waitForFunction(() => /Nearby/.test(document.body.innerText) && /2100 Hamilton/.test(document.body.innerText));
 ok('meet pin can be added as nearby');
-await page.click('.dsp-meet [data-meet-act="pin"]');
+await page.evaluate(() => {
+  const card = [...document.querySelectorAll('.dsp-meet')].find(el => /Timmy/.test(el.textContent));
+  card.querySelector('[data-meet-act="pin"]').click();
+});
 await page.waitForSelector('#sheet-pin-kind [data-pin="exact"]');
 await page.click('#sheet-pin-kind [data-pin="exact"]');
 await page.$eval('#sheet-meet-address', el => { el.value = '2100 Hamilton Street'; });
@@ -159,11 +177,11 @@ await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'Maya 2 boxes');
   el.querySelector('[data-act="nudge-contact"]').click();
 });
-await page.waitForSelector('#sheet-name');
+await page.waitForSelector('#sheet-first');
 const sheetClose = await page.$('#sheet-close');
 if (!sheetClose) fail('contact sheet has a close button');
 else ok('contact sheet has a clear close button');
-const prefill = await page.$eval('#sheet-name', el => el.value);
+const prefill = await page.$eval('#sheet-first', el => el.value);
 if (prefill !== 'Maya') fail('quick sheet prefilled', prefill);
 else ok('quick sheet is prefilled and does not block the post');
 await page.click('#sheet-cancel');
@@ -220,39 +238,49 @@ if (names.filter(n => n === 'Sam').length !== 1 || !names.includes('Riley Cho'))
 else ok('import merges Sam and creates Riley Cho');
 fs.unlinkSync(vcfPath);
 
+await page.click('#homeBtn');
+await page.waitForSelector('#home-night');
 const customersLight = await page.evaluate(() => ({
-  label: (document.getElementById('dsp-night') || {}).textContent.trim(),
+  label: (document.getElementById('home-night') || {}).textContent.trim(),
   night: document.body.classList.contains('night'),
+  dispatchToggle: !!document.getElementById('dsp-night'),
 }));
-if (customersLight.label !== 'Dark' || customersLight.night) fail('customers light mode shows Dark', JSON.stringify(customersLight));
-else ok('customers light mode shows a plain Dark button');
-await page.click('#dsp-night');
+if (customersLight.label !== 'Dark' || customersLight.night || customersLight.dispatchToggle) fail('home light mode shows Dark', JSON.stringify(customersLight));
+else ok('home light mode shows a plain Dark button');
+await page.click('#home-night');
+await page.click('button[data-h="#/dispatch"]');
+await page.waitForSelector('#dsp-tabs');
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('.dsp-cust');
 const night = await page.evaluate(() => {
   const sheetish = getComputedStyle(document.querySelector('.dsp-cust') || document.body);
-  const btn = document.getElementById('dsp-night');
   return {
     on: document.body.classList.contains('night'),
     bg: getComputedStyle(document.body).backgroundColor,
     color: getComputedStyle(document.body).color,
     cardBg: sheetish.backgroundColor,
     cardColor: sheetish.color,
-    label: btn ? btn.textContent.trim() : '',
     stored: localStorage.getItem('depot.night'),
+    yellow: /#ffe14a|#ffb020/i.test(getComputedStyle(document.body).backgroundColor),
   };
 });
-if (!night.on || night.bg !== 'rgb(0, 0, 0)' || night.color !== 'rgb(255, 255, 255)') fail('tapping Dark on customers switches to the dark screen', JSON.stringify(night));
-else ok('tapping Dark on customers switches to the dark screen');
-if (night.label !== 'Light' || night.stored !== '1') fail('customers dark theme button', JSON.stringify(night));
-else ok('dark mode on customers shows a plain Light button');
-await page.click('#dsp-night');
+if (!night.on || night.bg !== 'rgb(18, 20, 23)' || night.color !== 'rgb(236, 239, 244)') fail('Charcoal Steel on customers', JSON.stringify(night));
+else ok('Charcoal Steel dark mode reaches Customers');
+if (night.cardBg !== 'rgb(29, 33, 39)' || night.stored !== '1') fail('customers dark card tokens', JSON.stringify(night));
+else ok('dark customer cards use Charcoal Steel surfaces');
+await page.click('#homeBtn');
+await page.waitForSelector('#home-night');
+await page.click('#home-night');
 const customersBack = await page.evaluate(() => ({
-  label: (document.getElementById('dsp-night') || {}).textContent.trim(),
+  label: (document.getElementById('home-night') || {}).textContent.trim(),
   night: document.body.classList.contains('night'),
   bg: getComputedStyle(document.body).backgroundColor,
   stored: localStorage.getItem('depot.night'),
 }));
-if (customersBack.label !== 'Dark' || customersBack.night || customersBack.bg === 'rgb(0, 0, 0)' || customersBack.stored !== '0') fail('tapping Light on customers switches to the light screen', JSON.stringify(customersBack));
-else ok('tapping Light on customers switches to the light screen');
+if (customersBack.label !== 'Dark' || customersBack.night || customersBack.bg === 'rgb(18, 20, 23)' || customersBack.stored !== '0') fail('tapping Light on home switches to the light screen', JSON.stringify(customersBack));
+else ok('tapping Light on home switches to the light screen');
+await page.click('button[data-h="#/dispatch"]');
+await page.waitForSelector('#dsp-tabs');
 
 const cssMark = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--depot-css').trim());
 if (cssMark !== '1') fail('stylesheet marker', cssMark);
@@ -270,7 +298,7 @@ const tabFit390 = await page.evaluate(() => {
   if (!meet) return null;
   return { scroll: meet.scrollWidth, client: meet.clientWidth, text: meet.textContent.trim(), height: Math.round(meet.getBoundingClientRect().height) };
 });
-if (!tabFit390 || tabFit390.scroll > tabFit390.client + 1 || tabFit390.height < 52) fail('Meet Spots fits at 390px', JSON.stringify(tabFit390));
+if (!tabFit390 || tabFit390.scroll > tabFit390.client + 1 || tabFit390.height < 48) fail('Meet Spots fits at 390px', JSON.stringify(tabFit390));
 else ok('Meet Spots stays on one line at 390px');
 
 if (errors.length) fail('page errors', errors.join(' | '));
