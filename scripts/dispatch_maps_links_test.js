@@ -44,6 +44,10 @@ ok('phone line is not a street address', !M.looksLikeStreetAddress('306-555-0199
 eq('bare street is biased to Saskatoon, SK', M.mapsQueryAddress('2410 22nd St W'), '2410 22nd St W, Saskatoon, SK');
 eq('city already written stays exact', M.mapsQueryAddress('2410 22nd St W, Saskatoon, SK'), '2410 22nd St W, Saskatoon, SK');
 eq('nearby town stays exact', M.mapsQueryAddress('201 Central St, Warman, SK'), '201 Central St, Warman, SK');
+eq('Canada-only contact address gets Saskatoon SK', M.mapsQueryAddress('413 ave k n, Canada'), '413 Avenue K North, Saskatoon, SK');
+ok('Canada-only street is a maps street line', M.looksLikeStreetAddress('413 ave k n, Canada'));
+ok('google nav for Canada-only address includes Saskatoon SK', /Saskatoon/.test(decodeURIComponent(M.googleNavUrl({ address: '413 ave k n, Canada' }))) && /Avenue%20K%20North/.test(M.googleNavUrl({ address: '413 ave k n, Canada' })));
+ok('apple nav for Canada-only address includes Saskatoon SK', /Saskatoon/.test(decodeURIComponent(M.appleNavUrl({ address: '413 ave k n, Canada' }))));
 ok('google nav prefers saved pin', /destination=52\.13,-106\.67/.test(M.googleNavUrl({ lat: 52.13, lng: -106.67, address: '18 River' })));
 ok('google nav falls back to encoded address', /destination=18%20River/.test(M.googleNavUrl({ address: '18 River' })));
 
@@ -78,11 +82,16 @@ ok('feed saved home address uses the saved pin', /destination=52\.14,-106\.66/.t
 
 const meetPost = D.postTextHtml({ text: 'Riley Cho\nCheese Toast\n3 cf\n306-555-0199' }, customers, meets);
 ok('feed meet spot alias uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetPost) && /destination=52\.129867,-106\.708511/.test(meetPost));
+const meetAfterProduct = D.postTextHtml({ text: 'Riley Cho\n3 cf\nCheese Toast\n$40' }, customers, meets);
+ok('feed Meet Spot after the product line still uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetAfterProduct) && /destination=52\.129867,-106\.708511/.test(meetAfterProduct));
+const meetAfterPrice = D.postTextHtml({ text: 'Riley Cho\n3 cf\n$40\nCheese Toast' }, customers, meets);
+ok('feed Meet Spot after a $ price line still uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetAfterPrice) && /destination=52\.129867,-106\.708511/.test(meetAfterPrice));
 ok('feed phone line stays plain', meetPost.indexOf('306-555-0199') >= 0 && !/dsp-addr-link[^>]*>306-555-0199/.test(meetPost));
 ok('feed does not turn the customer name into a maps link', !/dsp-addr-link[^>]*>Riley Cho/.test(meetPost));
 
 const mixed = D.postTextHtml({ text: 'Pat\n101 Centennial Dr\n2 co\n$60' }, customers, meets);
 ok('unpinned street address is biased to Saskatoon SK', /destination=101%20Centennial%20Dr%2C%20Saskatoon%2C%20SK/.test(mixed));
+ok('feed Canada-only contact address opens Saskatoon SK directions', /destination=413%20Avenue%20K%20North%2C%20Saskatoon%2C%20SK/.test(D.postTextHtml({ text: 'Riley Cho\n413 ave k n, Canada\n2 boxes\n$40' }, customers, meets)));
 ok('city already on the line is kept exact', /destination=101%20Centennial%20Dr%2C%20Martensville%2C%20SK/.test(D.postTextHtml({ text: 'Drop\n101 Centennial Dr, Martensville, SK' }, customers, meets)));
 ok('street that matches a meet address uses the meet pin', /destination=52\.129867,-106\.708511/.test(D.postTextHtml({ text: 'Pat\n2410 22nd St W' }, customers, meets)));
 

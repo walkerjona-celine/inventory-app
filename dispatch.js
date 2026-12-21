@@ -337,6 +337,12 @@ const DspUI = {
       composePark: '',
       composeNote: false,
       pickQuery: '',
+      meetPickQuery: '',
+      meetPick: null,
+      composeCaret: 0,
+      composeCaretPlaced: false,
+      editCaret: 0,
+      editCaretPlaced: false,
       parkOpen: false,
       saving: false,
       destroyed: false,
@@ -367,6 +373,7 @@ const DspUI = {
       leafletTiles: null,
       driverMarker: null,
       mapPinKey: '',
+      pinning: false,
       liveEtas: false,
       liveWatch: null,
       lastFixAt: 0,
@@ -395,7 +402,7 @@ const DspUI = {
       </div>
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
       <div id="dsp-feed"></div>
-      <button type="button" class="dsp-jump" id="dsp-jump" hidden>↓ Open</button>
+      <button type="button" class="dsp-jump" id="dsp-jump" hidden aria-label="↓ Active" title="↓ Active">↓ Active</button>
       </div>
       <div id="dsp-panel" hidden></div>
       <div class="dsp-compose" id="dsp-compose">
@@ -404,7 +411,7 @@ const DspUI = {
           <button type="button" class="chip" id="dsp-first">New Customer</button>
           <button type="button" class="chip" id="dsp-pick">Pick Customer</button>
           <button type="button" class="chip" id="dsp-park">Future Post</button>
-          <button type="button" class="chip" id="dsp-note">Note</button>
+          <button type="button" class="chip" id="dsp-meet">Meet Spot</button>
           <button type="button" class="chip" id="dsp-paste">Paste</button>
         </div>
         <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
@@ -474,12 +481,24 @@ const DspUI = {
       state.composeFirst = !!draft.first;
       state.composePark = draft.park || '';
       state.composeNote = !!draft.note;
+      state.composeCaret = String(draft.text || '').length;
+      state.composeCaretPlaced = false;
       paintFlags();
       paintParkChip();
       growComposer();
     }
     function snapshotHold(el) {
       return el ? { text: String(el.value || ''), caret: el.selectionStart } : { text: '', caret: 0 };
+    }
+    function rememberComposeCaret() {
+      if (!text) return;
+      state.composeCaret = text.selectionStart;
+      state.composeCaretPlaced = true;
+    }
+    function rememberEditCaret(el) {
+      if (!el) return;
+      state.editCaret = el.selectionStart;
+      state.editCaretPlaced = true;
     }
     function suggestHeld(hold, el) {
       return !!(hold && el && hold.text === String(el.value || '') && hold.caret === el.selectionStart);
@@ -551,10 +570,8 @@ const DspUI = {
     function paintFlags() {
       const first = root.querySelector('#dsp-first');
       const park = root.querySelector('#dsp-park');
-      const note = root.querySelector('#dsp-note');
       if (first) first.classList.toggle('on', state.composeFirst);
       if (park) park.classList.toggle('on', state.parkOpen || !!state.composePark);
-      if (note) note.classList.toggle('on', !!state.composeNote);
       const drawer = root.querySelector('#dsp-compose-drawer');
       if (drawer) drawer.hidden = !state.composeOpen;
       const plus = root.querySelector('#dsp-plus');
@@ -860,6 +877,9 @@ const DspUI = {
       const body = editing
         ? `<textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
            <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
+           <div class="dsp-edit-tools">
+             <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
+           </div>
            <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
@@ -975,6 +995,7 @@ const DspUI = {
       if (!panel) return;
       if (state.tab === 'map') {
         paintMapPanel();
+        pinMissingStops();
         return;
       }
       dropLeaflet();
@@ -988,6 +1009,17 @@ const DspUI = {
         .filter(s => s.hasPin)
         .map(s => s.id + ':' + s.lat + ':' + s.lng + ':' + ((s.post && s.post.claimed_by) || ''))
         .join('|');
+    }
+    async function pinMissingStops() {
+      if (state.pinning || state.destroyed || !window.DspMap || !DspMap.pinOpenStops) return;
+      state.pinning = true;
+      try {
+        const changed = await DspMap.pinOpenStops(state.posts, state.customers, state.meets);
+        if (!changed || state.destroyed) return;
+        if (state.tab === 'map') paintMapPanel();
+        else if (state.tab === 'feed' && !state.paused && !state.editingId && !sheetLocked()) renderFeed({ force: true });
+      } catch (e) { /* keep the stops already on screen */ }
+      finally { state.pinning = false; }
     }
     function paintMapPanel() {
       const panel = root.querySelector('#dsp-panel');
@@ -1050,7 +1082,7 @@ const DspUI = {
       });
       tiles.on('tileerror', () => {
         canvas.classList.add('dsp-map-offline');
-        if (fallback) fallback.textContent = 'Map tiles did not load. Open stops are listed below.';
+        if (fallback) fallback.textContent = 'Map tiles did not load. Active stops are listed below.';
       });
       tiles.addTo(map);
       state.leafletTiles = tiles;
@@ -1087,7 +1119,7 @@ const DspUI = {
       const pinKey = mapPinKey();
       if (!window.L || !window.L.map) {
         canvas.hidden = true;
-        if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+        if (fallback) fallback.textContent = 'Map tiles are unavailable. Active stops are listed below.';
         return;
       }
       canvas.hidden = false;
@@ -1119,7 +1151,7 @@ const DspUI = {
             const marker = window.L.marker([stop.lat, stop.lng], { icon: icon }).addTo(map);
             const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
             const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
-            marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+            marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Active stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
             markers.push(marker);
           });
           state.leafletMarkers = markers;
@@ -1138,15 +1170,15 @@ const DspUI = {
             if (!stop || !marker.setPopupContent) return;
             const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
             const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
-            marker.setPopupContent(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+            marker.setPopupContent(`<strong>${dspEsc(stop.customerName || 'Active stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
           });
         }
         syncDriverMarker(map);
         setTimeout(() => { try { map.invalidateSize(); } catch (e) { /* layout still settling */ } }, 80);
-        if (fallback) fallback.textContent = 'Map shows only open stops. Finished stops leave the map right away.';
+        if (fallback) fallback.textContent = 'Map shows only active stops. Finished stops leave the map right away.';
       } catch (e) {
         canvas.hidden = true;
-        if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+        if (fallback) fallback.textContent = 'Map tiles are unavailable. Active stops are listed below.';
       }
     }
     function paintLiveEtas() {
@@ -1752,10 +1784,40 @@ const DspUI = {
       text.value = value;
       text.focus();
       text.setSelectionRange(value.length, value.length);
+      rememberComposeCaret();
       paintSuggest();
       pause();
       growComposer();
       saveDraft();
+    }
+    function applyMeetInsertTo(el, insert, placed, caret, after) {
+      if (!el) return;
+      const next = DspContacts.applyMeetSpotInsert(el.value, caret, insert, { placed: !!placed });
+      el.value = next.text;
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+      if (after) after();
+    }
+    function insertMeetSpot(insert) {
+      const pick = state.meetPick || { target: 'compose', placed: state.composeCaretPlaced, caret: state.composeCaret };
+      if (pick.target === 'edit') {
+        const ta = feed.querySelector('textarea.dsp-edit');
+        applyMeetInsertTo(ta, insert, pick.placed, pick.caret, () => {
+          rememberEditCaret(ta);
+          state.editSuggestHold = snapshotHold(ta);
+          paintEditSuggest();
+          pause();
+        });
+        return;
+      }
+      applyMeetInsertTo(text, insert, pick.placed, pick.caret, () => {
+        rememberComposeCaret();
+        state.suggestHold = snapshotHold(text);
+        paintSuggest();
+        pause();
+        growComposer();
+        saveDraft();
+      });
     }
     function openPickCustomerSheet() {
       closeSheet();
@@ -1810,6 +1872,69 @@ const DspUI = {
           if (!card) return;
           closeSheet();
           insertComposerText(DspContacts.defaultCustomerInsert(card, state.meets));
+        };
+      });
+    }
+    function openPickMeetSheet(target) {
+      const editTa = feed.querySelector('textarea.dsp-edit');
+      if (target === 'edit' && editTa) {
+        state.editCaret = editTa.selectionStart;
+        if (document.activeElement === editTa || editTa.selectionStart > 0) state.editCaretPlaced = true;
+      } else if (text) {
+        if (document.activeElement === text || state.composeCaretPlaced) {
+          state.composeCaret = text.selectionStart;
+          if (document.activeElement === text || state.composeCaret > 0) state.composeCaretPlaced = true;
+        } else {
+          state.composeCaret = String(text.value || '').length;
+        }
+      }
+      closeSheet();
+      pause();
+      state.meetPickQuery = '';
+      state.meetPick = {
+        target: target === 'edit' ? 'edit' : 'compose',
+        placed: target === 'edit' ? !!state.editCaretPlaced : !!state.composeCaretPlaced,
+        caret: target === 'edit' ? state.editCaret : state.composeCaret,
+      };
+      state.sheet = { kind: 'meet-pick' };
+      document.body.insertAdjacentHTML('beforeend', DspDir.pickMeetSheetHtml(state));
+      bindPickMeetSheet();
+    }
+    function bindPickMeetSheet() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      const search = document.getElementById('dsp-meet-pick-q');
+      if (search) {
+        search.addEventListener('input', () => {
+          state.meetPickQuery = search.value;
+          const list = document.getElementById('dsp-meet-pick-list');
+          if (!list) return;
+          const fresh = document.createElement('div');
+          fresh.innerHTML = DspDir.pickMeetSheetHtml(state);
+          const next = fresh.querySelector('#dsp-meet-pick-list');
+          if (next) list.innerHTML = next.innerHTML;
+          bindPickMeetRows();
+        });
+        search.focus();
+      }
+      bindPickMeetRows();
+    }
+    function bindPickMeetRows() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      wrap.querySelectorAll('.dsp-meet-pick').forEach(btn => {
+        btn.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const insert = String(btn.dataset.insert || '').replace(/\u000a/g, '\n');
+          closeSheet();
+          insertMeetSpot(insert);
         };
       });
     }
@@ -1928,7 +2053,7 @@ const DspUI = {
         const hint = DspMap.multiStopHint(stops);
         if (hint) { dspToast(hint); return; }
         const url = DspMap.googleMultiStopUrl(stops);
-        if (!url) { dspToast('Pin at least two open stops to launch a multi-stop route.'); return; }
+        if (!url) { dspToast('Pin at least two active stops to launch a multi-stop route.'); return; }
         window.open(url, '_blank', 'noopener');
       };
       const googleBtn = panel.querySelector('#dsp-cust-google');
@@ -2035,7 +2160,7 @@ const DspUI = {
         ['done', 'Done', 'dsp-done', ''],
         ['scheduled', 'Future Post', 'dsp-scheduled', ''],
         ['circle', 'No Answer', 'dsp-circle', ''],
-        ['active', 'Open', 'dsp-active', '<p class="muted dsp-empty">Nothing open right now.</p>'],
+        ['active', 'Active', 'dsp-active', '<p class="muted dsp-empty">Nothing active right now.</p>'],
       ];
       feed.innerHTML = sections.map(([band, title, id, empty]) => {
         const items = ordered.filter(p => L.bandOf(p) === band);
@@ -2049,15 +2174,16 @@ const DspUI = {
         const post = state.posts.find(p => p.id === state.editingId);
         if (ta && post) {
           ta.value = post.text;
-          ta.addEventListener('focus', () => { pause(); paintEditSuggest(); });
+          ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
+            rememberEditCaret(ta);
             pause();
             paintEditSuggest();
           });
-          ta.addEventListener('keyup', () => paintEditSuggest());
-          ta.addEventListener('click', () => paintEditSuggest());
-          ta.addEventListener('select', () => paintEditSuggest());
+          ta.addEventListener('keyup', () => { rememberEditCaret(ta); paintEditSuggest(); });
+          ta.addEventListener('click', () => { rememberEditCaret(ta); paintEditSuggest(); });
+          ta.addEventListener('select', () => { rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
               state.editSuggestHold = snapshotHold(ta);
@@ -2065,8 +2191,11 @@ const DspUI = {
               if (wrap) wrap.innerHTML = '';
             }
           });
-          ta.addEventListener('blur', resumeSoon);
-          if (opts.focusEdit) ta.focus();
+          ta.addEventListener('blur', () => { rememberEditCaret(ta); resumeSoon(); });
+          if (opts.focusEdit) {
+            ta.focus();
+            rememberEditCaret(ta);
+          }
           paintEditSuggest();
         }
       }
@@ -2113,7 +2242,12 @@ const DspUI = {
         state.editingId = id;
         state.parkingId = null;
         state.editSuggestHold = null;
+        state.editCaretPlaced = false;
         renderFeed({ force: true, keepFrozen: true, focusEdit: true });
+        return;
+      }
+      if (act === 'edit-meet') {
+        openPickMeetSheet('edit');
         return;
       }
       if (act === 'cancel') { state.editingId = null; state.editSuggestHold = null; state.paused = false; state.frozenIds = null; renderFeed({ force: true }); return; }
@@ -2195,19 +2329,21 @@ const DspUI = {
     document.addEventListener('click', onClosePickDocClick);
     document.addEventListener('keydown', onClosePickKey);
 
-    text.addEventListener('focus', () => { pause(); growComposer(); paintSuggest(); });
+    text.addEventListener('focus', () => { pause(); rememberComposeCaret(); growComposer(); paintSuggest(); });
     text.addEventListener('input', () => {
       state.suggestHold = null;
+      rememberComposeCaret();
       pause();
       paintSuggest();
       growComposer();
       if (!String(text.value || '').trim()) clearSavedDraft();
       else saveDraft();
     });
-    text.addEventListener('keyup', () => paintSuggest());
-    text.addEventListener('click', () => paintSuggest());
-    text.addEventListener('select', () => paintSuggest());
+    text.addEventListener('keyup', () => { rememberComposeCaret(); paintSuggest(); });
+    text.addEventListener('click', () => { rememberComposeCaret(); paintSuggest(); });
+    text.addEventListener('select', () => { rememberComposeCaret(); paintSuggest(); });
     text.addEventListener('blur', () => {
+      rememberComposeCaret();
       resumeSoon();
       setTimeout(() => {
         if (state.destroyed) return;
@@ -2249,13 +2385,8 @@ const DspUI = {
     root.querySelector('#dsp-plus').onclick = () => { state.composeOpen = !state.composeOpen; paintFlags(); };
     root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); saveDraft(); };
     root.querySelector('#dsp-pick').onclick = () => { openPickCustomerSheet(); };
+    root.querySelector('#dsp-meet').onclick = () => { openPickMeetSheet('compose'); };
     root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
-    root.querySelector('#dsp-note').onclick = () => {
-      state.composeNote = !state.composeNote;
-      paintParkChip();
-      paintFlags();
-      saveDraft();
-    };
     root.querySelector('#dsp-paste').onclick = async () => {
       try {
         const clip = await navigator.clipboard.readText();
@@ -2263,6 +2394,8 @@ const DspUI = {
         const end = text.selectionEnd || 0;
         text.value = text.value.slice(0, start) + clip + text.value.slice(end);
         text.focus();
+        text.setSelectionRange(start + clip.length, start + clip.length);
+        rememberComposeCaret();
         pause();
         paintSuggest();
         growComposer();
@@ -2391,6 +2524,7 @@ const DspUI = {
         paintSuggest();
         shrinkComposer();
         if (text) text.blur();
+        pinMissingStops();
       } finally { state.saving = false; }
     }
 
@@ -2458,6 +2592,7 @@ const DspUI = {
       else if (!typingDir && !sheetLocked() && state.tab === 'map') paintMapPanel();
       else if (state.importing && state.tab === 'import') paintPanel();
       else if (!typingDir && !sheetLocked()) paintTabs();
+      pinMissingStops();
       paintPocket();
       for (const p of surfaced) {
         try { if (state.storageOk) await queueOrSave('post', Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
@@ -2522,6 +2657,7 @@ const DspUI = {
     bindTabs();
     paintTabs();
     renderFeed({ force: true });
+    pinMissingStops();
     restoreDraft();
     if (!String(text.value || '').trim()) shrinkComposer();
     tick();

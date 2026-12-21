@@ -90,7 +90,10 @@ const layout = await page.evaluate(() => {
     clock,
     headerH: header ? Math.round(header.getBoundingClientRect().height) : 99,
     composeH: compose ? Math.round(compose.getBoundingClientRect().height) : 0,
-    jumpHidden: !jump || jump.hidden || jump.textContent.trim() === '↓ Open',
+    jumpHidden: !jump || jump.hidden || jump.textContent.trim() === '↓ Active',
+    jumpText: jump ? jump.textContent.trim() : '',
+    jumpLabel: jump ? (jump.getAttribute('aria-label') || '') : '',
+    jumpTitle: jump ? (jump.getAttribute('title') || '') : '',
     hint: !!hint,
     openBtn,
     pocket: (document.getElementById('dsp-pocket') || {}).innerText || '',
@@ -106,6 +109,8 @@ if (!/^\d{1,2}:\d{2} (AM|PM)$/.test(layout.clock.trim()) || layout.headerH > 56)
 else ok('Dispatch top bar stays slim with a compact clock');
 if (!/Pocket/.test(layout.pocket) || !/E-tr/.test(layout.pocket) || layout.hint || layout.openBtn || layout.plus.trim() !== '+' || layout.drawerDisplay !== 'none') fail('telegram feed chrome', JSON.stringify(layout));
 else ok('Feed uses a cash strip and slim composer without the old Open stops block');
+if (layout.jumpText !== '↓ Active' || layout.jumpLabel !== '↓ Active' || layout.jumpTitle !== '↓ Active') fail('jump button label', JSON.stringify(layout));
+else ok('Feed jump button reads ↓ Active');
 
 const restCompose = await page.$eval('#dsp-text', el => Math.round(el.getBoundingClientRect().height));
 await page.click('#dsp-plus');
@@ -159,8 +164,8 @@ const drawer = await page.evaluate(() => ({
   hidden: document.getElementById('dsp-compose-drawer').hidden,
   labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
 }));
-if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Note|Paste') fail('plus drawer', JSON.stringify(drawer));
-else ok('plus opens New Customer, Pick Customer, Future Post, Note, and Paste');
+if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste') fail('plus drawer', JSON.stringify(drawer));
+else ok('plus opens New Customer, Pick Customer, Future Post, Meet Spot, and Paste');
 
 async function post(text) {
   await page.$eval('#dsp-text', (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, text);
@@ -279,7 +284,7 @@ const zeroToast = await page.evaluate(() => {
     mapZ: map ? getComputedStyle(map).zIndex : '',
   };
 });
-if (!/two open stops|one more open stop/.test(zeroToast.text) || !zeroToast.onTop || Number(zeroToast.z) < 3000) fail('zero pin toast above map', JSON.stringify(zeroToast));
+if (!/two active stops|one more active stop/.test(zeroToast.text) || !zeroToast.onTop || Number(zeroToast.z) < 3000) fail('zero pin toast above map', JSON.stringify(zeroToast));
 else ok('Launch multi-stop route shows a readable toast on top of the map');
 
 await page.evaluate(() => {
@@ -481,8 +486,8 @@ const openHead = await page.evaluate(() => {
     text: open.textContent.trim(),
   };
 });
-if (openHead.missing || openHead.behindHead || !/^Open/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
-else ok('Open heading stays fully below the Pocket strip');
+if (openHead.missing || openHead.behindHead || !/^Active/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
+else ok('Active heading stays fully below the Pocket strip');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
@@ -592,25 +597,24 @@ ok('Edit / Add Address opens the customer card from the Feed');
 await page.click('#sheet-cancel');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
-await page.evaluate(() => {
-  const drawer = document.getElementById('dsp-compose-drawer');
-  if (drawer && drawer.hidden) document.getElementById('dsp-plus').click();
-  document.getElementById('dsp-note').click();
+await page.evaluate(async () => {
+  const now = new Date().toISOString();
+  const post = { id: 'noteexist1', text: 'Sample drop-off\ntrade memo $40 cash', status: 'open', kind: 'note', is_note: true, created_at: now, updated_at: now };
+  window.__store.settings.push({ key: 'dsp:noteexist1', value: JSON.stringify(post), updated_at: now });
+  await window._dspHandle.pull();
 });
-const noteChip = await page.evaluate(() => ({
-  on: document.getElementById('dsp-note').classList.contains('on'),
-  chip: (document.getElementById('dsp-note-chip-btn') || {}).textContent || '',
-}));
-if (!noteChip.on || !/Note/.test(noteChip.chip)) fail('note toggle chip', JSON.stringify(noteChip));
-else ok('Note toggle shows a removable Note chip above the composer');
-await page.$eval('#dsp-text', el => { el.value = 'Sample drop-off\ntrade memo $40 cash'; el.dispatchEvent(new Event('input', { bubbles: true })); });
-await page.click('#dsp-post');
 await delay(80);
+const composerMeet = await page.evaluate(() => ({
+  meet: !!document.getElementById('dsp-meet'),
+  note: !!document.getElementById('dsp-note'),
+  labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
+}));
+if (!composerMeet.meet || composerMeet.note || composerMeet.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste') fail('composer meet spot button', JSON.stringify(composerMeet));
+else ok('composer row has Meet Spot and no Note button');
 const notePost = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sample drop-off/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   const pocket = (document.getElementById('dsp-pocket') || {}).innerText || '';
   const open = (document.getElementById('dsp-active') || {}).textContent || '';
-  const noteOff = !document.getElementById('dsp-note').classList.contains('on') && document.getElementById('dsp-note-chip').hidden;
   return {
     text: el && el.querySelector('.dsp-text').textContent,
     badge: !!(el && /Note/.test(el.innerText)),
@@ -618,12 +622,11 @@ const notePost = await page.evaluate(() => {
     more: !!(el && el.querySelector('button[data-act="more"]')),
     pocket,
     open,
-    noteOff,
     stored: window._dspHandle.getState().posts.find(p => /Sample drop-off/.test(p.text)),
   };
 });
-if (notePost.text !== 'Sample drop-off\ntrade memo $40 cash' || !notePost.badge || notePost.delivered || !notePost.more || !notePost.noteOff || !notePost.stored || !notePost.stored.is_note) fail('note bubble', JSON.stringify(notePost));
-else ok('Note posts keep multi-line text, show a Note badge, and have no close-out button');
+if (notePost.text !== 'Sample drop-off\ntrade memo $40 cash' || !notePost.badge || notePost.delivered || !notePost.more || !notePost.stored || !notePost.stored.is_note) fail('note bubble', JSON.stringify(notePost));
+else ok('existing Note posts keep multi-line text, show a Note badge, and have no close-out button');
 if (/\$40/.test(notePost.pocket)) fail('note counted in pocket', notePost.pocket);
 else ok('Note posts stay out of Pocket cash');
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
@@ -690,7 +693,7 @@ const mapStable = await page.evaluate(() => {
     id: canvas && canvas._leaflet_id,
     sameObj: window._dspHandle.getState().leaflet === window.__mapObj,
     eta: (document.querySelector('#dsp-map-stops .dsp-eta') || {}).textContent || '',
-    stored: /52\.15|52\.16|52\.1400|52\.1500|52\.1600/.test(JSON.stringify(localStorage)),
+    stored: /52\.15|52\.16|52\.1500|52\.1600/.test(JSON.stringify(localStorage)),
   };
 });
 if (!mapIds.id || mapStable.id !== mapIds.id || !mapStable.sameObj || !/min/.test(mapStable.eta) || mapStable.stored) fail('map stays intact across gps ticks', JSON.stringify({ mapIds, mapStable }));

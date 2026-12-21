@@ -191,7 +191,7 @@
       : '';
     const list = ordered.map(stop => {
       const eta = state.etas && state.etas[stop.id];
-      const title = stop.customerName || (stop.text || '').split('\n')[0] || 'Open stop';
+      const title = stop.customerName || (stop.text || '').split('\n')[0] || 'Active stop';
       const claimed = stop.post && stop.post.claimed_by ? `<p class="dsp-claimed">${esc(Sync ? Sync.claimLabel(stop.post.claimed_by) : ('Claimed · ' + stop.post.claimed_by))}</p>` : '';
       return `<article class="card dsp-map-stop" data-stop="${esc(stop.id)}">
         <h2>${esc(title)}</h2>
@@ -217,12 +217,12 @@
       ${state.liveEtas ? '<p class="muted dsp-eta-note" id="dsp-eta-note">Updates drive times on this phone only — never saved</p>' : ''}
       ${legend}
       <div class="dsp-map-box" id="dsp-map-box">
-        <div id="dsp-map-canvas" class="dsp-map-canvas" role="img" aria-label="Open stops map"></div>
+        <div id="dsp-map-canvas" class="dsp-map-canvas" role="img" aria-label="Active stops map"></div>
       </div>
-      <p class="muted" id="dsp-map-fallback">${typeof root.L === 'function' || (root.L && root.L.map) ? 'Map shows only open stops. Finished stops leave the map right away.' : 'Map tiles are unavailable. Open stops are listed below.'}</p>
+      <p class="muted" id="dsp-map-fallback">${typeof root.L === 'function' || (root.L && root.L.map) ? 'Map shows only active stops. Finished stops leave the map right away.' : 'Map tiles are unavailable. Active stops are listed below.'}</p>
       <div id="dsp-map-stops">
-        <p class="muted" id="dsp-map-stop-count">${pinned.length} pinned open stop${pinned.length === 1 ? '' : 's'}. Live location stays on this phone and is never saved.</p>
-        ${list || '<p class="card">No open stops right now.</p>'}
+        <p class="muted" id="dsp-map-stop-count">${pinned.length} pinned active stop${pinned.length === 1 ? '' : 's'}. Live location stays on this phone and is never saved.</p>
+        ${list || '<p class="card">No active stops right now.</p>'}
         ${missing.length ? `<h2>Need a pin</h2>${missing.map(s => `<p class="muted">${esc(s.customerName || s.text)}</p>`).join('')}` : ''}
       </div>
     </div>`;
@@ -236,7 +236,7 @@
     const Sync = root.DspSync;
     const list = ordered.map(stop => {
       const eta = state.etas && state.etas[stop.id];
-      const title = stop.customerName || (stop.text || '').split('\n')[0] || 'Open stop';
+      const title = stop.customerName || (stop.text || '').split('\n')[0] || 'Active stop';
       const claimed = stop.post && stop.post.claimed_by ? `<p class="dsp-claimed">${esc(Sync ? Sync.claimLabel(stop.post.claimed_by) : ('Claimed · ' + stop.post.claimed_by))}</p>` : '';
       return `<article class="card dsp-map-stop" data-stop="${esc(stop.id)}">
         <h2>${esc(title)}</h2>
@@ -248,8 +248,8 @@
         ${stop.needsPin ? `<button type="button" class="chip" data-map-act="add-pin" data-stop="${esc(stop.id)}">Add pin</button>` : ''}
       </article>`;
     }).join('');
-    return `<p class="muted" id="dsp-map-stop-count">${pinned.length} pinned open stop${pinned.length === 1 ? '' : 's'}. Live location stays on this phone and is never saved.</p>
-      ${list || '<p class="card">No open stops right now.</p>'}
+    return `<p class="muted" id="dsp-map-stop-count">${pinned.length} pinned active stop${pinned.length === 1 ? '' : 's'}. Live location stays on this phone and is never saved.</p>
+      ${list || '<p class="card">No active stops right now.</p>'}
       ${missing.length ? `<h2>Need a pin</h2>${missing.map(s => `<p class="muted">${esc(s.customerName || s.text)}</p>`).join('')}` : ''}`;
   }
 
@@ -575,6 +575,29 @@
     }).join('')}</div>`;
   }
 
+  function pickMeetSheetHtml(state) {
+    const query = (state && state.meetPickQuery) || '';
+    const rows = C.searchMeets((state && state.meets) || [], query);
+    const list = rows.map(meet => {
+      const place = meet.address || ((meet.aliases || []).length ? ('Also ' + meet.aliases.join(', ')) : '');
+      return `<article class="card dsp-pick-row dsp-meet-pick-row" data-meet-id="${esc(meet.id)}">
+        <button type="button" class="dsp-pick-main dsp-meet-pick" data-meet-id="${esc(meet.id)}" data-insert="${esc(C.meetSpotInsertText(meet)).replace(/\n/g, '&#10;')}">
+          <strong>${esc(meet.name || 'Meet spot')}</strong>
+          ${place ? `<span class="muted">${esc(place)}</span>` : '<span class="muted">Saved Meet Spot</span>'}
+        </button>
+      </article>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Meet Spot">
+        ${sheetTop('Meet Spot')}
+        <label for="dsp-meet-pick-q">Search meet spots</label>
+        <input type="text" id="dsp-meet-pick-q" value="${esc(query)}" placeholder="Name, alias, address" autocomplete="off">
+        <div id="dsp-meet-pick-list">${list || '<p class="card">No meet spots match that search.</p>'}</div>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+
   function pickCustomerSheetHtml(state) {
     const query = (state && state.pickQuery) || '';
     const rows = C.searchCustomers((state && state.customers) || [], query);
@@ -606,10 +629,11 @@
   }
 
   function contactMapsButtons(addr) {
+    const text = (addr && addr.text) || '';
     const stop = {
       lat: addr && addr.lat,
       lng: addr && addr.lng,
-      address: (addr && addr.text) || '',
+      address: text && M.mapsQueryAddress ? M.mapsQueryAddress(text) : text,
     };
     return navButtons(stop);
   }
@@ -826,7 +850,7 @@
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
-    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, contactSheetHtml, shareFile,
+    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
     postTextHtml, addressRowsPreview, addrLinkHtml,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;
