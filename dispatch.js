@@ -1305,10 +1305,10 @@ const DspUI = {
         if (!box) return;
         box.insertAdjacentHTML('beforeend', DspDir.addressRowHtml({ text: '', label: 'Home' }, box.children.length));
         bindCustomerRowActs();
-        bindPlaceSearch(document.getElementById('dsp-sheet'));
+        bindAddressAutocomplete(document.getElementById('dsp-sheet'));
       };
       bindCustomerRowActs();
-      bindPlaceSearch(wrap);
+      bindAddressAutocomplete(wrap);
       bindMeetPinSync();
     }
     function bindMeetPinSync() {
@@ -1324,53 +1324,92 @@ const DspUI = {
         if (lngEl) lngEl.value = String(pin.lng);
       });
     }
-    function bindPlaceSearch(wrap) {
+    function hideAddressSuggest(lookup) {
+      if (!lookup) return;
+      const list = lookup.querySelector('.dsp-addr-suggest');
+      const status = lookup.querySelector('.dsp-addr-status');
+      if (list) { list.hidden = true; list.innerHTML = ''; }
+      if (status) { status.hidden = true; status.textContent = ''; }
+    }
+    function bindAddressAutocomplete(wrap) {
       if (!wrap) return;
-      wrap.querySelectorAll('.dsp-place-search').forEach(box => {
-        if (box._bound) return;
-        box._bound = true;
-        const input = box.querySelector('.dsp-place-q');
-        const go = box.querySelector('.dsp-place-go');
-        const run = () => runPlaceSearch(box);
-        if (go) go.onclick = run;
-        if (input) input.addEventListener('keydown', e => {
-          if (e.key === 'Enter') { e.preventDefault(); run(); }
+      wrap.querySelectorAll('.dsp-addr-lookup input').forEach(input => {
+        if (input._addrBound) return;
+        input._addrBound = true;
+        const lookup = input.closest('.dsp-addr-lookup');
+        input.addEventListener('input', () => {
+          input._addrSeq = (input._addrSeq || 0) + 1;
+          const seq = input._addrSeq;
+          clearTimeout(input._addrTimer);
+          const query = String(input.value || '').trim();
+          if (query.length < 3) { hideAddressSuggest(lookup); return; }
+          input._addrTimer = setTimeout(() => {
+            if (seq !== input._addrSeq) return;
+            runAddressSuggest(input, lookup, seq);
+          }, 300);
+        });
+        input.addEventListener('keydown', e => {
+          if (e.key === 'Escape') hideAddressSuggest(lookup);
+        });
+        input.addEventListener('blur', () => {
+          setTimeout(() => {
+            if (!lookup) return;
+            if (lookup.contains(document.activeElement)) return;
+            if (lookup._picking) return;
+            hideAddressSuggest(lookup);
+          }, 180);
         });
       });
     }
-    async function runPlaceSearch(box) {
-      if (!box || !window.DspMap || !DspMap.searchPlaces) return;
-      const input = box.querySelector('.dsp-place-q');
-      const status = box.querySelector('.dsp-place-status');
-      const list = box.querySelector('.dsp-place-results');
-      const query = input ? input.value : '';
+    async function runAddressSuggest(input, lookup, seq) {
+      if (!input || !lookup || !window.DspMap || !DspMap.searchPlaces) return;
+      const status = lookup.querySelector('.dsp-addr-status');
+      const list = lookup.querySelector('.dsp-addr-suggest');
+      const query = String(input.value || '').trim();
+      if (query.length < 3) { hideAddressSuggest(lookup); return; }
       if (status) { status.hidden = false; status.textContent = 'Searching…'; }
-      if (list) list.innerHTML = '';
       let found;
       try { found = await DspMap.searchPlaces(query); }
       catch (e) { found = { results: [], status: 'offline' }; }
+      if (seq !== input._addrSeq) return;
+      if (String(input.value || '').trim() !== query) return;
       const results = (found && found.results) || [];
       if (!results.length) {
-        if (status) status.textContent = DspMap.placeSearchStatus(found && found.status);
+        if (list) { list.hidden = true; list.innerHTML = ''; }
+        if (status) {
+          status.hidden = false;
+          status.textContent = DspMap.placeSearchStatus(found && found.status);
+        }
         return;
       }
       if (status) { status.hidden = true; status.textContent = ''; }
-      if (list) {
-        list.innerHTML = DspDir.placeResultsHtml(results);
-        list.querySelectorAll('[data-place-hit]').forEach(btn => {
-          btn.onclick = () => applyPlaceHit(box, results[Number(btn.dataset.placeHit)]);
-        });
-      }
+      if (!list) return;
+      list.hidden = false;
+      list.innerHTML = DspDir.placeResultsHtml(results);
+      list.querySelectorAll('[data-place-hit]').forEach(btn => {
+        const pick = e => {
+          if (e) { e.preventDefault(); e.stopPropagation(); }
+          if (lookup._picking) return;
+          lookup._picking = true;
+          applyAddressHit(input, lookup, results[Number(btn.dataset.placeHit)]);
+          setTimeout(() => { lookup._picking = false; }, 250);
+        };
+        btn.addEventListener('pointerdown', pick);
+        btn.addEventListener('mousedown', e => { e.preventDefault(); });
+        btn.addEventListener('click', pick);
+      });
     }
-    function applyPlaceHit(box, hit) {
-      if (!box || !hit) return;
-      const scope = box.dataset.placeScope || 'meet';
-      if (scope === 'meet') {
+    function applyAddressHit(input, lookup, hit) {
+      if (!input || !hit) return;
+      input._addrSeq = (input._addrSeq || 0) + 1;
+      clearTimeout(input._addrTimer);
+      if (hit.address) input.value = hit.address;
+      const meet = input.id === 'sheet-meet-address';
+      if (meet) {
         const nameEl = document.getElementById('sheet-meet-name');
-        const creating = !(state.sheet && state.sheet.draft && state.sheet.draft.id);
-        if (nameEl && hit.name && (creating || !String(nameEl.value || '').trim())) nameEl.value = hit.name;
-        const addr = document.getElementById('sheet-meet-address');
-        if (addr && hit.address) addr.value = hit.address;
+        if (nameEl && !String(nameEl.value || '').trim() && DspMap.isBusinessPlaceName && DspMap.isBusinessPlaceName(hit)) {
+          nameEl.value = hit.name;
+        }
         const latEl = document.getElementById('sheet-meet-lat');
         const lngEl = document.getElementById('sheet-meet-lng');
         const pinEl = document.getElementById('sheet-meet-pin');
@@ -1380,18 +1419,11 @@ const DspUI = {
         const kind = document.getElementById('sheet-pin-kind');
         if (kind) kind.querySelectorAll('[data-pin]').forEach(btn => btn.classList.toggle('on', btn.dataset.pin === 'exact'));
       } else {
-        const row = box.closest('.dsp-addr-row');
-        if (row) {
-          const text = row.querySelector('.sheet-addr-text');
-          const pin = row.querySelector('.sheet-addr-pin');
-          if (text && hit.address) text.value = hit.address;
-          if (pin) pin.value = hit.lat + ', ' + hit.lng;
-        }
+        const row = input.closest('.dsp-addr-row');
+        const pin = row && row.querySelector('.sheet-addr-pin');
+        if (pin) pin.value = hit.lat + ', ' + hit.lng;
       }
-      const list = box.querySelector('.dsp-place-results');
-      const status = box.querySelector('.dsp-place-status');
-      if (list) list.innerHTML = '';
-      if (status) { status.hidden = false; status.textContent = 'Filled from search. You can still edit the address or pin.'; }
+      hideAddressSuggest(lookup);
     }
     function bindCustomerRowActs() {
       const wrap = document.getElementById('dsp-sheet');

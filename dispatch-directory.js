@@ -273,37 +273,36 @@
     return `<div id="sheet-addresses">${rows.map((a, i) => addressRowHtml(a, i)).join('')}</div>
       <button type="button" class="chip" id="sheet-address-add">+ Add Address</button>`;
   }
-  function placeSearchHtml(scope) {
-    return `<div class="dsp-place-search" data-place-scope="${esc(scope || 'meet')}">
-      <label>Find place online</label>
-      <p class="muted dsp-place-help">Search Saskatoon place or address (e.g. Buffet World)</p>
-      <div class="dsp-place-row">
-        <input type="text" class="dsp-place-q" placeholder="Search Saskatoon place or address (e.g. Buffet World)" autocomplete="off" aria-label="Search Saskatoon place or address (e.g. Buffet World)">
-        <button type="button" class="chip dsp-place-go">Search</button>
-      </div>
-      <p class="muted dsp-place-status" hidden></p>
-      <div class="dsp-place-results"></div>
+  function addressLookupHtml(opts) {
+    const o = opts || {};
+    const id = o.id ? ` id="${esc(o.id)}"` : '';
+    const cls = o.className ? ` class="${esc(o.className)}"` : '';
+    return `<div class="dsp-addr-lookup">
+      <input type="text"${id}${cls} value="${esc(o.value || '')}" placeholder="${esc(o.placeholder || 'Street address')}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-autocomplete="list">
+      <div class="dsp-addr-suggest" hidden role="listbox"></div>
+      <p class="muted dsp-addr-status" hidden></p>
     </div>`;
   }
   function placeResultsHtml(results) {
-    return (results || []).map((hit, i) =>
-      `<button type="button" class="dsp-place-hit" data-place-hit="${i}">
-        <strong>${esc(hit.name || 'Place')}</strong>
-        <span class="muted">${esc(hit.address || '')}</span>
-      </button>`
-    ).join('');
+    return (results || []).map((hit, i) => {
+      const street = hit.streetLine || hit.name || hit.address || 'Place';
+      const region = hit.regionLine || [hit.city, 'SK'].filter(Boolean).join(', ');
+      return `<button type="button" class="dsp-place-hit" data-place-hit="${i}" role="option">
+        <strong>${esc(street)}</strong>
+        <span class="muted">${esc(region)}</span>
+      </button>`;
+    }).join('');
   }
   function addressRowHtml(addr, i) {
     const row = C.coerceAddress(addr) || C.blankAddress('', 'Home');
     const opts = (C.ADDRESS_TYPES || ['Home', 'Work', 'Other']).map(t => `<option value="${t}"${row.label === t ? ' selected' : ''}>${t}</option>`).join('');
     const pin = row.lat != null && row.lng != null ? (row.lat + ', ' + row.lng) : '';
-    const addrId = i === 0 ? ' id="sheet-address"' : '';
+    const addrId = i === 0 ? 'sheet-address' : '';
     const pinId = i === 0 ? ' id="sheet-pin"' : '';
     const hereId = i === 0 ? ' id="sheet-cust-here"' : '';
     return `<div class="dsp-addr-row" data-addr-row="${i}">
       <select class="sheet-addr-label" aria-label="Address label">${opts}</select>
-      <input type="text" class="sheet-addr-text"${addrId} value="${esc(row.text || '')}" placeholder="Street address" autocomplete="off">
-      ${placeSearchHtml('address')}
+      ${addressLookupHtml({ id: addrId, className: 'sheet-addr-text', value: row.text || '', placeholder: 'Street address' })}
       <div class="dsp-pin-row">
         <input type="text" class="sheet-addr-pin"${pinId} value="${esc(pin)}" placeholder="Paste pin: lat, lng or maps link" autocomplete="off">
         <div class="dsp-addr-acts">
@@ -350,9 +349,9 @@
       <div class="dsp-sheet" role="dialog" aria-label="Meet spot">
         ${sheetTop(draft.id ? 'Edit meet spot' : 'Add meet spot')}
         ${field('sheet-meet-name', 'Display name', draft.name)}
-        ${placeSearchHtml('meet')}
         ${field('sheet-meet-aliases', 'Aliases', (draft.aliases || []).join(', '))}
-        ${field('sheet-meet-address', 'Street address', draft.address)}
+        <label for="sheet-meet-address">Street address</label>
+        ${addressLookupHtml({ id: 'sheet-meet-address', value: draft.address || '', placeholder: 'Street address' })}
         ${field('sheet-meet-lat', 'Latitude', draft.lat == null ? '' : draft.lat, 'inputmode="decimal"')}
         ${field('sheet-meet-lng', 'Longitude', draft.lng == null ? '' : draft.lng, 'inputmode="decimal"')}
         <div class="dsp-pin-row">
@@ -620,6 +619,6 @@
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
-    suggestHtml, phoneRowHtml, addressRowHtml, placeSearchHtml, placeResultsHtml, pickCustomerSheetHtml, contactSheetHtml, shareFile,
+    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, contactSheetHtml, shareFile,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

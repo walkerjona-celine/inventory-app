@@ -262,26 +262,106 @@
 
   const PLACE_LAT = 52.1332;
   const PLACE_LON = -106.6700;
-  const PLACE_VIEWBOX = '-106.85,52.25,-106.48,52.03';
+  const PLACE_VIEWBOX = '-110.0,60.0,-101.3,49.0';
+  const PLACE_ORIGIN = { lat: PLACE_LAT, lng: PLACE_LON };
   function photonSearchUrl(query) {
-    return 'https://photon.komoot.io/api/?q=' + encodeURIComponent(query) + '&lat=' + PLACE_LAT + '&lon=' + PLACE_LON + '&limit=6';
+    return 'https://photon.komoot.io/api/?q=' + encodeURIComponent(query) + '&lat=' + PLACE_LAT + '&lon=' + PLACE_LON + '&limit=10';
   }
   function nominatimSearchUrl(query) {
-    const q = /\bsaskatoon\b/i.test(query) ? query : (query + ' Saskatoon SK');
     return 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=ca&viewbox='
-      + PLACE_VIEWBOX + '&bounded=0&limit=6&q=' + encodeURIComponent(q);
+      + PLACE_VIEWBOX + '&bounded=0&limit=8&q=' + encodeURIComponent(String(query || '').trim());
   }
   function shortRegion(state) {
     const s = String(state || '').trim();
     if (!s || /saskatchewan/i.test(s) || s === 'SK') return 'SK';
     return s;
   }
+  function placeLocality(parts) {
+    const p = parts || {};
+    return String(p.city || p.town || p.village || p.hamlet || p.municipality || p.county || '').trim();
+  }
   function cleanPlaceAddress(parts) {
     const street = [parts.housenumber, parts.street].filter(Boolean).join(' ').trim();
-    const city = parts.city || parts.town || parts.village || 'Saskatoon';
+    const city = placeLocality(parts);
     const region = shortRegion(parts.state);
     const line = [street, city, region].filter(Boolean).join(', ');
     return line || String(parts.fallback || '').trim();
+  }
+  function streetPlaceLine(parts, name) {
+    const street = [parts.housenumber, parts.street].filter(Boolean).join(' ').trim();
+    if (street) return street;
+    return String(name || parts.street || parts.fallback || '').trim();
+  }
+  function regionPlaceLine(city, state) {
+    return [String(city || '').trim(), shortRegion(state)].filter(Boolean).join(', ');
+  }
+  function isCanadaPlace(country, countrycode) {
+    const code = String(countrycode || '').trim().toLowerCase();
+    const name = String(country || '').trim().toLowerCase();
+    if (code) return code === 'ca';
+    if (name) return name === 'canada' || name === 'ca';
+    return true;
+  }
+  function isSaskatchewanPlace(state) {
+    const s = String(state || '').trim();
+    return !s || /saskatchewan/i.test(s) || s === 'SK';
+  }
+  function placeDedupeKey(hit) {
+    const addr = String(hit && hit.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const name = String(hit && hit.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const lat = hit && hit.lat != null ? Number(hit.lat).toFixed(4) : '';
+    const lng = hit && hit.lng != null ? Number(hit.lng).toFixed(4) : '';
+    return addr + '|' + name + '|' + lat + ',' + lng;
+  }
+  function rankPlaceResults(results, limit) {
+    const cap = limit || 6;
+    const seen = [];
+    const kept = [];
+    (results || []).forEach(hit => {
+      if (!hit) return;
+      if (hit.country || hit.countrycode) {
+        if (!isCanadaPlace(hit.country, hit.countrycode)) return;
+      }
+      const key = placeDedupeKey(hit);
+      const near = kept.find(prev => {
+        const km = haversineKm(prev, hit);
+        const sameAddr = String(prev.address || '').toLowerCase() === String(hit.address || '').toLowerCase();
+        const sameName = String(prev.name || '').toLowerCase() === String(hit.name || '').toLowerCase();
+        return sameAddr || (km != null && km < 0.04 && sameName);
+      });
+      if (near || seen.indexOf(key) >= 0) return;
+      seen.push(key);
+      kept.push(hit);
+    });
+    kept.sort((a, b) => {
+      const aSk = isSaskatchewanPlace(a.state) ? 0 : 1;
+      const bSk = isSaskatchewanPlace(b.state) ? 0 : 1;
+      if (aSk !== bSk) return aSk - bSk;
+      const da = haversineKm(PLACE_ORIGIN, a);
+      const db = haversineKm(PLACE_ORIGIN, b);
+      return (da == null ? 1e9 : da) - (db == null ? 1e9 : db);
+    });
+    return kept.slice(0, cap);
+  }
+  function placeHit(fields) {
+    const city = placeLocality(fields);
+    const streetLine = streetPlaceLine(fields, fields.name);
+    const regionLine = regionPlaceLine(city, fields.state);
+    const name = String(fields.name || streetLine || fields.address || '').trim();
+    const address = String(fields.address || streetLine || name).trim();
+    return {
+      name: name,
+      address: address,
+      streetLine: streetLine || name,
+      regionLine: regionLine,
+      city: city,
+      state: String(fields.state || '').trim(),
+      country: String(fields.country || '').trim(),
+      countrycode: String(fields.countrycode || '').trim(),
+      lat: fields.lat,
+      lng: fields.lng,
+      source: fields.source,
+    };
   }
   function parsePhotonPlaces(data) {
     const feats = data && data.features || [];
@@ -291,19 +371,42 @@
       const coords = feat && feat.geometry && feat.geometry.coordinates || [];
       const pin = finitePin(coords[1], coords[0]);
       if (!pin) return;
-      const name = String(props.name || props.street || '').trim();
-      const address = cleanPlaceAddress({
+      const parts = {
         housenumber: props.housenumber,
         street: props.street,
         city: props.city,
         town: props.town,
+        village: props.village,
+        hamlet: props.hamlet,
+        municipality: props.municipality,
+        county: props.county,
         state: props.state,
         fallback: props.name,
-      });
+      };
+      const name = String(props.name || props.street || '').trim();
+      const address = cleanPlaceAddress(parts);
       if (!name && !address) return;
-      out.push({ name: name || address, address: address || name, lat: pin.lat, lng: pin.lng, source: 'photon' });
+      out.push(placeHit({
+        name: name || address,
+        address: address || name,
+        housenumber: parts.housenumber,
+        street: parts.street,
+        city: parts.city,
+        town: parts.town,
+        village: parts.village,
+        hamlet: parts.hamlet,
+        municipality: parts.municipality,
+        county: parts.county,
+        state: parts.state,
+        country: props.country,
+        countrycode: props.countrycode,
+        fallback: parts.fallback,
+        lat: pin.lat,
+        lng: pin.lng,
+        source: 'photon',
+      }));
     });
-    return out;
+    return rankPlaceResults(out, 8);
   }
   function parseNominatimPlaces(rows) {
     const out = [];
@@ -312,17 +415,41 @@
       if (!pin) return;
       const addr = row.address || {};
       const name = String(row.name || addr.amenity || addr.shop || addr.building || '').trim();
-      const address = cleanPlaceAddress({
+      const parts = {
         housenumber: addr.house_number,
         street: addr.road || addr.pedestrian,
-        city: addr.city || addr.town || addr.village,
+        city: addr.city,
+        town: addr.town,
+        village: addr.village,
+        hamlet: addr.hamlet,
+        municipality: addr.municipality,
+        county: addr.county,
         state: addr.state,
         fallback: row.display_name,
-      });
+      };
+      const address = cleanPlaceAddress(parts);
       if (!name && !address) return;
-      out.push({ name: name || address, address: address || name, lat: pin.lat, lng: pin.lng, source: 'nominatim' });
+      out.push(placeHit({
+        name: name || address,
+        address: address || name,
+        housenumber: parts.housenumber,
+        street: parts.street,
+        city: parts.city,
+        town: parts.town,
+        village: parts.village,
+        hamlet: parts.hamlet,
+        municipality: parts.municipality,
+        county: parts.county,
+        state: parts.state,
+        country: addr.country,
+        countrycode: addr.country_code,
+        fallback: parts.fallback,
+        lat: pin.lat,
+        lng: pin.lng,
+        source: 'nominatim',
+      }));
     });
-    return out;
+    return rankPlaceResults(out, 8);
   }
   async function readJsonResponse(res) {
     if (!res || !res.ok) return null;
@@ -337,13 +464,13 @@
     try {
       const photon = await run(photonSearchUrl(q), { headers: { Accept: 'application/json' } });
       const data = await readJsonResponse(photon);
-      const results = parsePhotonPlaces(data).slice(0, 5);
+      const results = rankPlaceResults(parsePhotonPlaces(data), 6);
       if (results.length) return { results: results, status: 'ok', source: 'photon' };
     } catch (e) { photonFailed = true; }
     try {
       const nom = await run(nominatimSearchUrl(q), { headers: { Accept: 'application/json' } });
       const data = await readJsonResponse(nom);
-      const results = parseNominatimPlaces(data).slice(0, 5);
+      const results = rankPlaceResults(parseNominatimPlaces(data), 6);
       if (results.length) return { results: results, status: 'ok', source: 'nominatim' };
       return { results: [], status: 'none', source: 'nominatim' };
     } catch (e) {
@@ -356,6 +483,18 @@
     if (status === 'none') return 'No matching place found. Try a street address or a nearby landmark.';
     return '';
   }
+  function isBusinessPlaceName(hit) {
+    const name = String(hit && hit.name || '').trim();
+    if (!name) return false;
+    const street = String(hit && hit.streetLine || '').trim();
+    const city = String(hit && hit.city || '').trim();
+    const address = String(hit && hit.address || '').trim();
+    if (street && name.toLowerCase() === street.toLowerCase()) return false;
+    if (city && name.toLowerCase() === city.toLowerCase()) return false;
+    if (address && name.toLowerCase() === address.toLowerCase()) return false;
+    if (/^\d/.test(name)) return false;
+    return true;
+  }
 
   const api = {
     URBAN_KMH, ETA_TEMPLATES,
@@ -363,8 +502,8 @@
     googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
     isNotePost, isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,
-    PLACE_LAT, PLACE_LON, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,
-    searchPlaces, placeSearchStatus, cleanPlaceAddress,
+    PLACE_LAT, PLACE_LON, PLACE_VIEWBOX, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,
+    searchPlaces, placeSearchStatus, cleanPlaceAddress, placeLocality, rankPlaceResults, isBusinessPlaceName,
   };
   root.DspMap = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
