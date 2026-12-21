@@ -1,7 +1,8 @@
 /* Live map, drive-time estimates, and road links. Pure logic, no DOM.
-   Open-stop pins are resolved from saved cards and pasted post text.
-   Driver GPS stays in the caller's memory. Nothing here stores a trail,
-   a base, a restock location, or a history of stops. */
+   Active-stop pins are resolved from saved cards, pasted post text, and
+   cached geocodes of delivery addresses. Driver GPS stays in the caller's
+   memory. Nothing here stores a trail, a base, a restock location, or a
+   history of stops. */
 (function (root) {
   const C = root.DspContacts;
   const URBAN_KMH = 40;
@@ -102,28 +103,218 @@
       return 'https://www.google.com/maps/dir/?api=1&destination=' + stop.lat + ',' + stop.lng + '&travelmode=driving';
     }
     if (stop && stop.address) {
-      return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(stop.address) + '&travelmode=driving';
+      return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(mapsQueryAddress(stop.address) || stop.address) + '&travelmode=driving';
     }
     return '';
   }
   const MAP_TOWNS = [
     'saskatoon', 'martensville', 'warman', 'osler', 'dalmeny', 'langham', 'clavet',
     'regina', 'prince albert', 'moose jaw', 'north battleford', 'yorkton', 'swift current',
+    'nipawin', 'humboldt', 'melfort', 'lloydminster', 'estevan', 'weyburn', 'kindersley',
+    'melville', 'outlook', 'rosthern', 'hague', 'vonda', 'shellbrook', 'tisdale',
+    'meadow lake', 'la ronge', 'battleford',
   ];
+  const STREET_TYPE_RE = '(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Blvd|Boulevard|Way|Cres|Crescent|Pl|Place|Ct|Court|Lane|Ln|Terr|Terrace|Hwy|Highway|Cir|Circle|Trail|Tr|Gate|Bay|Close|Grove|Park|Row|Sq|Square)';
+  const STREET_LINE_RE = new RegExp('^\\d+[A-Za-z]?\\s+[A-Za-z0-9.\'\\-]+(?:\\s+[A-Za-z0-9.\'\\-]+){0,6}\\s+' + STREET_TYPE_RE + '\\.?(?:\\s+(?:[NSEW]|West|East|North|South))?\\.?(?:\\s*,.*)?$', 'i');
+  const STREET_IN_LINE_RE = new RegExp('\\b\\d+[A-Za-z]?\\s+[A-Za-z0-9.\'\\-]+(?:\\s+[A-Za-z0-9.\'\\-]+){0,6}\\s+' + STREET_TYPE_RE + '\\.?(?:\\s+(?:[NSEW]|West|East|North|South))?\\.?(?:\\s*,\\s*[A-Za-z][A-Za-z .\'-]*)?', 'ig');
+  function addrNorm(text) {
+    return C && C.normText ? C.normText(text) : String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function isCountryToken(part) {
+    return /^(canada|ca)$/i.test(String(part || '').trim());
+  }
+  function isRegionToken(part) {
+    return /^(sk|sask|saskatchewan)$/i.test(String(part || '').trim());
+  }
+  function namedTownInAddress(text) {
+    const n = ' ' + addrNorm(text) + ' ';
+    const towns = MAP_TOWNS.slice().sort((a, b) => b.length - a.length);
+    for (let i = 0; i < towns.length; i++) {
+      if (n.indexOf(' ' + towns[i] + ' ') >= 0) return towns[i];
+    }
+    return '';
+  }
+  function titleCaseTown(town) {
+    return String(town || '').replace(/\b[a-z]/g, ch => ch.toUpperCase());
+  }
   function hasCityOrProvince(text) {
     const raw = String(text || '').trim();
     if (!raw) return false;
     if (/\b(?:SK|Sask(?:atchewan)?)\b/i.test(raw)) return true;
+    if (namedTownInAddress(raw)) return true;
     const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
-    if (parts.length >= 2 && /[A-Za-z]{3,}/.test(parts[parts.length - 1])) return true;
-    const n = C && C.normText ? C.normText(raw) : raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    return MAP_TOWNS.some(town => (' ' + n + ' ').indexOf(' ' + town + ' ') >= 0);
+    const meaningful = parts.filter(part => !isCountryToken(part) && !isRegionToken(part));
+    if (meaningful.length >= 2) {
+      const last = meaningful[meaningful.length - 1];
+      if (/[A-Za-z]{3,}/.test(last) && !/^\d/.test(last) && !new RegExp('\\b' + STREET_TYPE_RE + '\\b', 'i').test(last)) return true;
+    }
+    return false;
+  }
+  function cleanAddressText(text) {
+    return String(text || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/\.+\s*,/g, ',')
+      .replace(/\s+,/g, ',')
+      .replace(/,+/g, ',')
+      .replace(/,\s*/g, ', ')
+      .replace(/[.\s]+$/g, '')
+      .trim();
+  }
+  function ordinalSuffix(num) {
+    const n = Number(num);
+    const v = n % 100;
+    if (v >= 11 && v <= 13) return 'th';
+    switch (n % 10) {
+      case 1: return 'st';
+      case 2: return 'nd';
+      case 3: return 'rd';
+      default: return 'th';
+    }
+  }
+  function fixBrokenOrdinals(text) {
+    let s = String(text || '');
+    s = s.replace(/\b(\d+)\s+(st|nd|rd|th)\b/g, '$1$2');
+    s = s.replace(/\b(\d+)\s+(TH|ND|RD)\b/g, (_, n, suf) => n + String(suf).toLowerCase());
+    s = s.replace(/\b(\d+)(st|nd|rd|th)\b/g, (_, n) => n + ordinalSuffix(n));
+    return s;
+  }
+  function expandLetteredAvenues(text) {
+    return String(text || '').replace(/\b(?:ave|avenue)\.?\s+([A-Za-z])\s+(n|s|north|south)\b/gi, (_, letter, dir) => {
+      return 'Avenue ' + String(letter).toUpperCase() + ' ' + (/^n/i.test(dir) ? 'North' : 'South');
+    });
+  }
+  function insertOrdinalStreetType(text) {
+    return String(text || '').replace(/\b(\d+(?:st|nd|rd|th))\s+(?!(?:st|street|ave|avenue|rd|road|dr|drive)\b)(west|east|north|south|w|e|n|s)\b/gi, '$1 St $2');
+  }
+  function expandStreetDirectionals(text) {
+    const dirs = { n: 'North', s: 'South', e: 'East', w: 'West', north: 'North', south: 'South', east: 'East', west: 'West' };
+    return String(text || '').replace(new RegExp('\\b(' + STREET_TYPE_RE + ')\\.?\\s+(n|s|e|w|north|south|east|west)\\b', 'ig'), (full, type, dir) => {
+      const kind = String(type || '').toLowerCase();
+      const token = String(dir || '').toLowerCase();
+      if ((kind === 'ave' || kind === 'avenue') && token.length === 1) return full;
+      return type + ' ' + (dirs[token] || dir);
+    });
+  }
+  function tidyStreetTokens(text) {
+    return String(text || '')
+      .replace(/\b(rd)\b/gi, 'Rd')
+      .replace(/\b(st)\b/gi, 'St')
+      .replace(/\b(ave)\b/gi, 'Ave')
+      .replace(/\b(dr)\b/gi, 'Dr')
+      .replace(/\b(cres)\b/gi, 'Crescent')
+      .replace(/\b(blvd)\b/gi, 'Blvd')
+      .replace(/\b(circle|cir)\b/gi, 'Circle')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function normalizeStreetLine(text, opts) {
+    const geocode = !!(opts && opts.geocode);
+    let street = cleanAddressText(text);
+    street = street.replace(/^(\d+[A-Za-z]?)\s+-\s*/, '$1 ');
+    street = street.replace(/^(\d+)-(\d+)\s+(st|nd|rd|th)\b/i, '$1-$2$3');
+    street = fixBrokenOrdinals(street);
+    street = expandLetteredAvenues(street);
+    street = insertOrdinalStreetType(street);
+    if (geocode) street = expandStreetDirectionals(street);
+    street = tidyStreetTokens(street);
+    return street.replace(/\s+/g, ' ').trim();
+  }
+  function stripUnitFromStreet(street) {
+    let s = String(street || '').trim();
+    s = s.replace(/^(\d+[A-Za-z]?)\s+-\s*/, '$1 ');
+    s = s.replace(/^(\d+)[A-Za-z]?-(\d+[A-Za-z]?)\s+/, '$2 ');
+    s = s.replace(/^(\d+)-(\d+(?:st|nd|rd|th)\b)/i, '$2');
+    s = s.replace(/\b(?:unit|suite|apt|apartment|#)\s*[A-Za-z0-9-]+\b/ig, ' ');
+    s = s.replace(/^(\d+)\s+[A-Za-z]\s+(?=\d)/, '$1 ');
+    s = s.replace(/^(\d+)[A-Za-z]\b/, '$1');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+  function streetWithoutHouse(street) {
+    return stripUnitFromStreet(street).replace(/^\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?\s+/, '').replace(/^-\s*/, '').trim();
+  }
+  function splitStreetLocality(text) {
+    const cleaned = cleanAddressText(text);
+    const town = namedTownInAddress(cleaned);
+    let street = cleaned.replace(/,?\s*Canada\s*$/i, '').replace(/,?\s*(?:SK|Saskatchewan)\s*$/i, '').trim();
+    if (town) {
+      const townRe = new RegExp(',?\\s*' + town.replace(/\s+/g, '\\s+') + '\\s*$', 'i');
+      street = street.replace(townRe, '').replace(/,\s*$/, '').trim();
+      return { street: street, city: titleCaseTown(town), region: 'SK', defaulted: false };
+    }
+    const bits = street.split(',').map(s => s.trim()).filter(Boolean);
+    if (bits.length >= 2 && !/^\d/.test(bits[bits.length - 1]) && !isCountryToken(bits[bits.length - 1])) {
+      const city = bits.pop();
+      return { street: bits.join(', '), city: city, region: 'SK', defaulted: false };
+    }
+    return { street: bits.join(', ') || street, city: 'Saskatoon', region: 'SK', defaulted: true };
+  }
+  function formatPlaceQuery(street, city, region, withCanada) {
+    return [String(street || '').trim(), String(city || '').trim(), String(region || 'SK').trim()]
+      .concat(withCanada ? ['Canada'] : [])
+      .filter(Boolean)
+      .join(', ');
+  }
+  function shouldRewriteAddress(text) {
+    const t = cleanAddressText(text);
+    if (!t) return false;
+    if (looksLikeStreetAddress(t) || looksLikeStreetAddress(String(text || '').trim())) return true;
+    if (/^\d/.test(t)) return true;
+    if (/,\s*Canada\s*$/i.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t)) return true;
+    return false;
+  }
+  function normalizeAddress(text, opts) {
+    const raw = String(text || '').trim();
+    if (!raw) return '';
+    if (!shouldRewriteAddress(raw) && !shouldRewriteAddress(cleanAddressText(raw))) return cleanAddressText(raw);
+    const withCanada = !!(opts && opts.canada);
+    const geocode = !!(opts && opts.geocode);
+    const parts = splitStreetLocality(raw);
+    const street = normalizeStreetLine(parts.street, { geocode: geocode });
+    if (!street) return formatPlaceQuery('', parts.city, parts.region, withCanada);
+    return formatPlaceQuery(street, parts.city, parts.region, withCanada);
+  }
+  function addressDefaultedToSaskatoon(text) {
+    if (!shouldRewriteAddress(text)) return false;
+    return !!splitStreetLocality(text).defaulted;
+  }
+  function geocodeQueries(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return [];
+    if (!shouldRewriteAddress(raw)) return [raw];
+    const parts = splitStreetLocality(raw);
+    const fullStreet = normalizeStreetLine(parts.street, { geocode: true });
+    const strippedStreet = normalizeStreetLine(stripUnitFromStreet(parts.street), { geocode: true });
+    const streetOnly = normalizeStreetLine(streetWithoutHouse(parts.street), { geocode: true });
+    const queries = [];
+    const push = q => {
+      const next = String(q || '').trim();
+      if (next && queries.indexOf(next) < 0) queries.push(next);
+    };
+    push(formatPlaceQuery(fullStreet, parts.city, parts.region, true));
+    if (strippedStreet && strippedStreet !== fullStreet) push(formatPlaceQuery(strippedStreet, parts.city, parts.region, true));
+    if (streetOnly) push(formatPlaceQuery(streetOnly, parts.city, parts.region, true));
+    if (!queries.length) push(raw);
+    return queries;
   }
   function mapsQueryAddress(text) {
     const t = String(text || '').trim();
     if (!t) return '';
-    if (hasCityOrProvince(t)) return t;
-    return t + ', Saskatoon, SK';
+    if (!shouldRewriteAddress(t)) return t;
+    return normalizeAddress(t) || t;
+  }
+  function looksLikeImportedStreet(line) {
+    const t = cleanAddressText(line);
+    if (!t) return false;
+    if (/^\d+[A-Za-z]?(?:\s*-\s*\d+[A-Za-z]?)?\s+(?:ave|avenue)\.?\s+[A-Za-z](?:\s+(?:n|s|north|south))?\b/i.test(t)) return true;
+    if (/^\d+[A-Za-z]?-\d/.test(t) && /[A-Za-z]/.test(t)) return true;
+    if (/^\d+[A-Za-z]?\s+-\s*\d/.test(t)) return true;
+    if (/^\d+\s+\d+\s*(?:st|nd|rd|th)\b/i.test(t)) return true;
+    if (/^\d+[A-Za-z]\s+[A-Za-z]/.test(t)) return true;
+    if (/^\d+\s+[A-Za-z]\s+\d+/.test(t)) return true;
+    if (/^\d+.+\b(?:unit|suite|apt|apartment)\b/i.test(t)) return true;
+    if (/^\d+[A-Za-z0-9 .'\-]+,\s*Canada\s*$/i.test(t) && /[A-Za-z]/.test(t)) return true;
+    return false;
   }
   function looksLikeStreetAddress(line) {
     const t = String(line || '').trim();
@@ -131,20 +322,24 @@
     if (/^\$/.test(t)) return false;
     if (/^\d+(?:\.\d+)?\s*(?:co|r|cf|boxes?|cartons?|pcs?)?$/i.test(t)) return false;
     if (C && C.phoneKey && C.phoneKey(t) && C.digits(t).length >= 7 && !/[A-Za-z]/.test(t)) return false;
-    return /^\d+[A-Za-z]?\s+[A-Za-z0-9.'\-]+(?:\s+[A-Za-z0-9.'\-]+){0,6}\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Blvd|Boulevard|Way|Cres|Crescent|Pl|Place|Ct|Court|Lane|Ln|Terr|Terrace|Hwy|Highway|Cir|Circle|Trail|Tr|Gate|Bay|Close|Grove|Park|Row|Sq|Square)\.?(?:\s+(?:[NSEW]|West|East|North|South))?\.?(?:\s*,.*)?$/i.test(t);
+    if (STREET_LINE_RE.test(t) || STREET_LINE_RE.test(cleanAddressText(t))) return true;
+    return looksLikeImportedStreet(t);
   }
   function streetAddressInLine(line) {
     const raw = String(line || '');
-    const re = /\b\d+[A-Za-z]?\s+[A-Za-z0-9.'\-]+(?:\s+[A-Za-z0-9.'\-]+){0,6}\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Blvd|Boulevard|Way|Cres|Crescent|Pl|Place|Ct|Court|Lane|Ln|Terr|Terrace|Hwy|Highway|Cir|Circle|Trail|Tr|Gate|Bay|Close|Grove|Park|Row|Sq|Square)\.?(?:\s+(?:[NSEW]|West|East|North|South))?\.?(?:\s*,\s*[A-Za-z][A-Za-z .'-]*)?/ig;
-    const m = re.exec(raw);
-    return m ? m[0].trim() : '';
+    STREET_IN_LINE_RE.lastIndex = 0;
+    const m = STREET_IN_LINE_RE.exec(raw);
+    if (m) return m[0].trim();
+    const cleaned = cleanAddressText(raw);
+    if (looksLikeStreetAddress(cleaned) || looksLikeStreetAddress(raw.trim())) return raw.trim();
+    return '';
   }
   function appleNavUrl(stop) {
     if (stop && stop.lat != null && stop.lng != null) {
       return 'https://maps.apple.com/?daddr=' + stop.lat + ',' + stop.lng + '&dirflg=d';
     }
     if (stop && stop.address) {
-      return 'https://maps.apple.com/?daddr=' + encodeURIComponent(stop.address) + '&dirflg=d';
+      return 'https://maps.apple.com/?daddr=' + encodeURIComponent(mapsQueryAddress(stop.address) || stop.address) + '&dirflg=d';
     }
     return '';
   }
@@ -159,8 +354,8 @@
   function multiStopHint(stops) {
     const pins = (stops || []).filter(s => s && s.lat != null && s.lng != null);
     if (pins.length >= 2) return '';
-    if (!pins.length) return 'Pin at least two open stops to launch a multi-stop route.';
-    return 'Pin one more open stop to launch a multi-stop route.';
+    if (!pins.length) return 'Pin at least two active stops to launch a multi-stop route.';
+    return 'Pin one more active stop to launch a multi-stop route.';
   }
   function telHref(phone) {
     const n = C ? C.digits(phone) : String(phone || '').replace(/\D+/g, '');
@@ -247,6 +442,7 @@
       address = customerAddress(cust);
       if (!pin) pin = customerPin(cust);
     }
+    if (!pin && address) pin = cachedGeocodePin(address);
     const phone = (cust && customerPhone(cust)) || phonesInText(text)[0] || '';
     return {
       id: post && post.id,
@@ -291,6 +487,109 @@
     if (addressText && !m.address) m.address = addressText;
     if (pin) { m.lat = pin.lat; m.lng = pin.lng; }
     return C.coerceMeet(m);
+  }
+
+  const GEOCODE_VERSION = 'v20261221v';
+  const GEOCODE_STORE = 'depot.dsp.geocode';
+  const SASKATOON_NEAR_KM = 25;
+  const memoryGeocode = { version: GEOCODE_VERSION, entries: {} };
+  function geocodeCacheKey(address) {
+    return cleanAddressText(address).toLowerCase();
+  }
+  function readGeocodeStore() {
+    try {
+      const raw = root.localStorage && root.localStorage.getItem(GEOCODE_STORE);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.entries && typeof parsed.entries === 'object') return parsed;
+      }
+    } catch (e) { /* private mode or bad cache */ }
+    return memoryGeocode;
+  }
+  function writeGeocodeStore(store) {
+    memoryGeocode.version = store.version || GEOCODE_VERSION;
+    memoryGeocode.entries = store.entries || {};
+    try {
+      if (root.localStorage) root.localStorage.setItem(GEOCODE_STORE, JSON.stringify({
+        version: memoryGeocode.version,
+        entries: memoryGeocode.entries,
+      }));
+    } catch (e) { /* keep the in-memory copy */ }
+  }
+  function cachedGeocodeEntry(address) {
+    const store = readGeocodeStore();
+    return store.entries[geocodeCacheKey(address)] || null;
+  }
+  function cachedGeocodePin(address) {
+    const hit = cachedGeocodeEntry(address);
+    if (!hit || hit.lat == null || hit.lng == null) return null;
+    if (!isInsideSaskatchewan(hit.lat, hit.lng)) return null;
+    return finitePin(hit.lat, hit.lng);
+  }
+  function cachedGeocodeMiss(address) {
+    const store = readGeocodeStore();
+    if (store.version !== GEOCODE_VERSION) return false;
+    const hit = store.entries[geocodeCacheKey(address)];
+    return !!(hit && hit.miss);
+  }
+  function rememberGeocode(address, pin) {
+    const store = readGeocodeStore();
+    const next = { version: GEOCODE_VERSION, entries: Object.assign({}, store.entries) };
+    next.entries[geocodeCacheKey(address)] = pin ? { lat: pin.lat, lng: pin.lng } : { miss: true };
+    writeGeocodeStore(next);
+  }
+  function clearGeocodeCache() {
+    writeGeocodeStore({ version: GEOCODE_VERSION, entries: {} });
+  }
+  function isNearSaskatoon(lat, lng) {
+    const km = haversineKm(PLACE_ORIGIN, { lat: Number(lat), lng: Number(lng) });
+    return km != null && km <= SASKATOON_NEAR_KM;
+  }
+  function acceptGeocodeHit(hit, defaultedSaskatoon) {
+    if (!keepSaskatchewanHit(hit)) return false;
+    if (defaultedSaskatoon && !isNearSaskatoon(hit.lat, hit.lng)) return false;
+    return true;
+  }
+  async function geocodeAddress(address, fetchFn) {
+    const raw = String(address || '').trim();
+    if (!raw) return null;
+    const cached = cachedGeocodePin(raw);
+    if (cached) return cached;
+    if (cachedGeocodeMiss(raw)) return null;
+    const queries = geocodeQueries(raw);
+    const defaulted = addressDefaultedToSaskatoon(raw);
+    let sawOffline = false;
+    for (let i = 0; i < queries.length; i++) {
+      const found = await searchPlacesOnce(queries[i], fetchFn);
+      if (found && found.status === 'offline') { sawOffline = true; break; }
+      const hit = ((found && found.results) || []).find(row => acceptGeocodeHit(row, defaulted));
+      if (hit) {
+        const pin = finitePin(hit.lat, hit.lng);
+        if (pin) {
+          rememberGeocode(raw, pin);
+          return pin;
+        }
+      }
+    }
+    if (!sawOffline) rememberGeocode(raw, null);
+    return null;
+  }
+  async function pinOpenStops(posts, customers, meets, fetchFn) {
+    const stops = openStops(posts, customers, meets, { future: true });
+    const seen = {};
+    let changed = false;
+    for (let i = 0; i < stops.length; i++) {
+      const stop = stops[i];
+      if (!stop || stop.hasPin || !stop.address) continue;
+      const key = geocodeCacheKey(stop.address);
+      if (!key || seen[key]) continue;
+      seen[key] = true;
+      if (cachedGeocodePin(stop.address)) { changed = true; continue; }
+      if (cachedGeocodeMiss(stop.address)) continue;
+      const pin = await geocodeAddress(stop.address, fetchFn);
+      if (pin) changed = true;
+    }
+    return changed;
   }
 
   const PLACE_LAT = 52.1332;
@@ -573,7 +872,7 @@
     if (!res || !res.ok) return null;
     try { return await res.json(); } catch (e) { return null; }
   }
-  async function searchPlaces(query, fetchFn) {
+  async function searchPlacesOnce(query, fetchFn) {
     const q = String(query || '').trim();
     if (!q) return { results: [], status: 'empty', source: '' };
     const run = fetchFn || (typeof fetch === 'function' ? fetch : null);
@@ -594,6 +893,19 @@
     } catch (e) {
       return { results: [], status: photonFailed ? 'offline' : 'offline', source: '' };
     }
+  }
+  async function searchPlaces(query, fetchFn) {
+    const first = await searchPlacesOnce(query, fetchFn);
+    if (!first || first.results.length || first.status === 'offline' || first.status === 'empty') return first;
+    if (!shouldRewriteAddress(query)) return first;
+    const queries = geocodeQueries(query);
+    for (let i = 0; i < queries.length; i++) {
+      if (queries[i] === String(query || '').trim()) continue;
+      const next = await searchPlacesOnce(queries[i], fetchFn);
+      if (next && next.results.length) return next;
+      if (next && next.status === 'offline') return next;
+    }
+    return first;
   }
   function placeSearchStatus(status) {
     if (status === 'empty') return 'Type a place or address to search.';
@@ -619,11 +931,13 @@
     parsePin, mapsLinkIn, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
     googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
     hasCityOrProvince, mapsQueryAddress, looksLikeStreetAddress, streetAddressInLine,
+    cleanAddressText, normalizeAddress, geocodeQueries, addressDefaultedToSaskatoon, shouldRewriteAddress,
     isNotePost, isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,
+    GEOCODE_VERSION, cachedGeocodePin, geocodeAddress, pinOpenStops, clearGeocodeCache,
     PLACE_LAT, PLACE_LON, PLACE_BBOX, PLACE_VIEWBOX, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,
-    searchPlaces, placeSearchStatus, cleanPlaceAddress, placeLocality, rankPlaceResults, isBusinessPlaceName,
-    isInsideSaskatchewan, keepSaskatchewanHit, applyQueryHouseNumber, queryHouseParts,
+    searchPlaces, searchPlacesOnce, placeSearchStatus, cleanPlaceAddress, placeLocality, rankPlaceResults, isBusinessPlaceName,
+    isInsideSaskatchewan, keepSaskatchewanHit, applyQueryHouseNumber, queryHouseParts, isNearSaskatoon,
   };
   root.DspMap = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

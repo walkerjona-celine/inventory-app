@@ -55,7 +55,7 @@ ok('apple maps single stop', /maps\.apple\.com/.test(M.appleNavUrl(stop)));
 const multi = M.googleMultiStopUrl(open.filter(s => s.hasPin));
 ok('google multi-stop route', /waypoints=/.test(multi) && /destination=/.test(multi));
 ok('one pin is not a multi-stop route', M.googleMultiStopUrl([stop]) === '');
-ok('zero pins ask for two stops', /two open stops/.test(M.multiStopHint([])));
+ok('zero pins ask for two stops', /two active stops/.test(M.multiStopHint([])));
 ok('call link', M.telHref('306-555-0199') === 'tel:3065550199');
 ok('sms link', /^sms:3065550199/.test(M.smsHref('3065550199')));
 ok('eta sms template', /body=5%20mins%20away/.test(M.smsHref('3065550199', '5 mins away', 'Android')));

@@ -284,7 +284,7 @@ const zeroToast = await page.evaluate(() => {
     mapZ: map ? getComputedStyle(map).zIndex : '',
   };
 });
-if (!/two open stops|one more open stop/.test(zeroToast.text) || !zeroToast.onTop || Number(zeroToast.z) < 3000) fail('zero pin toast above map', JSON.stringify(zeroToast));
+if (!/two active stops|one more active stop/.test(zeroToast.text) || !zeroToast.onTop || Number(zeroToast.z) < 3000) fail('zero pin toast above map', JSON.stringify(zeroToast));
 else ok('Launch multi-stop route shows a readable toast on top of the map');
 
 await page.evaluate(() => {
@@ -486,8 +486,8 @@ const openHead = await page.evaluate(() => {
     text: open.textContent.trim(),
   };
 });
-if (openHead.missing || openHead.behindHead || !/^Open/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
-else ok('Open heading stays fully below the Pocket strip');
+if (openHead.missing || openHead.behindHead || !/^Active/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
+else ok('Active heading stays fully below the Pocket strip');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
