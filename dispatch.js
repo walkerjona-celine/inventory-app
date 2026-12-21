@@ -336,7 +336,7 @@ const DspUI = {
       topClock = document.createElement('div');
       topClock.id = 'dsp-topclock';
       topClock.className = 'dsp-topclock';
-      topClock.innerHTML = '<span id="dsp-clock" title="Local time"></span><button type="button" class="dsp-night" id="dsp-night" aria-pressed="false">Night</button>';
+      topClock.innerHTML = '<span id="dsp-clock" title="Local time"></span><button type="button" class="dsp-night" id="dsp-night" aria-pressed="false" aria-label="Switch to dark mode" title="Dark">Dark</button>';
       const header = document.getElementById('top');
       if (header) header.appendChild(topClock);
     }
@@ -357,8 +357,10 @@ const DspUI = {
     function paintNight() {
       const btn = document.getElementById('dsp-night');
       if (!btn) return;
-      btn.textContent = state.night ? 'Day' : 'Night';
+      btn.textContent = state.night ? 'Light' : 'Dark';
       btn.setAttribute('aria-pressed', state.night ? 'true' : 'false');
+      btn.setAttribute('aria-label', state.night ? 'Switch to light mode' : 'Switch to dark mode');
+      btn.title = state.night ? 'Light' : 'Dark';
     }
     function paintPocket(posts) {
       const tally = L.pocketToday(posts || state.posts, todayIso(), state.timeZone);
@@ -679,6 +681,10 @@ const DspUI = {
       if (addC) addC.onclick = () => openCustomerSheet(DspContacts.blankCustomer(''));
       const addM = panel.querySelector('#dsp-meet-add');
       if (addM) addM.onclick = () => openMeetSheet(DspContacts.blankMeet(''));
+      const importBtn = panel.querySelector('#dsp-cust-import');
+      if (importBtn) importBtn.onclick = () => { state.tab = 'import'; paintTabs(); };
+      const importBack = panel.querySelector('#dsp-import-back');
+      if (importBack) importBack.onclick = () => { state.tab = 'customers'; paintTabs(); };
       const vcfAll = panel.querySelector('#dsp-cust-vcf-all');
       if (vcfAll) vcfAll.onclick = () => DspDir.shareFile('depot-customers.vcf', DspContacts.customersToVcf(state.customers), 'text/vcard');
       const csvAll = panel.querySelector('#dsp-cust-csv-all');

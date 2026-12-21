@@ -259,21 +259,53 @@ const heights = await page.$$eval('.dsp-post, .dsp-actions button', els => els.m
 if (heights.some(h => h < 48)) fail('thumb targets', heights.join(','));
 else ok('thumb targets are at least 48px');
 
+const themeBefore = await page.evaluate(() => {
+  const btn = document.getElementById('dsp-night');
+  const body = getComputedStyle(document.body);
+  return {
+    label: btn.textContent.trim(),
+    aria: btn.getAttribute('aria-label'),
+    stored: localStorage.getItem('depot.night'),
+    night: document.body.classList.contains('night'),
+    bg: body.backgroundColor,
+    color: body.color,
+  };
+});
+if (themeBefore.label !== 'Dark' || /[☀🌙]/.test(themeBefore.label) || themeBefore.aria !== 'Switch to dark mode' || themeBefore.night) fail('light mode theme button', JSON.stringify(themeBefore));
+else ok('light mode shows a plain Dark button');
 await page.click('#dsp-night');
 const night = await page.evaluate(() => {
   const body = getComputedStyle(document.body);
-  const btn = getComputedStyle(document.querySelector('.dsp-post'));
+  const btn = document.getElementById('dsp-night');
+  const post = getComputedStyle(document.querySelector('.dsp-post'));
   return {
     on: document.body.classList.contains('night'),
     bg: body.backgroundColor,
     color: body.color,
-    postBg: btn.backgroundColor,
-    postColor: btn.color,
+    postBg: post.backgroundColor,
+    postColor: post.color,
+    label: btn.textContent.trim(),
+    aria: btn.getAttribute('aria-label'),
+    stored: localStorage.getItem('depot.night'),
   };
 });
-if (!night.on || night.bg !== 'rgb(0, 0, 0)' || night.color !== 'rgb(255, 255, 255)') fail('night mode contrast', JSON.stringify(night));
-else ok('night mode is high contrast');
+if (!night.on || night.bg !== 'rgb(0, 0, 0)' || night.color !== 'rgb(255, 255, 255)') fail('tapping Dark switches to the dark screen', JSON.stringify(night));
+else ok('tapping Dark switches to the dark screen');
+if (night.label !== 'Light' || /[☀🌙]/.test(night.label) || night.aria !== 'Switch to light mode' || night.stored !== '1') fail('dark mode theme button', JSON.stringify(night));
+else ok('dark mode shows a plain Light button and keeps depot.night');
 await page.click('#dsp-night');
+const themeAfter = await page.evaluate(() => {
+  const body = getComputedStyle(document.body);
+  return {
+    label: document.getElementById('dsp-night').textContent.trim(),
+    stored: localStorage.getItem('depot.night'),
+    night: document.body.classList.contains('night'),
+    bg: body.backgroundColor,
+    color: body.color,
+  };
+});
+if (themeAfter.label !== 'Dark' || themeAfter.stored !== '0' || themeAfter.night || themeAfter.bg === 'rgb(0, 0, 0)') fail('tapping Light switches to the light screen', JSON.stringify(themeAfter));
+else ok('tapping Light switches to the light screen and keeps depot.night');
 
 await page.click('#homeBtn');
 await page.waitForSelector('button[data-h="#/access"]');
