@@ -12,18 +12,71 @@
 <link rel="icon" href="favicon.svg">
 <title>Depot</title>
 <meta name="apple-mobile-web-app-title" content="Depot">
-<link rel="stylesheet" href="style.css?v=v20261221b">
+<style id="depot-core-css">
+  /* Fallback layout if the external stylesheet is late or dropped on iPhone resume. */
+  body { margin: 0; font: 18px/1.4 -apple-system, system-ui, Segoe UI, Roboto, sans-serif; color: #1b1b1b; background: #f4f6f8; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: #1f3a5f; color: #fff; }
+  header #title { font-weight: 700; flex: 1; }
+  button.link { background: none; border: 0; color: #fff; font-size: 17px; padding: 6px 4px; }
+  main { padding: 14px; max-width: 720px; margin: 0 auto 120px; }
+  .big { display: block; width: 100%; min-height: 60px; margin: 10px 0; padding: 14px; font-size: 20px; font-weight: 600; border-radius: 12px; border: 0; background: #1f3a5f; color: #fff; text-align: left; }
+  .muted { color: #666; font-size: 15px; }
+</style>
+<link rel="stylesheet" href="style.css?v=v20261221d" id="app-style">
+<script>
+(function () {
+  var STYLE_HREF = 'style.css?v=v20261221d';
+  function cssApplied() {
+    try {
+      var mark = getComputedStyle(document.documentElement).getPropertyValue('--depot-css').trim();
+      if (mark === '1') return true;
+      var sheets = document.styleSheets || [];
+      for (var i = 0; i < sheets.length; i++) {
+        var sheet = sheets[i];
+        try {
+          if (sheet.href && sheet.href.indexOf('style.css') >= 0 && sheet.cssRules && sheet.cssRules.length) return true;
+        } catch (e) { /* stylesheet still loading or blocked */ }
+      }
+    } catch (e) { /* keep going and reattach */ }
+    return false;
+  }
+  function reattach() {
+    var href = STYLE_HREF + '&r=' + Date.now();
+    var old = document.getElementById('app-style');
+    var link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.id = 'app-style';
+    link.href = href;
+    if (old && old.parentNode) old.parentNode.replaceChild(link, old);
+    else document.head.appendChild(link);
+  }
+  function guard() {
+    if (!cssApplied()) reattach();
+  }
+  var pending = document.getElementById('app-style');
+  if (pending) {
+    pending.addEventListener('error', reattach);
+    pending.addEventListener('load', function () { if (!cssApplied()) reattach(); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', guard);
+  else guard();
+  window.addEventListener('load', function () { setTimeout(guard, 40); });
+  window.addEventListener('pageshow', function () { guard(); setTimeout(guard, 80); });
+})();
+</script>
 </head>
 <body>
 <header id="top"><button id="homeBtn" class="link" hidden>&larr; Home</button><span id="title">Depot</span><span id="who"></span></header>
 <main id="app"><p class="muted">Loading&hellip;</p></main>
 <div id="toast" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=v20261221b"></script>
-<script src="app.js?v=v20261221b"></script>
-<script src="accounts.js?v=v20261221b"></script>
-<script src="boxtiers.js?v=v20261221b"></script>
-<script src="dispatch-logic.js?v=v20261221b"></script>
-<script src="dispatch.js?v=v20261221b"></script>
+<script src="config.js?v=v20261221d"></script>
+<script src="app.js?v=v20261221d"></script>
+<script src="accounts.js?v=v20261221d"></script>
+<script src="boxtiers.js?v=v20261221d"></script>
+<script src="dispatch-logic.js?v=v20261221d"></script>
+<script src="dispatch-contacts.js?v=v20261221d"></script>
+<script src="dispatch-directory.js?v=v20261221d"></script>
+<script src="dispatch.js?v=v20261221d"></script>
 </body>
 </html>
