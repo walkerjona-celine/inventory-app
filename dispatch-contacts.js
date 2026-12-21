@@ -357,12 +357,40 @@
       c.notes,
     ].join(' '));
   }
+  function compareDisplayNames(a, b) {
+    const left = String(a || '').trim();
+    const right = String(b || '').trim();
+    if (!left && !right) return 0;
+    if (!left) return 1;
+    if (!right) return -1;
+    return left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true });
+  }
   function searchCustomers(list, query) {
     const q = normText(query);
     const rows = (list || []).map(coerceCustomer).filter(c => c.id || c.name);
-    rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
+    rows.sort((a, b) => compareDisplayNames(a.name, b.name));
     if (!q) return rows;
     return rows.filter(c => customerSearchBlob(c).indexOf(q) >= 0 || (c.phones || []).some(p => digits(phoneNumber(p)).indexOf(digits(q)) >= 0 && digits(q)));
+  }
+  function importRowName(row) {
+    return String((row && row.incoming && row.incoming.name) || '').trim();
+  }
+  function sortImportPreview(preview) {
+    return (preview || []).map((row, index) => ({ row: row, index: index })).sort((a, b) => {
+      return compareDisplayNames(importRowName(a.row), importRowName(b.row)) || (a.index - b.index);
+    });
+  }
+  function importPreviewCounts(preview) {
+    const rows = preview || [];
+    let created = 0;
+    let merged = 0;
+    let skipped = 0;
+    rows.forEach(row => {
+      if (!row || row.action === 'skip') skipped++;
+      else if (row.action === 'merge') merged++;
+      else created++;
+    });
+    return { total: rows.length, created: created, merged: merged, skipped: skipped, ready: rows.length - skipped };
   }
   function customerPhrases(customers) {
     const out = [];
@@ -1174,23 +1202,78 @@
     if (b.notes && out.notes.indexOf(b.notes) < 0) out.notes = out.notes ? out.notes + '\n' + b.notes : b.notes;
     return coerceCustomer(out);
   }
+  function emptyDupIndex() {
+    return { rows: [], byPhone: new Map(), byName: new Map(), byAlias: new Map() };
+  }
+  function indexDupCard(index, card) {
+    const i = index.rows.length;
+    index.rows.push(card);
+    (card.phones || []).map(phoneKey).filter(Boolean).forEach(p => {
+      if (!index.byPhone.has(p)) index.byPhone.set(p, []);
+      index.byPhone.get(p).push(i);
+    });
+    const name = normText(card.name);
+    if (name) {
+      if (!index.byName.has(name)) index.byName.set(name, []);
+      index.byName.get(name).push(i);
+    }
+    (card.aliases || []).forEach(alias => {
+      const key = normText(alias);
+      if (!key) return;
+      if (!index.byAlias.has(key)) index.byAlias.set(key, []);
+      index.byAlias.get(key).push(i);
+    });
+  }
+  function findDuplicateIndexed(incoming, index) {
+    const card = incoming;
+    const phones = (card.phones || []).map(phoneKey).filter(Boolean);
+    const name = normText(card.name);
+    const cand = new Set();
+    phones.forEach(p => (index.byPhone.get(p) || []).forEach(i => cand.add(i)));
+    if (name) {
+      (index.byName.get(name) || []).forEach(i => cand.add(i));
+      (index.byAlias.get(name) || []).forEach(i => cand.add(i));
+    }
+    (card.aliases || []).forEach(alias => {
+      const key = normText(alias);
+      if (key) (index.byName.get(key) || []).forEach(i => cand.add(i));
+    });
+    let best = null;
+    [...cand].sort((a, b) => a - b).forEach(i => {
+      const c = index.rows[i];
+      const reasons = [];
+      const theirPhones = (c.phones || []).map(phoneKey).filter(Boolean);
+      if (phones.some(p => theirPhones.indexOf(p) >= 0)) reasons.push('same phone');
+      if (name && name === normText(c.name)) reasons.push('same name');
+      if (name && (c.aliases || []).some(a => normText(a) === name)) reasons.push('same alias');
+      if ((card.aliases || []).some(a => normText(a) === normText(c.name))) reasons.push('same alias');
+      if (!reasons.length) return;
+      const score = (reasons.indexOf('same phone') >= 0 ? 4 : 0) + (reasons.indexOf('same name') >= 0 ? 2 : 0) + 1;
+      if (!best || score > best.score) best = { customer: c, reasons: uniq(reasons), score: score };
+    });
+    return best;
+  }
   function previewImport(incomingList, existingList) {
-    const existing = (existingList || []).map(coerceCustomer);
+    const index = emptyDupIndex();
+    (existingList || []).map(coerceCustomer).forEach(card => indexDupCard(index, card));
     const preview = [];
     (incomingList || []).forEach((raw, i) => {
       const incoming = coerceCustomer(raw);
-      const dup = findDuplicate(incoming, existing.concat(preview.filter(p => p.action !== 'skip').map(p => p.action === 'merge' ? p.merged : p.incoming)));
+      const dup = findDuplicateIndexed(incoming, index);
       if (dup) {
+        const merged = mergeCustomers(dup.customer, incoming);
         preview.push({
           index: i,
           incoming: incoming,
           match: dup.customer,
           reasons: dup.reasons,
           action: 'merge',
-          merged: mergeCustomers(dup.customer, incoming),
+          merged: merged,
         });
+        indexDupCard(index, merged);
       } else {
         preview.push({ index: i, incoming: incoming, match: null, reasons: [], action: 'create', merged: incoming });
+        indexDupCard(index, incoming);
       }
     });
     return preview;
@@ -1229,7 +1312,7 @@
     newId, nowIso, normText, digits, phoneKey, phoneNumber, asList, uniq, uniqPhones, coercePhone,
     splitName, displayName, levenshtein, fuzzyClose, fuzzyLimit,
     blankAddress, coerceAddress, uniqAddresses, addressPlaceLine, addressTypeOf, blankCustomer, coerceCustomer, usualMeetIdOf,
-    customerHasPhone, customerHasAddress, customerMissing, searchCustomers,
+    customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
     postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots,

@@ -37,6 +37,16 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage();
+const nativeClick = page.click.bind(page);
+page.click = async (selector, options) => {
+  if (selector !== '#toast') {
+    await page.evaluate(() => {
+      const t = document.getElementById('toast');
+      if (t && !t.hidden) t.click();
+    }).catch(() => {});
+  }
+  return nativeClick(selector, options);
+};
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });

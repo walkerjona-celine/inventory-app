@@ -33,6 +33,16 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage();
+const nativeClick = page.click.bind(page);
+page.click = async (selector, options) => {
+  if (selector !== '#toast') {
+    await page.evaluate(() => {
+      const t = document.getElementById('toast');
+      if (t && !t.hidden) t.click();
+    }).catch(() => {});
+  }
+  return nativeClick(selector, options);
+};
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
@@ -180,7 +190,7 @@ const mapOpen = await page.evaluate(() => {
     locate: (document.getElementById('dsp-live-eta') || {}).textContent || '',
   };
 });
-if (!mapOpen.sam || !mapOpen.mayaNeed || !mapOpen.addPin || !mapOpen.multi || !/Live ETAs: Off/.test(mapOpen.locate)) fail('live map open stops', JSON.stringify(mapOpen));
+if (!mapOpen.sam || !mapOpen.mayaNeed || !mapOpen.addPin || !mapOpen.multi || !/GPS \/ Live ETAs: Off/.test(mapOpen.locate)) fail('live map open stops', JSON.stringify(mapOpen));
 else ok('Map lists only open stops and flags missing pins');
 const cheesePin = await page.evaluate(() => {
   const stop = DspMap.resolveStop({ text: 'Sam Lee at Cheese Toast', status: 'open' }, window._dspHandle.getState().customers, window._dspHandle.getState().meets);
@@ -196,8 +206,8 @@ const eta = await page.evaluate(() => {
   const toggle = (document.getElementById('dsp-live-eta') || {}).textContent || '';
   return { eta: badge ? badge.textContent : '', toggle };
 });
-if (!/~?\d+ min/.test(eta.eta) || !/Live ETAs: On/.test(eta.toggle)) fail('drive time badge', JSON.stringify(eta));
-else ok('Live ETAs shows drive-time badges without leaving Dispatch');
+if (!/~?\d+ min/.test(eta.eta) || !/GPS \/ Live ETAs: On/.test(eta.toggle)) fail('drive time badge', JSON.stringify(eta));
+else ok('GPS / Live ETAs shows drive-time badges without leaving Dispatch');
 
 await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.waitForSelector('#dsp-feed');

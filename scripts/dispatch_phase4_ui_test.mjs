@@ -34,6 +34,16 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage();
+const nativeClick = page.click.bind(page);
+page.click = async (selector, options) => {
+  if (selector !== '#toast') {
+    await page.evaluate(() => {
+      const t = document.getElementById('toast');
+      if (t && !t.hidden) t.click();
+    }).catch(() => {});
+  }
+  return nativeClick(selector, options);
+};
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
@@ -218,8 +228,8 @@ const mapBits = await page.evaluate(() => {
 });
 if (mapBits.styles !== 'Classic Street|Dark Road|Satellite|Clean Terrain') fail('map styles', mapBits.styles);
 else ok('Map Style lists Classic Street, Dark Road, Satellite, and Clean Terrain');
-if (mapBits.live !== 'Live ETAs: Off') fail('live eta wording', mapBits.live);
-else ok('Live ETAs starts Off');
+if (mapBits.live !== 'GPS / Live ETAs: Off') fail('live eta wording', mapBits.live);
+else ok('GPS / Live ETAs starts Off');
 if (mapBits.isolate !== 'isolate' || Number(mapBits.z) > 1 || Number(mapBits.toastZ) < 3000) fail('map stacking setup', JSON.stringify(mapBits));
 else ok('Leaflet stays isolated and toast sits at z-index 3000');
 
@@ -299,16 +309,16 @@ const liveOn = await page.evaluate(() => ({
   stored: /52\.1332/.test(JSON.stringify(localStorage)),
   driver: !!window._dspHandle.getState().driverFix,
 }));
-if (!/Live ETAs: On/.test(liveOn.label) || !/never saved/.test(liveOn.note) || liveOn.stored || !liveOn.driver) fail('live etas on', JSON.stringify(liveOn));
-else ok('Live ETAs On keeps GPS in memory only');
+if (!/GPS \/ Live ETAs: On/.test(liveOn.label) || !/never saved/.test(liveOn.note) || liveOn.stored || !liveOn.driver) fail('live etas on', JSON.stringify(liveOn));
+else ok('GPS / Live ETAs On keeps GPS in memory only');
 await page.click('#dsp-live-eta');
 await delay(40);
 const liveOff = await page.evaluate(() => ({
   label: (document.getElementById('dsp-live-eta') || {}).textContent || '',
   driver: window._dspHandle.getState().driverFix,
 }));
-if (!/Live ETAs: Off/.test(liveOff.label) || liveOff.driver) fail('live etas off clears memory', JSON.stringify(liveOff));
-else ok('turning Live ETAs Off clears coordinates from memory');
+if (!/GPS \/ Live ETAs: Off/.test(liveOff.label) || liveOff.driver) fail('live etas off clears memory', JSON.stringify(liveOff));
+else ok('turning GPS / Live ETAs Off clears coordinates from memory');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-google');
