@@ -162,6 +162,16 @@ const nearbyTowns = M.parsePhotonPlaces({
 });
 ok('surrounding SK towns keep their real names and SK', nearbyTowns.some(hit => hit.city === 'Martensville' && hit.regionLine === 'Martensville, SK') && nearbyTowns.some(hit => hit.city === 'Warman' && hit.regionLine === 'Warman, SK') && nearbyTowns.some(hit => hit.city === 'Regina' && hit.regionLine === 'Regina, SK'));
 ok('Saskatoon-area towns rank ahead of Regina', nearbyTowns[0] && nearbyTowns[0].city !== 'Regina' && nearbyTowns[nearbyTowns.length - 1].city === 'Regina');
+const photonTownOnly = M.parsePhotonPlaces({
+  features: [
+    { properties: { name: 'Martensville', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA', type: 'city' }, geometry: { coordinates: [-106.6626, 52.2903] } },
+    { properties: { name: 'Warman Road', city: 'Saskatoon', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA', type: 'street' }, geometry: { coordinates: [-106.6700, 52.1600] } },
+    { properties: { name: 'JYSK Martensville', street: '41 Centennial Dr N, Martensville, SK S0K 0A2', city: 'Martensville', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.6660, 52.2890] } },
+  ],
+});
+ok('Photon town hit without a city field still shows Martensville, SK', photonTownOnly.some(hit => hit.name === 'Martensville' && hit.address === 'Martensville, SK' && hit.regionLine === 'Martensville, SK'));
+ok('Photon street hit without a street field keeps Warman Road and Saskatoon, SK', photonTownOnly.some(hit => hit.streetLine === 'Warman Road' && hit.address === 'Warman Road, Saskatoon, SK'));
+ok('Photon street field that already includes the town is trimmed to the street line', photonTownOnly.some(hit => hit.streetLine === '41 Centennial Dr N' && hit.address === '41 Centennial Dr N, Martensville, SK'));
 
 const nominatimMock = [{
   name: 'Buffet World',
