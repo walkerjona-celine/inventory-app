@@ -16,7 +16,28 @@ const today = () => { const d = new Date(); return new Date(d.getTime() - d.getT
 const nice = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 const locName = id => (S.locations.find(l => l.id == id) || {}).display_name || '?';
 const who = v => S.people[v] || v || '';
-function toast(msg, ms = 2500) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+function hideToast() {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  clearTimeout(t._h);
+  t._h = 0;
+  t.hidden = true;
+}
+function bindToastTap() {
+  const t = document.getElementById('toast');
+  if (!t || t._tapDismiss) return;
+  t._tapDismiss = true;
+  t.addEventListener('click', hideToast);
+}
+function toast(msg, ms = 5000) {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  bindToastTap();
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(t._h);
+  t._h = setTimeout(hideToast, ms);
+}
 function setHead(title, home = true) { document.getElementById('title').textContent = title; document.getElementById('homeBtn').hidden = !home; document.getElementById('who').textContent = S.name; }
 let leaveGuard = null;
 let revertingHash = false;

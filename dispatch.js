@@ -7,7 +7,7 @@
 
 const DSP_MISS = e => /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
 function dspEsc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function dspToast(msg) { if (typeof toast === 'function') toast(msg); }
+function dspToast(msg) { if (typeof toast === 'function') toast(msg, 5000); }
 function dspMoney(n) {
   const v = DspLogic.r2(n);
   const sign = v < 0 ? '-' : '';
@@ -897,7 +897,7 @@ const DspUI = {
     function syncMapChrome() {
       const live = document.getElementById('dsp-live-eta');
       if (live) {
-        live.textContent = state.liveEtas ? 'Live ETAs: On' : 'Live ETAs: Off';
+        live.textContent = state.liveEtas ? 'GPS / Live ETAs: On' : 'GPS / Live ETAs: Off';
         live.classList.toggle('on', !!state.liveEtas);
       }
       const nearest = document.getElementById('dsp-nearest');

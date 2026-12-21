@@ -205,7 +205,7 @@
     }).join('');
     return `<div class="dsp-dir dsp-map" id="dsp-map">
       <div class="dsp-map-tools">
-        <button type="button" class="chip${state.liveEtas ? ' on' : ''}" id="dsp-live-eta">${state.liveEtas ? 'Live ETAs: On' : 'Live ETAs: Off'}</button>
+        <button type="button" class="chip${state.liveEtas ? ' on' : ''}" id="dsp-live-eta">${state.liveEtas ? 'GPS / Live ETAs: On' : 'GPS / Live ETAs: Off'}</button>
         <button type="button" class="chip${state.mapNearest ? ' on' : ''}" id="dsp-nearest">Nearest first</button>
         <button type="button" class="chip${state.mapFuture ? ' on' : ''}" id="dsp-map-future">Future Posts</button>
         <label class="dsp-map-style-label" for="dsp-map-style">Map Style</label>
