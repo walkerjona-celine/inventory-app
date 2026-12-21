@@ -297,13 +297,15 @@ await post('Delivered Sam $200 cash');
 await post('gas $20');
 await post('Received $50 e-transfer');
 const pocket = await page.$eval('#dsp-pocket', el => el.innerText.replace(/\s+/g, ' '));
-if (!/Pocket\s*\$180\.00/.test(pocket) || !/E-tr\s*\$50\.00/.test(pocket)) fail('pocket tally', pocket);
-else ok('pocket cash minus expenses, e-transfer separate');
+if (!/Wallet\s*\$180\.00/.test(pocket) || !/E-tr\s*\$50\.00/.test(pocket)) fail('wallet tally', pocket);
+else ok('wallet cash minus expenses, e-transfer separate');
 await page.click('#dsp-pocket');
 await page.waitForSelector('#dsp-sheet .dsp-cash-grid');
 const cashSheet = await page.$eval('#dsp-sheet', el => el.innerText.replace(/\s+/g, ' '));
 if (!/Cash\s*\$200\.00/.test(cashSheet) || !/Expenses\s*\$20\.00/.test(cashSheet) || !/E-transfer\s*\$50\.00/.test(cashSheet)) fail('cash details sheet', cashSheet);
-else ok('cash strip opens Pocket, E-transfer, Cash, and Expenses');
+else ok('cash strip opens Wallet, E-transfer, Cash, and Expenses');
+if (!/Delivered Sam \$200 cash/.test(cashSheet) || !/\$200\.00/.test(cashSheet) || !/gas \$20/.test(cashSheet) || !/\$20\.00/.test(cashSheet) || !/Received \$50 e-transfer/.test(cashSheet) || !/\$50\.00/.test(cashSheet)) fail('wallet details breakdown', cashSheet);
+else ok('Wallet details lists each counted post with its line-1 label and parsed amount');
 await page.click('#sheet-close');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 

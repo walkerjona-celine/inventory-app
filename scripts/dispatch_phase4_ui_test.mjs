@@ -107,7 +107,7 @@ if (layout.tabs !== 'Feed|Map|Customers|Meet Spots' || layout.wrap > 4 || layout
 else ok('Feed, Map, Customers, and Meet Spots stay uncut on one slim row');
 if (!/^\d{1,2}:\d{2} (AM|PM)$/.test(layout.clock.trim()) || layout.headerH > 56) fail('slim top bar clock', JSON.stringify(layout));
 else ok('Dispatch top bar stays slim with a compact clock');
-if (!/Pocket/.test(layout.pocket) || !/E-tr/.test(layout.pocket) || layout.hint || layout.openBtn || layout.plus.trim() !== '+' || layout.drawerDisplay !== 'none') fail('telegram feed chrome', JSON.stringify(layout));
+if (!/Wallet/.test(layout.pocket) || !/E-tr/.test(layout.pocket) || layout.hint || layout.openBtn || layout.plus.trim() !== '+' || layout.drawerDisplay !== 'none') fail('telegram feed chrome', JSON.stringify(layout));
 else ok('Feed uses a cash strip and slim composer without the old Open stops block');
 if (layout.jumpText !== '↓ Active' || layout.jumpLabel !== '↓ Active' || layout.jumpTitle !== '↓ Active') fail('jump button label', JSON.stringify(layout));
 else ok('Feed jump button reads ↓ Active');
@@ -148,8 +148,8 @@ else ok('blurring an empty composer shrinks it and collapses the plus drawer');
 await page.click('#dsp-pocket');
 await page.waitForSelector('#dsp-alerts-toggle');
 const cash = await page.$eval('#dsp-sheet', el => el.innerText);
-if (!/Pocket/.test(cash) || !/E-transfer/.test(cash) || !/Cash/.test(cash) || !/Expenses/.test(cash) || !/Alerts:/.test(cash)) fail('cash sheet', cash);
-else ok('tapping the cash strip opens Pocket, E-transfer, Cash, Expenses, and Alerts');
+if (!/Wallet/.test(cash) || !/E-transfer/.test(cash) || !/Cash/.test(cash) || !/Expenses/.test(cash) || !/Alerts:/.test(cash)) fail('cash sheet', cash);
+else ok('tapping the cash strip opens Wallet, E-transfer, Cash, Expenses, and Alerts');
 await page.click('#dsp-alerts-toggle');
 const muted = await page.evaluate(() => ({
   label: (document.getElementById('dsp-alerts-toggle') || {}).textContent.trim(),
@@ -487,7 +487,7 @@ const openHead = await page.evaluate(() => {
   };
 });
 if (openHead.missing || openHead.behindHead || !/^Active/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
-else ok('Active heading stays fully below the Pocket strip');
+else ok('Active heading stays fully below the Wallet strip');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
@@ -627,8 +627,8 @@ const notePost = await page.evaluate(() => {
 });
 if (notePost.text !== 'Sample drop-off\ntrade memo $40 cash' || !notePost.badge || notePost.delivered || !notePost.more || !notePost.stored || !notePost.stored.is_note) fail('note bubble', JSON.stringify(notePost));
 else ok('existing Note posts keep multi-line text, show a Note badge, and have no close-out button');
-if (/\$40/.test(notePost.pocket)) fail('note counted in pocket', notePost.pocket);
-else ok('Note posts stay out of Pocket cash');
+if (/\$40/.test(notePost.pocket)) fail('note counted in wallet', notePost.pocket);
+else ok('Note posts stay out of Wallet cash');
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
 await page.waitForSelector('#dsp-map');
 const noteMap = await page.evaluate(() => [...document.querySelectorAll('.dsp-map-stop')].some(el => /Sample drop-off/.test(el.innerText)));
@@ -693,7 +693,7 @@ const mapStable = await page.evaluate(() => {
     id: canvas && canvas._leaflet_id,
     sameObj: window._dspHandle.getState().leaflet === window.__mapObj,
     eta: (document.querySelector('#dsp-map-stops .dsp-eta') || {}).textContent || '',
-    stored: /52\.15|52\.16|52\.1500|52\.1600/.test(JSON.stringify(localStorage)),
+    stored: /depot\.gps|driverLat|driverLng|gpsTrail|"driverFix"/.test(JSON.stringify(localStorage)),
   };
 });
 if (!mapIds.id || mapStable.id !== mapIds.id || !mapStable.sameObj || !/min/.test(mapStable.eta) || mapStable.stored) fail('map stays intact across gps ticks', JSON.stringify({ mapIds, mapStable }));

@@ -400,13 +400,217 @@
   function isOpenLikeStatus(status) {
     return !status || status === 'open' || status === 'progress' || status === 'in_progress';
   }
-  function saleAmount(text) {
-    let total = 0;
-    String(text || '').split(/\n|;(?=\s)|\s+and\s+|,(?=\s)/i).forEach(clause => {
-      if (/\b(expense|expenses|spent|spend|gas|fuel|parking|bought|paid\s+out|cash\s+out|payout)\b/i.test(clause)) return;
-      amountsIn(clause).forEach(n => { total = r2(total + n); });
+  const MONEY_NUM = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?';
+  const EXPENSE_RE = /\b(expense|expenses|spent|spend|gas|fuel|parking|bought|paid\s+out|cash\s+out|payout)\b/i;
+  const ETRANSFER_RE = /\b(e[\s-]?transfers?|etransfers?|emt|interac)\b/i;
+  const CASH_RE = /\b(cash|coins?|bills?)\b/i;
+  const UNPAID_RE = /\b(?:still\s+owes|will\s+pay|owes|owe|owing|balance|remaining)\b/i;
+  const PAID_RE = /\b(?:paid|collected|collect|received)\b/i;
+  const NET_RE = /\b(?:total|net)\b/i;
+  const DEDUCT_RE = /\b(?:commission|comm|discount|deduct(?:ion|ed)?|rebate|credit|minus|less)\b/i;
+
+  function moneyValue(raw) {
+    return Number(String(raw || '').replace(/,/g, ''));
+  }
+  function usableMoney(n) {
+    return isFinite(n) && n > 0 && n < 1000000;
+  }
+  function postLines(text) {
+    return String(text || '').replace(/\r/g, '').split('\n');
+  }
+  function firstLineLabel(text) {
+    const lines = postLines(text);
+    for (let i = 0; i < lines.length; i++) {
+      const s = lines[i].trim();
+      if (s) return s;
+    }
+    return '';
+  }
+  function splitClauses(line) {
+    return String(line || '').split(/;(?=\s)|\s+and\s+|,(?=\s)/i).map(s => s.trim()).filter(Boolean);
+  }
+  function isExpenseClause(clause) {
+    return EXPENSE_RE.test(String(clause || ''));
+  }
+  function isEtransferClause(clause) {
+    return ETRANSFER_RE.test(String(clause || ''));
+  }
+  function isCashClause(clause) {
+    return CASH_RE.test(String(clause || ''));
+  }
+  function isUnpaidClause(clause) {
+    return UNPAID_RE.test(String(clause || ''));
+  }
+  function isPaidClause(clause) {
+    const s = String(clause || '');
+    return PAID_RE.test(s) && !isUnpaidClause(s);
+  }
+  function isNetClause(clause) {
+    return NET_RE.test(String(clause || ''));
+  }
+  function dollarMatches(clause) {
+    const out = [];
+    const s = String(clause || '');
+    const re = new RegExp('(?:(-)\\s*)?\\$\\s*(?:(-)\\s*)?(' + MONEY_NUM + ')|(?:(-)\\s*)?(' + MONEY_NUM + ')\\s*\\$', 'g');
+    let m;
+    while ((m = re.exec(s))) {
+      const n = moneyValue(m[3] || m[5]);
+      if (!usableMoney(n)) continue;
+      out.push({
+        value: n,
+        index: m.index,
+        length: m[0].length,
+        signed: !!(m[1] || m[2] || m[4]),
+      });
+    }
+    return out;
+  }
+  function keywordAmountMatches(clause) {
+    const out = [];
+    const s = String(clause || '');
+    const re = new RegExp('(?:cash|collected|collect|expense|expenses|spent|spend|gas|fuel|parking|e[\\s-]?transfer|etransfer|emt|interac|paid|payment)\\s*[:\\-]?\\s*(' + MONEY_NUM + ')|(' + MONEY_NUM + ')\\s*(?:cash|e[\\s-]?transfer|etransfer|emt)', 'ig');
+    let m;
+    while ((m = re.exec(s))) {
+      const n = moneyValue(m[1] || m[2]);
+      if (!usableMoney(n)) continue;
+      const raw = m[1] || m[2];
+      const at = m[0].lastIndexOf(raw);
+      out.push({ value: n, index: m.index + Math.max(0, at), length: raw.length, signed: false });
+    }
+    return out;
+  }
+  function isUnitRateAt(clause, index, length) {
+    const s = String(clause || '');
+    const before = s.slice(0, index);
+    const after = s.slice(index + length);
+    if (/@\s*$/.test(before)) return true;
+    if (/^\s*(?:each|ea)\b/i.test(after)) return true;
+    if (/^\s*\/\s*[A-Za-z]/.test(after)) return true;
+    if (/^\s*per\s+[A-Za-z]/i.test(after)) return true;
+    return false;
+  }
+  function collectibleMatches(clause) {
+    const dollars = dollarMatches(clause);
+    if (dollars.length) {
+      return dollars.filter(m => !m.signed && !isUnitRateAt(clause, m.index, m.length));
+    }
+    return keywordAmountMatches(clause).filter(m => !isUnitRateAt(clause, m.index, m.length));
+  }
+  function rhsAmount(rhs) {
+    const dollars = dollarMatches(rhs).filter(m => !m.signed);
+    if (dollars.length) return dollars[dollars.length - 1].value;
+    const keys = keywordAmountMatches(rhs);
+    if (keys.length) return keys[keys.length - 1].value;
+    const bare = String(rhs || '').match(new RegExp('(' + MONEY_NUM + ')'));
+    if (!bare) return null;
+    const n = moneyValue(bare[1]);
+    return usableMoney(n) ? n : null;
+  }
+  function equationResult(clause) {
+    const s = String(clause || '');
+    const eq = s.lastIndexOf('=');
+    if (eq < 0) return null;
+    return rhsAmount(s.slice(eq + 1));
+  }
+  function subtractionResult(clause) {
+    const s = String(clause || '');
+    if (s.indexOf('=') >= 0) return null;
+    const re = new RegExp('(?:\\$\\s*)?(' + MONEY_NUM + ')\\s*(?:-|minus)\\s*(?:\\$\\s*)?(' + MONEY_NUM + ')', 'i');
+    const m = s.match(re);
+    if (!m) return null;
+    const left = moneyValue(m[1]);
+    const right = moneyValue(m[2]);
+    if (!usableMoney(left) || !usableMoney(right)) return null;
+    return r2(Math.max(0, left - right));
+  }
+  function isDeductionClause(clause) {
+    const s = String(clause || '');
+    if (equationResult(s) != null || subtractionResult(s) != null) return false;
+    if (/^\s*-\s*\$?\s*\d/.test(s)) return true;
+    if (dollarMatches(s).some(m => m.signed)) return true;
+    if (DEDUCT_RE.test(s)) return true;
+    if (/\$\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*off\b/i.test(s) || /\boff\s+\$/i.test(s)) return true;
+    return false;
+  }
+  function clauseAmount(clause) {
+    const eq = equationResult(clause);
+    if (eq != null) return eq;
+    const sub = subtractionResult(clause);
+    if (sub != null) return sub;
+    const amts = collectibleMatches(clause).map(m => m.value);
+    if (!amts.length) return 0;
+    return r2(amts.reduce((a, b) => a + b, 0));
+  }
+  function analyzedClauses(text) {
+    const lines = postLines(text);
+    const nonempty = [];
+    lines.forEach(line => { if (String(line).trim()) nonempty.push(String(line).trim()); });
+    const skipHeader = nonempty.length > 1;
+    const clauses = [];
+    nonempty.forEach((line, idx) => {
+      const header = skipHeader && idx === 0;
+      splitClauses(line).forEach(clause => clauses.push({ clause: clause, header: header }));
     });
-    return total;
+    return { clauses: clauses, single: nonempty.length <= 1, first: nonempty[0] || '' };
+  }
+  function saleAmount(text) {
+    const info = analyzedClauses(text);
+    if (info.single && isExpenseClause(info.first)) return 0;
+
+    const nets = [];
+    const paids = [];
+    const grosses = [];
+    const deductions = [];
+
+    info.clauses.forEach(({ clause, header }) => {
+      if (header) return;
+      if (isExpenseClause(clause) || isUnpaidClause(clause)) return;
+
+      const eq = equationResult(clause);
+      if (eq != null) { nets.push(eq); return; }
+
+      const sub = subtractionResult(clause);
+      if (sub != null) { nets.push(sub); return; }
+
+      if (isDeductionClause(clause)) {
+        const amts = collectibleMatches(clause).map(m => m.value);
+        const signed = dollarMatches(clause).filter(m => m.signed).map(m => m.value);
+        const take = amts[0] || signed[0];
+        if (take) deductions.push(take);
+        return;
+      }
+
+      const amt = clauseAmount(clause);
+      if (!amt) return;
+      if (isNetClause(clause)) { nets.push(amt); return; }
+      if (isPaidClause(clause) || isCashClause(clause) || isEtransferClause(clause)) {
+        paids.push(amt);
+        return;
+      }
+      grosses.push(amt);
+    });
+
+    if (nets.length) return r2(nets[nets.length - 1]);
+
+    const gross = r2(grosses.reduce((a, b) => a + b, 0));
+    const paid = r2(paids.reduce((a, b) => a + b, 0));
+    const ded = r2(deductions.reduce((a, b) => a + b, 0));
+
+    if (gross && ded) {
+      const candidates = grosses.concat(paids);
+      for (let i = 0; i < candidates.length; i++) {
+        const n = candidates[i];
+        const others = r2(grosses.reduce((sum, g) => Math.abs(g - n) < 0.001 ? sum : sum + g, 0));
+        if (others && Math.abs(n - r2(Math.max(0, others - ded))) < 0.001) return n;
+      }
+      const netGuess = r2(Math.max(0, gross - ded));
+      if (paid && Math.abs(paid - netGuess) < 0.001) return paid;
+      if (paid && paid < gross) return paid;
+      return netGuess;
+    }
+    if (paid) return paid;
+    if (gross) return gross;
+    return 0;
   }
 
   function blankPost(text) {
@@ -611,55 +815,78 @@
   }
 
   function amountsIn(clause) {
-    const out = [];
-    const money = /\$\s*(\d{1,6}(?:\.\d{1,2})?)|(\d{1,6}(?:\.\d{1,2})?)\s*\$/g;
-    let m;
-    while ((m = money.exec(clause))) out.push(Number(m[1] || m[2]));
-    if (!out.length) {
-      const near = /(?:cash|collected|collect|expense|expenses|spent|spend|gas|fuel|parking|e[\s-]?transfer|etransfer|emt|interac|paid|payment)\s*[:\-]?\s*(\d{1,6}(?:\.\d{1,2})?)|(\d{1,6}(?:\.\d{1,2})?)\s*(?:cash|e[\s-]?transfer|etransfer|emt)/ig;
-      while ((m = near.exec(clause))) out.push(Number(m[1] || m[2]));
-    }
-    return out.filter(n => isFinite(n) && n > 0 && n < 1000000);
+    const dollars = dollarMatches(clause).map(m => m.value);
+    if (dollars.length) return dollars.filter(n => usableMoney(n));
+    return keywordAmountMatches(clause).map(m => m.value).filter(n => usableMoney(n));
   }
   function parseMoney(text) {
     const res = { cash: 0, etransfer: 0, expense: 0 };
-    String(text || '').split(/\n|;(?=\s)|\s+and\s+|,(?=\s)/i).forEach(clause => {
-      const amts = amountsIn(clause);
-      if (!amts.length) return;
-      const sum = amts.reduce((a, b) => a + b, 0);
-      if (/\b(expense|expenses|spent|spend|gas|fuel|parking|bought|paid\s+out|cash\s+out|payout)\b/i.test(clause)) res.expense = r2(res.expense + sum);
-      else if (/\b(e[\s-]?transfers?|etransfers?|emt|interac)\b/i.test(clause)) res.etransfer = r2(res.etransfer + sum);
-      else if (/\b(cash|coins?|bills?)\b/i.test(clause)) res.cash = r2(res.cash + sum);
+    const info = analyzedClauses(text);
+    info.clauses.forEach(({ clause, header }) => {
+      if (isExpenseClause(clause)) {
+        const amt = clauseAmount(clause);
+        if (amt) res.expense = r2(res.expense + amt);
+        return;
+      }
+      if (header) return;
+      if (isUnpaidClause(clause) || isDeductionClause(clause)) return;
+      const amt = clauseAmount(clause);
+      if (!amt) return;
+      if (isEtransferClause(clause)) res.etransfer = r2(res.etransfer + amt);
+      else if (isCashClause(clause)) res.cash = r2(res.cash + amt);
     });
     return res;
   }
-  function pocketToday(posts, todayIso, timeZone) {
+  function walletDay(post, zone) {
+    const stamp = (post && (post.completed_at || post.created_at)) || 0;
+    return zoneParts(stamp, zone).iso;
+  }
+  function walletToday(posts, todayIso, timeZone) {
     const zone = timeZone || 'America/Regina';
     let cash = 0, etransfer = 0, expense = 0;
+    const entries = [];
     (posts || []).forEach(p => {
       if (isNote(p)) return;
-      const day = zoneParts(p.created_at || 0, zone).iso;
-      if (day !== todayIso) return;
+      if (walletDay(p, zone) !== todayIso) return;
       const future = p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso;
       if (future) return;
       const money = parseMoney(p.text);
-      expense = r2(expense + money.expense);
+      const label = firstLineLabel(p.text);
+      if (money.expense) {
+        expense = r2(expense + money.expense);
+        entries.push({ kind: 'expense', label: label, amount: money.expense });
+      }
       const inhand = isDoneStatus(p.status) || looksCompleted(p.text);
       if (!inhand) return;
       const outcome = isCloseOutcome(p.outcome) ? p.outcome : '';
-      if (outcome === 'Paid') {
-        cash = r2(cash + (money.cash || saleAmount(p.text)));
-        return;
+      if (outcome && outcome !== 'Paid' && outcome !== 'Paid e-transfer') return;
+      const sale = saleAmount(p.text);
+      let addCash = 0, addEtr = 0;
+      if (money.cash > 0 && money.etransfer > 0) {
+        addCash = money.cash;
+        addEtr = money.etransfer;
+      } else if (outcome === 'Paid') {
+        addCash = money.cash || sale;
+      } else if (outcome === 'Paid e-transfer') {
+        addEtr = money.etransfer || sale;
+      } else if (!outcome) {
+        addCash = money.cash;
+        addEtr = money.etransfer;
       }
-      if (outcome === 'Paid e-transfer') {
-        etransfer = r2(etransfer + (money.etransfer || saleAmount(p.text)));
-        return;
+      if (addCash) {
+        cash = r2(cash + addCash);
+        entries.push({ kind: 'cash', label: label, amount: addCash });
       }
-      if (outcome) return;
-      cash = r2(cash + money.cash);
-      etransfer = r2(etransfer + money.etransfer);
+      if (addEtr) {
+        etransfer = r2(etransfer + addEtr);
+        entries.push({ kind: 'etransfer', label: label, amount: addEtr });
+      }
     });
-    return { cash, etransfer, expense, pocket: r2(cash - expense) };
+    const net = r2(cash - expense);
+    return { cash, etransfer, expense, wallet: net, pocket: net, entries };
+  }
+  function pocketToday(posts, todayIso, timeZone) {
+    return walletToday(posts, todayIso, timeZone);
   }
 
   function effectiveAccess(saved, email, knownEmails) {
@@ -727,7 +954,7 @@
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
     isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
-    parseMoney, pocketToday, amountsIn,
+    parseMoney, pocketToday, walletToday, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
   };
   root.DspLogic = api;
