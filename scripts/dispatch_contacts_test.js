@@ -108,6 +108,45 @@ ok('create adds the new person', applied.customers.some(c => c.name === 'New Per
 const skipPreview = preview.map(row => Object.assign({}, row, { action: row.action === 'merge' ? 'skip' : row.action }));
 ok('skip leaves the directory unchanged', C.applyImport(skipPreview, customers).customers.filter(c => c.name === 'Sam').length === 1);
 
+const alphaDir = C.searchCustomers([
+  { id: 'z', name: 'zoe' },
+  { id: 'blank', name: '' },
+  { id: 'a', name: 'Amy' },
+  { id: 'n10', name: 'Contact 10' },
+  { id: 'n2', name: 'Contact 2' },
+], '');
+eq('directory sorts A-Z with blanks last and natural numbers', alphaDir.map(c => c.name || '(blank)').join('|'), 'Amy|Contact 2|Contact 10|zoe|(blank)');
+const unsortedPreview = C.previewImport([
+  { name: 'Zoe', phones: [{ number: '3065550001', type: 'Mobile' }] },
+  { name: '', phones: [{ number: '3065550002', type: 'Mobile' }] },
+  { name: 'amy', phones: [{ number: '3065550003', type: 'Mobile' }] },
+  { name: 'Contact 10', phones: [{ number: '3065550004', type: 'Mobile' }] },
+  { name: 'Contact 2', phones: [{ number: '3065550005', type: 'Mobile' }] },
+], []);
+eq('import preview keeps file order internally', unsortedPreview.map(r => r.incoming.name || '(blank)').join('|'), 'Zoe|(blank)|amy|Contact 10|Contact 2');
+eq('import preview display sorts A-Z with blanks last', C.sortImportPreview(unsortedPreview).map(item => item.row.incoming.name || '(blank)').join('|'), 'amy|Contact 2|Contact 10|Zoe|(blank)');
+const mixedPreview = C.previewImport([
+  { name: 'Sam', phones: [{ number: '3065550199', type: 'Mobile' }] },
+  { name: 'New Person', phones: [{ number: '3065554444', type: 'Mobile' }] },
+], customers);
+mixedPreview[0].action = 'skip';
+const mixedCounts = C.importPreviewCounts(mixedPreview);
+ok('import counts track new, merged, and skipped', mixedCounts.total === 2 && mixedCounts.skipped === 1 && mixedCounts.ready === 1 && mixedCounts.created === 1);
+const bulk = [];
+for (let i = 500; i >= 1; i--) bulk.push('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person ' + i + '\r\nTEL;TYPE=CELL:306555' + String(1000 + i).slice(-4) + '\r\nEND:VCARD\r\n');
+const bulkStart = Date.now();
+const bulkIncoming = C.parseVcf(bulk.join(''));
+const bulkPreview = C.previewImport(bulkIncoming, []);
+const bulkApplied = C.applyImport(bulkPreview, []);
+const bulkMs = Date.now() - bulkStart;
+eq('500 vcf rows parse', bulkIncoming.length, 500);
+eq('500 preview rows stay intact', bulkPreview.length, 500);
+eq('500 apply rows stay intact', bulkApplied.created.length, 500);
+ok('500-contact preview and apply stay snappy', bulkMs < 1500, String(bulkMs) + 'ms');
+const bulkSorted = C.sortImportPreview(bulkPreview).map(item => item.row.incoming.name);
+eq('500 preview display starts at Person 1', bulkSorted[0], 'Person 1');
+ok('500 preview display uses natural order', bulkSorted.indexOf('Person 2') < bulkSorted.indexOf('Person 10') && bulkSorted[bulkSorted.length - 1] === 'Person 500');
+
 // Storage keys stay on the Phase 1 settings table and posts stay distinct.
 ok('post key is not a customer key', C.isPostKey('dsp:abc123'));
 ok('customer key is not a post', !C.isPostKey('dsp:cust:c1'));

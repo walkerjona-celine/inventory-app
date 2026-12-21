@@ -149,7 +149,7 @@ table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .invtot .invgrand { font-size: 22px; }
 .invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
 
-/* Dispatch feed and access (v20261221o) */
+/* Dispatch feed and access (v20261221p) */
 body.dsp-on header#top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
 body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
@@ -276,7 +276,7 @@ body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80;
 body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
 body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261221o) */
+/* Dispatch customers, meet spots, nudges, and sheets (v20261221p) */
 #dsp-tabs-wrap { position: relative; z-index: 5; background: #f4f6f8; padding: 4px 0; flex: 0 0 auto; }
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
@@ -289,6 +289,11 @@ body.night table.acl thead th, body.night table.acl thead th.pin { background: #
 .dsp-cust-io .chip { min-height: 52px; padding: 10px 12px; font-size: 16px; font-weight: 800; text-align: center; white-space: normal; width: 100%; }
 .dsp-io-help { margin: 0 0 8px; font-size: 14px; line-height: 1.35; }
 #dsp-import-back { margin: 0 0 12px; text-align: center; }
+.dsp-import-bar { position: sticky; top: 0; z-index: 4; background: #f4f6f8; padding: 8px 0 10px; margin: 0 0 10px; }
+.dsp-import-summary { margin: 0 0 8px; font-weight: 700; }
+.dsp-import-acts { display: flex; gap: 8px; }
+.dsp-import-acts .big { flex: 1 1 0; margin: 0; text-align: center; }
+body.night .dsp-import-bar { background: #121417; }
 .dsp-cust h2, .dsp-meet h2, .dsp-import-row h2 { margin-top: 0; }
 .dsp-tel { color: #1f3a5f; font-weight: 800; }
 .dsp-addr-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
@@ -311,7 +316,7 @@ body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Phase 3 map, composer suggestions, typed phones (v20261221o) */
+/* Phase 3 map, composer suggestions, typed phones (v20261221p) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
 .dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-phone-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 48px; gap: 8px; margin: 0 0 8px; }

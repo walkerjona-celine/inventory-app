@@ -550,9 +550,12 @@ const DspUI = {
     function rememberCache() {
       dspCacheWrite(state.posts, state.customers, state.meets);
     }
-    async function queueOrSave(kind, payload, idKey) {
-      rememberCache();
-      paintSyncChip();
+    async function queueOrSave(kind, payload, idKey, opts) {
+      opts = opts || {};
+      if (!opts.quiet) {
+        rememberCache();
+        paintSyncChip();
+      }
       if (!state.storageOk) return;
       const run = async () => {
         if (kind === 'post') await api.persist(payload);
@@ -1816,23 +1819,46 @@ const DspUI = {
       const googleBtn = panel.querySelector('#dsp-cust-google');
       if (googleBtn) googleBtn.onclick = () => openGoogleSheet();
       bindMapStopActs();
+      const clearImport = panel.querySelector('#dsp-import-clear');
+      if (clearImport) clearImport.onclick = () => {
+        state.importPreview = [];
+        paintPanel();
+      };
       const apply = panel.querySelector('#dsp-import-apply');
       if (apply) apply.onclick = async () => {
-        const result = DspContacts.applyImport(state.importPreview, state.customers);
+        if (apply.disabled) return;
+        apply.disabled = true;
+        const preview = state.importPreview || [];
+        const result = DspContacts.applyImport(preview, state.customers);
         const next = result.customers.map(c => {
           if (!c.created_at) c.created_at = new Date().toISOString();
           c.updated_at = new Date().toISOString();
           return DspContacts.coerceCustomer(c);
         });
+        const touched = new Set();
+        preview.forEach(row => {
+          if (!row || row.action === 'skip') return;
+          if (row.action === 'merge' && row.match && row.match.id) touched.add(row.match.id);
+        });
+        (result.created || []).forEach(card => { if (card && card.id) touched.add(card.id); });
         try {
-          for (const card of next) await queueOrSave('customer', card);
+          const saving = next.filter(card => touched.has(card.id));
+          rememberCache();
+          for (let i = 0; i < saving.length; i += 8) {
+            await Promise.all(saving.slice(i, i + 8).map(card => queueOrSave('customer', card, null, { quiet: true })));
+          }
           state.customers = next;
+          rememberCache();
+          paintSyncChip();
           state.importPreview = [];
           state.custQuery = '';
           dspToast('Contacts saved');
           state.tab = 'customers';
           paintTabs();
-        } catch (e) { dspToast('Could not save the import.'); }
+        } catch (e) {
+          apply.disabled = false;
+          dspToast('Could not save the import.');
+        }
       };
     }
     function bindMapStopActs() {

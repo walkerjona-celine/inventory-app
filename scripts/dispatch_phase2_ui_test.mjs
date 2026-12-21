@@ -269,11 +269,28 @@ await page.waitForSelector('.dsp-import-row');
 const previewText = await page.$eval('#dsp-import', el => el.innerText);
 if (!/Looks like Sam/.test(previewText) || !/Riley Cho/.test(previewText)) fail('import preview', previewText);
 else ok('vCard import preview flags the duplicate');
+const previewUi = await page.evaluate(() => {
+  const apply = document.getElementById('dsp-import-apply');
+  const bar = document.getElementById('dsp-import-bar');
+  const firstRow = document.querySelector('.dsp-import-row');
+  const names = [...document.querySelectorAll('.dsp-import-row h2')].map(el => el.textContent);
+  return {
+    label: apply ? apply.textContent.trim() : '',
+    above: !!(bar && firstRow && bar.getBoundingClientRect().bottom <= firstRow.getBoundingClientRect().top + 1),
+    names: names.join('|'),
+    summary: (document.getElementById('dsp-import-summary') || {}).textContent || '',
+  };
+});
+if (previewUi.label !== 'Import all (2)' || !previewUi.above || previewUi.names !== 'Riley Cho|Sam' || !/2 contacts/.test(previewUi.summary)) fail('import all top bar', JSON.stringify(previewUi));
+else ok('Import preview lists A–Z and shows Import all (2) above the rows');
 await page.click('#dsp-import-apply');
 await page.waitForSelector('.dsp-cust');
 const names = await page.$$eval('.dsp-cust h2', els => els.map(el => el.textContent));
 if (names.filter(n => n === 'Sam').length !== 1 || !names.includes('Riley Cho')) fail('import merge', names.join('|'));
 else ok('import merges Sam and creates Riley Cho');
+const sortedNames = names.slice().sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+if (names.join('|') !== sortedNames.join('|')) fail('directory A-Z', names.join('|'));
+else ok('Contacts directory stays alphabetical A–Z after import');
 fs.unlinkSync(vcfPath);
 
 await page.click('#homeBtn');
