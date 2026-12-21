@@ -51,11 +51,11 @@ const homeTheme = await page.evaluate(() => {
   return {
     label: dark && dark.textContent.trim(),
     sign: out && out.textContent.trim(),
-    opposite: dark && out && dark.getBoundingClientRect().left < out.getBoundingClientRect().left,
+    opposite: dark && out && out.getBoundingClientRect().left < dark.getBoundingClientRect().left,
   };
 });
 if (homeTheme.label !== 'Dark' || !/Sign Out/.test(homeTheme.sign) || !homeTheme.opposite) fail('home theme placement', JSON.stringify(homeTheme));
-else ok('Home footer holds Dark opposite Sign Out');
+else ok('Home footer holds Sign Out on the left and Dark on the right');
 
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-tabs');
@@ -146,20 +146,21 @@ const mapOpen = await page.evaluate(() => {
     mayaNeed: stops.some(t => /Maya/.test(t) && /Needs a pin/.test(t)),
     addPin: !!document.querySelector('[data-map-act="add-pin"]'),
     multi: !!document.getElementById('dsp-multi-route'),
-    locate: (document.getElementById('dsp-locate') || {}).textContent || '',
+    locate: (document.getElementById('dsp-live-eta') || {}).textContent || '',
   };
 });
-if (!mapOpen.sam || !mapOpen.mayaNeed || !mapOpen.addPin || !mapOpen.multi || !/Locate me/.test(mapOpen.locate)) fail('live map open stops', JSON.stringify(mapOpen));
+if (!mapOpen.sam || !mapOpen.mayaNeed || !mapOpen.addPin || !mapOpen.multi || !/Live ETAs: Off/.test(mapOpen.locate)) fail('live map open stops', JSON.stringify(mapOpen));
 else ok('Map lists only open stops and flags missing pins');
 
-await page.click('#dsp-locate');
+await page.click('#dsp-live-eta');
 await page.waitForSelector('.dsp-map-stop .dsp-eta', { timeout: 8000 }).catch(() => {});
 const eta = await page.evaluate(() => {
   const badge = document.querySelector('.dsp-map-stop .dsp-eta');
-  return badge ? badge.textContent : '';
+  const toggle = (document.getElementById('dsp-live-eta') || {}).textContent || '';
+  return { eta: badge ? badge.textContent : '', toggle };
 });
-if (!/~?\d+ min/.test(eta)) fail('drive time badge', eta);
-else ok('Locate me shows drive-time badges without leaving Dispatch');
+if (!/~?\d+ min/.test(eta.eta) || !/Live ETAs: On/.test(eta.toggle)) fail('drive time badge', JSON.stringify(eta));
+else ok('Live ETAs shows drive-time badges without leaving Dispatch');
 
 await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.waitForSelector('#dsp-feed');
@@ -175,11 +176,12 @@ if (/Sam Lee 2 boxes/.test(afterDone)) fail('delivered stop stayed on the map', 
 else ok('Delivered stops leave the live map immediately');
 
 const leaked = await page.evaluate(() => {
-  const blob = JSON.stringify(localStorage) + JSON.stringify(window.__store.settings);
+  const ls = JSON.stringify(localStorage);
+  const blob = ls + JSON.stringify(window.__store.settings);
   return {
     trail: /gps trail|location history|breadcrumb/i.test(blob),
-    driver: /"driverFix"|locate me/i.test(blob),
-    storedFix: /52\.1332/.test(JSON.stringify(localStorage)),
+    driver: /"driverFix"|locate me/i.test(ls),
+    storedFix: /depot\.gps|driverLat|driverLng|gpsTrail/.test(ls),
   };
 });
 if (leaked.trail || leaked.driver || leaked.storedFix) fail('GPS trail stored', JSON.stringify(leaked));

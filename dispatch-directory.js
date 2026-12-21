@@ -67,6 +67,7 @@
         <button type="button" class="chip" id="dsp-cust-import">Import contacts</button>
         <button type="button" class="chip" id="dsp-cust-vcf-all">Export all .vcf</button>
         <button type="button" class="chip" id="dsp-cust-csv-all">Export CSV</button>
+        <button type="button" class="chip" id="dsp-cust-google">Google Contacts</button>
       </div>
     </div>`;
   }
@@ -135,11 +136,22 @@
     const ordered = state.mapNearest && state.driverFix ? M.sortNearest(stops, state.driverFix) : stops;
     const pinned = ordered.filter(s => s.hasPin);
     const missing = ordered.filter(s => !s.hasPin);
+    const Sync = root.DspSync;
+    const styleId = state.mapStyle || (Sync ? Sync.resolveMapStyle(!!state.night) : 'clean');
+    const styles = Sync ? Sync.MAP_STYLES : {};
+    const drivers = Sync ? Sync.claimedDrivers(state.posts) : [];
+    const legend = drivers.length >= 2
+      ? `<div class="dsp-claim-legend" id="dsp-claim-legend">${drivers.map(name =>
+        `<span class="dsp-claim-chip"><i style="background:${esc(Sync.claimColor(name))}"></i>${esc(name)}</span>`
+      ).join('')}</div>`
+      : '';
     const list = ordered.map(stop => {
       const eta = state.etas && state.etas[stop.id];
       const title = stop.customerName || (stop.text || '').split('\n')[0] || 'Open stop';
+      const claimed = stop.post && stop.post.claimed_by ? `<p class="dsp-claimed">${esc(Sync ? Sync.claimLabel(stop.post.claimed_by) : ('Claimed · ' + stop.post.claimed_by))}</p>` : '';
       return `<article class="card dsp-map-stop" data-stop="${esc(stop.id)}">
         <h2>${esc(title)}</h2>
+        ${claimed}
         <p class="dsp-note">${esc(stop.text)}</p>
         ${stop.hasPin ? `<p class="muted">Pin ${esc(stop.lat)}, ${esc(stop.lng)}</p>` : '<p class="dsp-miss">Needs a pin</p>'}
         ${stop.address ? `<p>${esc(stop.address)}</p>` : ''}
@@ -149,12 +161,20 @@
     }).join('');
     return `<div class="dsp-dir dsp-map" id="dsp-map">
       <div class="dsp-map-tools">
-        <button type="button" class="chip" id="dsp-locate">Locate me / Refresh ETAs</button>
+        <button type="button" class="chip${state.liveEtas ? ' on' : ''}" id="dsp-live-eta">${state.liveEtas ? 'Live ETAs: On' : 'Live ETAs: Off'}</button>
         <button type="button" class="chip${state.mapNearest ? ' on' : ''}" id="dsp-nearest">Nearest first</button>
         <button type="button" class="chip${state.mapFuture ? ' on' : ''}" id="dsp-map-future">Future Posts</button>
+        <label class="dsp-map-style-label" for="dsp-map-style">Map Style</label>
+        <select id="dsp-map-style" aria-label="Map Style">
+          ${Object.keys(styles).map(id => `<option value="${esc(id)}"${styleId === id ? ' selected' : ''}>${esc(styles[id].label)}</option>`).join('')}
+        </select>
         <button type="button" class="big" id="dsp-multi-route">Launch multi-stop route</button>
       </div>
-      <div id="dsp-map-canvas" class="dsp-map-canvas" role="img" aria-label="Open stops map"></div>
+      ${state.liveEtas ? '<p class="muted dsp-eta-note" id="dsp-eta-note">Updates drive times on this phone only — never saved</p>' : ''}
+      ${legend}
+      <div class="dsp-map-box" id="dsp-map-box">
+        <div id="dsp-map-canvas" class="dsp-map-canvas" role="img" aria-label="Open stops map"></div>
+      </div>
       <p class="muted" id="dsp-map-fallback">${typeof root.L === 'function' || (root.L && root.L.map) ? 'Map shows only open stops. Finished stops leave the map right away.' : 'Map tiles are unavailable. Open stops are listed below.'}</p>
       <p class="muted">${pinned.length} pinned open stop${pinned.length === 1 ? '' : 's'}. Live location stays on this phone and is never saved.</p>
       ${list || '<p class="card">No open stops right now.</p>'}
@@ -216,7 +236,7 @@
     )).join('');
     const addr = ((draft.addresses || [])[0] || {});
     const pin = addr.lat != null && addr.lng != null ? (addr.lat + ', ' + addr.lng) : '';
-    return `<div class="dsp-sheet-wrap" id="dsp-sheet">
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Customer card">
         ${sheetTop(draft.id ? 'Edit customer' : 'Add contact')}
         ${field('sheet-first', 'First Name', draft.first_name)}
@@ -246,7 +266,7 @@
   function meetSheetHtml(draft) {
     const exact = draft.pin_exact !== false;
     const pin = draft.lat != null && draft.lng != null ? (draft.lat + ', ' + draft.lng) : '';
-    return `<div class="dsp-sheet-wrap" id="dsp-sheet">
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Meet spot">
         ${sheetTop(draft.id ? 'Edit meet spot' : 'Add meet spot')}
         ${field('sheet-meet-name', 'Display name', draft.name)}
@@ -280,7 +300,7 @@
       const label = i === 1 ? 'Tomorrow' : L.dayLabel(iso, today);
       pills += `<button type="button" class="chip${selected === iso ? ' on' : ''}" data-park="${iso}">${esc(label)}</button>`;
     }
-    return `<div class="dsp-sheet-wrap" id="dsp-sheet">
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Schedule Future Post">
         ${sheetTop('Schedule Future Post')}
         <div class="dsp-parkbox" id="dsp-parkbox">${pills}
@@ -329,6 +349,49 @@
     return bits.length ? `<div class="dsp-save-pin">${bits.join('')}</div>` : '';
   }
 
+  function cashSheetHtml(tally, alertsMuted) {
+    const t = tally || { pocket: 0, etransfer: 0, cash: 0, expense: 0 };
+    const money = n => {
+      const v = Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+      const sign = v < 0 ? '-' : '';
+      return sign + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Cash details">
+        ${sheetTop('Cash details')}
+        <div class="dsp-cash-grid">
+          <div><span>Pocket</span><strong>${money(t.pocket)}</strong></div>
+          <div><span>E-transfer</span><strong>${money(t.etransfer)}</strong></div>
+          <div><span>Cash</span><strong>${money(t.cash)}</strong></div>
+          <div><span>Expenses</span><strong>${money(t.expense)}</strong></div>
+        </div>
+        <p class="muted">Cash − expenses ${money(t.cash)} − ${money(t.expense)}</p>
+        <button type="button" class="chip${alertsMuted ? '' : ' on'}" id="dsp-alerts-toggle">${alertsMuted ? 'Alerts: Muted' : 'Alerts: On'}</button>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+
+  function googleSheetHtml(clientId) {
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Google Contacts">
+        ${sheetTop('Google Contacts')}
+        <p class="muted">Export a Google Contacts CSV, then import it at Google Contacts. Import a Google CSV or vCard back into the same preview.</p>
+        <button type="button" class="big" id="dsp-google-export">Export for Google Contacts (.csv)</button>
+        <p><a class="chip dsp-nav" id="dsp-google-open" href="https://contacts.google.com/" target="_blank" rel="noopener">Open Google Contacts</a></p>
+        <label for="dsp-google-file">Import Google Contacts (.csv / .vcf)</label>
+        <input type="file" id="dsp-google-file" accept=".vcf,.csv,text/vcard,text/x-vcard,text/csv">
+        <div class="dsp-sheet-extra">
+          <p class="muted">Google Contacts API Auto-Sync is optional and never required.</p>
+          <label for="dsp-google-client">Google OAuth Client ID (optional)</label>
+          <input type="text" id="dsp-google-client" value="${esc(clientId || '')}" placeholder="Optional Client ID" autocomplete="off">
+          <button type="button" class="chip" id="dsp-google-client-save">Save optional Client ID</button>
+        </div>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+
   function suggestHtml(items) {
     if (!items || !items.length) return '';
     return `<div class="dsp-suggest" id="dsp-suggest">${items.map((item, i) =>
@@ -359,7 +422,7 @@
 
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, importHtml, customerCardHtml, meetCardHtml,
-    customerSheetHtml, meetSheetHtml, parkSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
+    customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, shareFile,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
