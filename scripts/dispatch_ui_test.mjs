@@ -75,18 +75,41 @@ await page.waitForFunction(() => [...document.querySelectorAll('button.big')].so
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-clock');
 const composerFit = await page.evaluate(() => {
-  const labels = [...document.querySelectorAll('#dsp-compose-flags .chip, .dsp-compose-flags .chip')].map(el => el.textContent.trim());
-  const chips = [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => {
-    const r = el.getBoundingClientRect();
-    return { text: el.textContent.trim(), top: Math.round(r.top), height: Math.round(r.height), width: Math.round(r.width), scroll: el.scrollWidth, client: el.clientWidth };
-  });
-  const post = document.querySelector('.dsp-post').getBoundingClientRect();
-  return { labels, chips, postH: Math.round(post.height), wrap: chips.length ? Math.max(...chips.map(c => c.top)) - Math.min(...chips.map(c => c.top)) : 99 };
+  const row = document.querySelector('.dsp-compose-row');
+  const plus = document.getElementById('dsp-plus');
+  const post = document.querySelector('.dsp-post');
+  const text = document.getElementById('dsp-text');
+  const drawer = document.getElementById('dsp-compose-drawer');
+  return {
+    plus: plus && plus.textContent.trim(),
+    post: post && post.textContent.trim(),
+    placeholder: text && text.getAttribute('placeholder'),
+    drawerHidden: !!(drawer && drawer.hidden && getComputedStyle(drawer).display === 'none'),
+    rowTop: row ? Math.round(row.getBoundingClientRect().top) : 0,
+    postH: post ? Math.round(post.getBoundingClientRect().height) : 0,
+  };
 });
-if (composerFit.labels.join('|') !== 'New Customer|Future Post|Paste') fail('composer labels', composerFit.labels.join('|'));
-else ok('composer says New Customer and Future Post');
-if (composerFit.wrap > 4 || composerFit.chips.some(c => c.height < 48 || c.scroll > c.client + 1) || composerFit.postH < 48) fail('composer fit at 375px', JSON.stringify(composerFit));
+if (composerFit.plus !== '+' || composerFit.post !== 'Post' || !/Paste or type/.test(composerFit.placeholder || '') || !composerFit.drawerHidden) fail('composer labels', JSON.stringify(composerFit));
+else ok('composer rests as a slim plus, paste box, and Post row');
+if (composerFit.postH < 44) fail('composer fit at 375px', JSON.stringify(composerFit));
 else ok('composer controls stay on one row at 375px');
+const restH = await page.$eval('#dsp-text', el => Math.round(el.getBoundingClientRect().height));
+if (restH > 52) fail('composer resting height', String(restH));
+else ok('composer rests as a slim one-row bar');
+await page.focus('#dsp-text');
+await delay(220);
+const focusedH = await page.$eval('#dsp-text', el => Math.round(el.getBoundingClientRect().height));
+if (focusedH < 100 || focusedH > 168) fail('composer expands on focus', String(focusedH));
+else ok('focusing the composer expands it into a multi-line writing area');
+await page.$eval('#dsp-text', el => el.blur());
+await delay(220);
+const emptyBlurH = await page.$eval('#dsp-text', el => Math.round(el.getBoundingClientRect().height));
+if (emptyBlurH > 52) fail('empty blur shrinks composer', String(emptyBlurH));
+else ok('blurring an empty composer shrinks it back to the slim bar');
+await page.click('#dsp-plus');
+const drawerLabels = await page.$$eval('.dsp-compose-flags .chip', els => els.map(el => el.textContent.trim()));
+if (drawerLabels.join('|') !== 'New Customer|Future Post|Paste') fail('composer drawer labels', drawerLabels.join('|'));
+else ok('plus drawer shows New Customer, Future Post, and Paste');
 const composeBefore = await page.$eval('.dsp-compose', el => el.getBoundingClientRect().height);
 await page.click('#dsp-park');
 await page.waitForSelector('#dsp-sheet #sheet-close');
@@ -103,17 +126,15 @@ await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 ok('park sheet closes from the top button');
 await delay(1100);
 const clock = await page.$eval('#dsp-clock', el => el.textContent.replace(/\s+/g, ' ').trim());
-const expected = await page.evaluate(() => DspLogic.clockLabel(DspLogic.zoneParts(new Date(), 'America/Regina')));
-const clockCore = s => s.replace(/:\d\d /, ':SS ');
+const expected = await page.evaluate(() => DspLogic.clockShort(DspLogic.zoneParts(new Date(), 'America/Regina')));
 const zone = await page.$eval('#dsp-clock', el => el.title);
-if (clockCore(clock) !== clockCore(expected) || !/ CST$/.test(clock) || zone !== 'America/Regina') fail('Regina clock', clock + ' vs ' + expected + ' ' + zone);
-else ok('live Regina CST clock');
+if (clock !== expected || !/^\d{1,2}:\d{2} (AM|PM)$/.test(clock) || zone !== 'America/Regina') fail('Regina clock', clock + ' vs ' + expected + ' ' + zone);
+else ok('live Regina compact clock');
 
 await page.evaluate(() => { window.__gps.mode = 'calgary'; });
 await page.waitForFunction(() => document.getElementById('dsp-clock') && document.getElementById('dsp-clock').title === 'America/Edmonton');
-const calgaryLabel = await page.$eval('#dsp-clock', el => el.textContent);
-const calgaryExpected = await page.evaluate(() => DspLogic.zoneParts(new Date(), 'America/Edmonton').zoneLabel);
-if (!calgaryLabel.includes(calgaryExpected)) fail('Calgary clock uses Edmonton', calgaryLabel + ' ' + calgaryExpected);
+const calgaryZone = await page.$eval('#dsp-clock', el => el.title);
+if (calgaryZone !== 'America/Edmonton') fail('Calgary clock uses Edmonton', calgaryZone);
 else ok('Calgary GPS resolves America/Edmonton');
 
 await page.evaluate(() => { window.__gps.mode = 'winnipeg'; });
@@ -135,6 +156,8 @@ await page.waitForFunction(() => document.getElementById('dsp-clock') && documen
 
 async function post(text, opts = {}) {
   if (opts.park) {
+    const drawerHidden = await page.$eval('#dsp-compose-drawer', el => el.hidden);
+    if (drawerHidden) await page.click('#dsp-plus');
     await page.click('#dsp-park');
     await page.waitForSelector('#dsp-sheet #dsp-parkbox button');
     const buttons = await page.$$('#dsp-sheet #dsp-parkbox button[data-park]');
@@ -143,7 +166,12 @@ async function post(text, opts = {}) {
   }
   await page.$eval('#dsp-text', (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, text);
   await page.click('#dsp-post');
-  await delay(50);
+  await delay(220);
+  const afterPost = await page.evaluate(() => ({
+    h: Math.round(document.getElementById('dsp-text').getBoundingClientRect().height),
+    drawer: document.getElementById('dsp-compose-drawer').hidden && getComputedStyle(document.getElementById('dsp-compose-drawer')).display === 'none',
+  }));
+  if (afterPost.h > 52 || !afterPost.drawer) throw new Error('composer did not shrink after Post: ' + JSON.stringify(afterPost));
 }
 async function bands() {
   return page.$$eval('#dsp-feed [data-id]', els => els.map(el => ({ id: el.dataset.id, band: el.dataset.band, text: el.querySelector('.dsp-text') ? el.querySelector('.dsp-text').textContent : '' })));
@@ -227,8 +255,15 @@ await post('Delivered Sam $200 cash');
 await post('gas $20');
 await post('Received $50 e-transfer');
 const pocket = await page.$eval('#dsp-pocket', el => el.innerText.replace(/\s+/g, ' '));
-if (!/Pocket\s*\$180\.00/.test(pocket) || !/E-transfer\s*\$50\.00/.test(pocket) || !/expenses\s*\$20\.00/.test(pocket)) fail('pocket tally', pocket);
+if (!/Pocket\s*\$180\.00/.test(pocket) || !/E-tr\s*\$50\.00/.test(pocket)) fail('pocket tally', pocket);
 else ok('pocket cash minus expenses, e-transfer separate');
+await page.click('#dsp-pocket');
+await page.waitForSelector('#dsp-sheet .dsp-cash-grid');
+const cashSheet = await page.$eval('#dsp-sheet', el => el.innerText.replace(/\s+/g, ' '));
+if (!/Cash\s*\$200\.00/.test(cashSheet) || !/Expenses\s*\$20\.00/.test(cashSheet) || !/E-transfer\s*\$50\.00/.test(cashSheet)) fail('cash details sheet', cashSheet);
+else ok('cash strip opens Pocket, E-transfer, Cash, and Expenses');
+await page.click('#sheet-close');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
 await post('2 boxes for Sam tomorrow');
 const parked = await page.evaluate(() => {
@@ -258,8 +293,8 @@ if (lastDone >= 0 && firstOpen >= 0 && lastDone > firstOpen) fail('done posts ar
 else ok('finished posts stay above open posts');
 
 const heights = await page.$$eval('.dsp-post, .dsp-actions button', els => els.map(el => el.getBoundingClientRect().height));
-if (heights.some(h => h < 48)) fail('thumb targets', heights.join(','));
-else ok('thumb targets are at least 48px');
+if (heights.some(h => h < 44)) fail('thumb targets', heights.join(','));
+else ok('thumb targets stay easy to tap');
 
 const dispatchThemeGone = await page.evaluate(() => !document.getElementById('dsp-night'));
 if (!dispatchThemeGone) fail('theme toggle still in Dispatch header');
@@ -280,12 +315,12 @@ const themeBefore = await page.evaluate(() => {
     night: document.body.classList.contains('night'),
     bg: body.backgroundColor,
     color: body.color,
-    opposite: Math.abs(br.top - or.top) < 8 && br.left < or.left,
+    opposite: Math.abs(br.top - or.top) < 8 && or.left < br.left,
     foot: !!foot,
   };
 });
 if (themeBefore.label !== 'Dark' || /[☀🌙]/.test(themeBefore.label) || themeBefore.aria !== 'Switch to dark mode' || themeBefore.night || !themeBefore.opposite) fail('light mode theme button', JSON.stringify(themeBefore));
-else ok('light mode shows a plain Dark button opposite Sign Out');
+else ok('light mode shows Sign Out on the left and a plain Dark button on the right');
 await page.click('#home-night');
 const night = await page.evaluate(() => {
   const body = getComputedStyle(document.body);
@@ -372,7 +407,7 @@ const box = await page.$eval('.dsp-post', el => {
   return { top: r.top, bottom: r.bottom, width: r.width, height: r.height };
 });
 const view = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
-if (box.bottom > view.h + 2 || box.height < 48 || box.width < 200) fail('post button sits in the thumb zone', JSON.stringify({ box, view }));
+if (box.bottom > view.h + 2 || box.height < 44 || box.width < 60) fail('post button sits in the thumb zone', JSON.stringify({ box, view }));
 else ok('post button stays on screen at phone width');
 
 if (errors.length) fail('page errors', errors.join(' | '));

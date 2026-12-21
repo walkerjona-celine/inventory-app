@@ -107,12 +107,17 @@
   }
   function googleMultiStopUrl(stops) {
     const pins = (stops || []).filter(s => s && s.lat != null && s.lng != null);
-    if (!pins.length) return '';
-    if (pins.length === 1) return googleNavUrl(pins[0]);
+    if (pins.length < 2) return '';
     const dest = pins[pins.length - 1];
     const waypoints = pins.slice(0, -1).map(s => s.lat + ',' + s.lng).join('|');
     return 'https://www.google.com/maps/dir/?api=1&destination=' + dest.lat + ',' + dest.lng
       + '&waypoints=' + waypoints + '&travelmode=driving';
+  }
+  function multiStopHint(stops) {
+    const pins = (stops || []).filter(s => s && s.lat != null && s.lng != null);
+    if (pins.length >= 2) return '';
+    if (!pins.length) return 'Pin at least two open stops to launch a multi-stop route.';
+    return 'Pin one more open stop to launch a multi-stop route.';
   }
   function telHref(phone) {
     const n = C ? C.digits(phone) : String(phone || '').replace(/\D+/g, '');
@@ -208,7 +213,7 @@
   const api = {
     URBAN_KMH, ETA_TEMPLATES,
     parsePin, mapsLinkIn, phonesInText, haversineKm, fallbackEta, etaLabel, osrmEta,
-    googleNavUrl, appleNavUrl, googleMultiStopUrl, telHref, smsHref,
+    googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
     isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,
   };

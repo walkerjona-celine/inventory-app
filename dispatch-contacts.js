@@ -851,6 +851,35 @@
     });
     return rows.join('\r\n') + '\r\n';
   }
+  const GOOGLE_CSV_HEADERS = ['First Name', 'Last Name', 'Organization Name', 'Phone 1 - Type', 'Phone 1 - Value', 'Phone 2 - Type', 'Phone 2 - Value', 'E-mail 1 - Value', 'Address 1 - Formatted', 'Notes'];
+  function googlePhoneType(type) {
+    if (type === 'Home') return 'Home';
+    if (type === 'Work') return 'Work';
+    if (type === 'Other') return 'Other';
+    return 'Mobile';
+  }
+  function customersToGoogleCsv(list) {
+    const rows = [GOOGLE_CSV_HEADERS.join(',')];
+    (list || []).map(coerceCustomer).forEach(c => {
+      const phones = c.phones || [];
+      const p1 = phones[0] || {};
+      const p2 = phones[1] || {};
+      const addr = ((c.addresses || [])[0] || {}).text || '';
+      rows.push([
+        csvEscape(c.first_name),
+        csvEscape(c.last_name),
+        csvEscape(c.company),
+        csvEscape(p1.number ? googlePhoneType(p1.type) : ''),
+        csvEscape(p1.number || ''),
+        csvEscape(p2.number ? googlePhoneType(p2.type) : ''),
+        csvEscape(p2.number || ''),
+        csvEscape(c.email),
+        csvEscape(addr),
+        csvEscape(c.notes),
+      ].join(','));
+    });
+    return rows.join('\r\n') + '\r\n';
+  }
   function parseCsv(text) {
     const src = String(text || '').replace(/^\uFEFF/, '');
     const rows = [];
@@ -888,15 +917,22 @@
       };
       const first = looksHeader ? get('first_name', 'given_name', 'first') : '';
       const last = looksHeader ? get('last_name', 'family_name', 'last') : '';
-      const company = looksHeader ? get('company', 'org', 'organization') : '';
+      const company = looksHeader ? get('company', 'org', 'organization', 'organization_name') : '';
       const name = looksHeader ? (get('name', 'fn', 'full_name', 'customer') || [first, last].filter(Boolean).join(' ') || cols[0] || '') : (cols[0] || '');
-      const phones = looksHeader ? get('phones', 'phone', 'tel', 'mobile', 'cell') : (cols[1] || '');
-      const addresses = looksHeader ? get('addresses', 'address', 'adr') : (cols[2] || '');
+      const googlePhones = [];
+      if (looksHeader) {
+        [['phone_1_value', 'phone_1_type'], ['phone_2_value', 'phone_2_type'], ['phone_3_value', 'phone_3_type']].forEach(([numKey, typeKey]) => {
+          const number = get(numKey);
+          if (number) googlePhones.push({ number: number, type: phoneTypeOf(get(typeKey) || 'Mobile') });
+        });
+      }
+      const phones = looksHeader ? (googlePhones.length ? googlePhones : get('phones', 'phone', 'tel', 'mobile', 'cell', 'phone_1_value')) : (cols[1] || '');
+      const addresses = looksHeader ? get('addresses', 'address', 'adr', 'address_1_formatted', 'address_1_street') : (cols[2] || '');
       const aliases = looksHeader ? get('aliases', 'alias', 'nickname', 'nicknames') : (cols[3] || '');
       const referred = looksHeader ? get('referred_by', 'referred', 'referrer') : '';
       const usual = looksHeader ? get('usual_meet', 'meet', 'usual_meet_spot') : '';
       const notes = looksHeader ? get('notes', 'note') : (cols[4] || '');
-      const email = looksHeader ? get('email', 'e_mail', 'mail') : '';
+      const email = looksHeader ? get('email', 'e_mail', 'mail', 'e_mail_1_value', 'email_1_value') : '';
       out.push(coerceCustomer({
         name: name,
         first_name: first,
@@ -1019,7 +1055,7 @@
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
     postNudges, nudgeLabel, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots,
-    parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, parseContactFile,
+    parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,
   };

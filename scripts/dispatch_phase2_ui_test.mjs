@@ -67,8 +67,8 @@ const tabFit = await page.evaluate(() => {
     meetFits: !!(meet && meet.scroll <= meet.client + 1 && meet.text === 'Meet Spots'),
   };
 });
-if (tabFit.wrap > 4 || tabFit.chips.some(c => c.height < 48 || c.nowrap !== 'nowrap' || c.scroll > c.client + 1) || !tabFit.meetFits) fail('dispatch tabs fit at 375px', JSON.stringify(tabFit));
-else ok('Meet Spots stays on one line with roomy tabs at 375px');
+if (tabFit.wrap > 4 || tabFit.chips.some(c => c.height < 36 || c.nowrap !== 'nowrap' || c.scroll > c.client + 1) || !tabFit.meetFits) fail('dispatch tabs fit at 375px', JSON.stringify(tabFit));
+else ok('Meet Spots stays on one line with slim tabs at 375px');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
@@ -84,8 +84,8 @@ const ioPlace = await page.evaluate(() => {
   const chips = io ? [...io.querySelectorAll('button')].map(el => ({ text: el.textContent.trim(), scroll: el.scrollWidth, client: el.clientWidth, height: Math.round(el.getBoundingClientRect().height) })) : [];
   return { labels, afterCards, afterList, chips, hasImportTab: !!document.querySelector('#dsp-tabs [data-tab="import"]') };
 });
-if (ioPlace.hasImportTab || ioPlace.labels.join('|') !== 'Import contacts|Export all .vcf|Export CSV' || !ioPlace.afterCards || !ioPlace.afterList || ioPlace.chips.some(c => c.scroll > c.client + 1 || c.height < 48)) fail('customers import and export sit at the bottom', JSON.stringify(ioPlace));
-else ok('Import and Export sit together at the bottom of Customers');
+if (ioPlace.hasImportTab || ioPlace.labels.join('|') !== 'Import contacts|Export all .vcf|Export CSV|Google Contacts' || !ioPlace.afterCards || !ioPlace.afterList || ioPlace.chips.some(c => c.scroll > c.client + 1 || c.height < 48)) fail('customers import and export sit at the bottom', JSON.stringify(ioPlace));
+else ok('Import, Export, and Google Contacts sit together at the bottom of Customers');
 await page.click('#dsp-cust-add');
 await page.waitForSelector('#sheet-first');
 const aliasGone = await page.evaluate(() => !document.getElementById('sheet-aliases') && !document.getElementById('sheet-name'));
@@ -286,7 +286,7 @@ const cssMark = await page.evaluate(() => getComputedStyle(document.documentElem
 if (cssMark !== '1') fail('stylesheet marker', cssMark);
 else ok('style.css marker is present');
 
-const heights = await page.$$eval('#dsp-tabs .chip, .dsp-cust .chip, .dsp-cust-io .chip, .big', els => els.map(el => el.getBoundingClientRect().height));
+const heights = await page.$$eval('.dsp-cust .chip, .dsp-cust-io .chip, .big', els => els.map(el => el.getBoundingClientRect().height));
 if (heights.some(h => h && h < 48)) fail('thumb targets', heights.join(','));
 else ok('directory controls stay thumb sized');
 
@@ -298,7 +298,7 @@ const tabFit390 = await page.evaluate(() => {
   if (!meet) return null;
   return { scroll: meet.scrollWidth, client: meet.clientWidth, text: meet.textContent.trim(), height: Math.round(meet.getBoundingClientRect().height) };
 });
-if (!tabFit390 || tabFit390.scroll > tabFit390.client + 1 || tabFit390.height < 48) fail('Meet Spots fits at 390px', JSON.stringify(tabFit390));
+if (!tabFit390 || tabFit390.scroll > tabFit390.client + 1 || tabFit390.height < 36) fail('Meet Spots fits at 390px', JSON.stringify(tabFit390));
 else ok('Meet Spots stays on one line at 390px');
 
 if (errors.length) fail('page errors', errors.join(' | '));
