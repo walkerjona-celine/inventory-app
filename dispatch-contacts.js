@@ -747,7 +747,7 @@
     return { lead: (plain && plain[1]) || '', qty: '', gap: '', token: (plain && plain[2]) || '', hasQty: false };
   }
   function isPriceLine(line) {
-    return /^\s*\$/.test(String(line || ''));
+    return /^\s*\$\s*\d/.test(String(line || '')) || /^\s*\$\s*$/.test(String(line || ''));
   }
   function isPayOrMemoLine(line) {
     const t = String(line || '').trim();
@@ -761,6 +761,12 @@
     const before = src.slice(0, at);
     const lineStart = before.lastIndexOf('\n') + 1;
     return src.slice(0, lineStart).split('\n').some(isPriceLine);
+  }
+  function productSuggestOpen(text, caret) {
+    const token = composerToken(text, caret);
+    if (token.lineIndex <= 0) return false;
+    if (priceAboveCursor(text, caret) || isPriceLine(token.line)) return false;
+    return true;
   }
   function productNeedles(item) {
     return (item.aliases || []).concat([item.abbrev, item.label, item.code]).map(compactProduct).filter(Boolean);
@@ -909,8 +915,10 @@
   }
   function suggestComposer(text, customers, meets, caret, products) {
     const token = composerToken(text, caret);
-    if (priceAboveCursor(text, caret) || isPayOrMemoLine(token.line) || isPriceLine(token.line)) return [];
-    if (token.lineIndex > 0) return suggestProducts(token.line, products);
+    if (token.lineIndex > 0) {
+      if (!productSuggestOpen(text, caret) || isPayOrMemoLine(token.line)) return [];
+      return suggestProducts(token.line, products);
+    }
     const q = normText(token.word || token.line);
     if (!q || q.length < 2) return [];
     const out = [];
@@ -1537,7 +1545,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,
