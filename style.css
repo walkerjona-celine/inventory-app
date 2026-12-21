@@ -149,7 +149,7 @@ table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .invtot .invgrand { font-size: 22px; }
 .invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
 
-/* Dispatch feed and access (v20261221r) */
+/* Dispatch feed and access (v20261221s) */
 body.dsp-on header#top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
 body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
@@ -276,7 +276,7 @@ body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80;
 body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
 body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261221r) */
+/* Dispatch customers, meet spots, nudges, and sheets (v20261221s) */
 #dsp-tabs-wrap { position: relative; z-index: 5; background: #f4f6f8; padding: 4px 0; flex: 0 0 auto; }
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
@@ -317,7 +317,7 @@ body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Phase 3 map, composer suggestions, typed phones (v20261221r) */
+/* Phase 3 map, composer suggestions, typed phones (v20261221s) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
 .dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-suggest-product { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -374,8 +374,20 @@ body.night .dsp-place-hit .muted { color: #9AA4B2; }
 .dsp-badge.done { background: #d9f2e1; color: #146c2e; }
 .dsp-badge.alert { background: #223142; color: #9CC4EC; }
 .dsp-post-sheet { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
-.dsp-post-sheet .chip, .dsp-post-sheet .dsp-stop-tools, .dsp-post-sheet .dsp-save-pin { width: 100%; }
-.dsp-post-sheet .chip { text-align: center; }
+.dsp-post-sheet .chip, .dsp-post-sheet .dsp-stop-tools, .dsp-post-sheet .dsp-save-pin, .dsp-post-sheet .dsp-road { width: 100%; }
+.dsp-post-sheet .dsp-stop-tools, .dsp-post-sheet .dsp-road, .dsp-post-sheet .dsp-save-pin {
+  display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; margin: 0;
+}
+.dsp-post-sheet .dsp-stop-tools { margin: 0 0 8px; }
+.dsp-post-sheet .dsp-stop-tools .dsp-road + .dsp-road { margin-top: 4px; }
+.dsp-post-sheet .chip,
+.dsp-post-sheet .dsp-road .chip,
+.dsp-post-sheet .dsp-save-pin .chip,
+.dsp-post-sheet .dsp-nav {
+  box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 48px; min-height: 48px; padding: 10px 16px; border-radius: 24px;
+  line-height: 24px; text-align: center; text-decoration: none;
+}
 .dsp-map-dark .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%); }
 .dsp-map-dark .leaflet-marker-pane, .dsp-map-dark .leaflet-overlay-pane, .dsp-map-dark .leaflet-shadow-pane, .dsp-map-dark .leaflet-popup-pane { filter: none; }
 .dsp-card.dsp-alert { animation: dsp-pulse 1.2s ease-in-out 2; }
