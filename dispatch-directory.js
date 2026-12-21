@@ -564,9 +564,14 @@
 
   function suggestHtml(items) {
     if (!items || !items.length) return '';
-    return `<div class="dsp-suggest" id="dsp-suggest">${items.map((item, i) =>
-      `<button type="button" class="chip dsp-suggest-chip" data-sug="${i}" data-kind="${esc(item.kind)}" data-insert="${esc(item.insert).replace(/\n/g, '&#10;')}">${esc(item.kind === 'meet' ? 'Meet · ' : '')}${esc(item.label)}</button>`
-    ).join('')}</div>`;
+    return `<div class="dsp-suggest" id="dsp-suggest">${items.map((item, i) => {
+      if (item.kind === 'product') {
+        const code = item.abbrev || item.label || item.insert;
+        const name = item.label && item.label !== code ? `<span class="muted">${esc(item.label)}</span>` : '';
+        return `<button type="button" class="chip dsp-suggest-chip dsp-suggest-product" data-sug="${i}" data-kind="product" data-insert="${esc(item.insert).replace(/\n/g, '&#10;')}"><strong>${esc(code)}</strong>${name}</button>`;
+      }
+      return `<button type="button" class="chip dsp-suggest-chip" data-sug="${i}" data-kind="${esc(item.kind)}" data-insert="${esc(item.insert).replace(/\n/g, '&#10;')}">${esc(item.kind === 'meet' ? 'Meet · ' : '')}${esc(item.label)}</button>`;
+    }).join('')}</div>`;
   }
 
   function pickCustomerSheetHtml(state) {

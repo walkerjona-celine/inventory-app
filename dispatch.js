@@ -372,6 +372,7 @@ const DspUI = {
       mapStyle: window.DspSync ? DspSync.resolveMapStyle(document.body.classList.contains('night')) : 'classic',
       mapStyleManual: !!(window.DspSync && DspSync.savedMapStyle()),
       composeOpen: false,
+      suggestHold: false,
       alerts: {},
       localTouch: {},
       syncing: false,
@@ -441,20 +442,58 @@ const DspUI = {
       state.night = document.body.classList.contains('night');
       if (!state.mapStyleManual && window.DspSync) state.mapStyle = DspSync.defaultMapStyle(state.night);
     }
+    function liveProducts() {
+      return (typeof S !== 'undefined' && Array.isArray(S.products)) ? S.products : [];
+    }
+    function clearSuggest() {
+      const wrap = root.querySelector('#dsp-suggest-wrap');
+      if (wrap) wrap.innerHTML = '';
+    }
+    function currentDraft() {
+      return {
+        text: text ? String(text.value || '') : '',
+        first: !!state.composeFirst,
+        park: state.composePark || '',
+        note: !!state.composeNote,
+      };
+    }
+    function saveDraft() {
+      if (!window.DspSync || !window.DspSync.writeDraft) return;
+      window.DspSync.writeDraft(currentDraft());
+    }
+    function clearSavedDraft() {
+      if (window.DspSync && window.DspSync.clearDraft) window.DspSync.clearDraft();
+    }
+    function restoreDraft() {
+      if (!text || !window.DspSync || !window.DspSync.readDraft) return;
+      const draft = window.DspSync.readDraft();
+      if (!String(draft.text || '').trim()) return;
+      text.value = draft.text;
+      state.composeFirst = !!draft.first;
+      state.composePark = draft.park || '';
+      state.composeNote = !!draft.note;
+      paintFlags();
+      paintParkChip();
+      growComposer();
+    }
     function paintSuggest() {
       const wrap = root.querySelector('#dsp-suggest-wrap');
       if (!wrap) return;
-      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart);
+      if (state.suggestHold) { wrap.innerHTML = ''; return; }
+      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart, liveProducts());
       wrap.innerHTML = DspDir.suggestHtml(items);
       wrap.querySelectorAll('[data-insert]').forEach(btn => {
         btn.onclick = e => {
           e.preventDefault();
-          const next = DspContacts.applyComposerInsert(text.value, text.selectionStart, btn.dataset.insert);
+          const next = DspContacts.applyComposerInsert(text.value, text.selectionStart, btn.dataset.insert, btn.dataset.kind);
           text.value = next.text;
           text.focus();
           text.setSelectionRange(next.caret, next.caret);
+          state.suggestHold = true;
           paintSuggest();
           pause();
+          growComposer();
+          saveDraft();
         };
       });
     }
@@ -613,6 +652,7 @@ const DspUI = {
             state.composePark = '';
             paintParkChip();
             paintFlags();
+            saveDraft();
           };
         }
       }
@@ -625,6 +665,7 @@ const DspUI = {
         state.composeNote = false;
         paintParkChip();
         paintFlags();
+        saveDraft();
       };
     }
     function paintParkBox() {
@@ -717,6 +758,7 @@ const DspUI = {
       state.composePark = iso && iso > todayIso() ? iso : '';
       paintParkChip();
       paintFlags();
+      saveDraft();
     }
     function pause() {
       if (state.paused) return;
@@ -857,8 +899,14 @@ const DspUI = {
       if (compose) compose.hidden = !onFeed;
       document.body.classList.toggle('dsp-dir', !onFeed);
       document.body.classList.toggle('dsp-feed', onFeed);
-      if (!onFeed) paintPanel();
-      else dropLeaflet();
+      if (!onFeed) {
+        saveDraft();
+        paintPanel();
+      } else {
+        dropLeaflet();
+        if (text && !String(text.value || '').trim()) restoreDraft();
+        if (text && String(text.value || '').trim()) growComposer();
+      }
       if (state.tab !== 'map' && state.liveEtas) stopLiveEtas();
       stick();
       paintJump();
@@ -1648,6 +1696,7 @@ const DspUI = {
       paintSuggest();
       pause();
       growComposer();
+      saveDraft();
     }
     function openPickCustomerSheet() {
       closeSheet();
@@ -2059,7 +2108,14 @@ const DspUI = {
     document.addEventListener('keydown', onClosePickKey);
 
     text.addEventListener('focus', () => { pause(); growComposer(); });
-    text.addEventListener('input', () => { pause(); paintSuggest(); growComposer(); });
+    text.addEventListener('input', () => {
+      state.suggestHold = false;
+      pause();
+      paintSuggest();
+      growComposer();
+      if (!String(text.value || '').trim()) clearSavedDraft();
+      else saveDraft();
+    });
     text.addEventListener('blur', () => {
       resumeSoon();
       setTimeout(() => {
@@ -2073,15 +2129,27 @@ const DspUI = {
     });
     text.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); postNow(); }
+      if (e.key === 'Escape') {
+        state.suggestHold = true;
+        clearSuggest();
+      }
     });
+    function onSuggestDocClick(e) {
+      if (state.destroyed) return;
+      if (e.target && e.target.closest && e.target.closest('#dsp-compose')) return;
+      state.suggestHold = true;
+      clearSuggest();
+    }
+    document.addEventListener('click', onSuggestDocClick);
     root.querySelector('#dsp-plus').onclick = () => { state.composeOpen = !state.composeOpen; paintFlags(); };
-    root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); };
+    root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); saveDraft(); };
     root.querySelector('#dsp-pick').onclick = () => { openPickCustomerSheet(); };
     root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
     root.querySelector('#dsp-note').onclick = () => {
       state.composeNote = !state.composeNote;
       paintParkChip();
       paintFlags();
+      saveDraft();
     };
     root.querySelector('#dsp-paste').onclick = async () => {
       try {
@@ -2093,6 +2161,7 @@ const DspUI = {
         pause();
         paintSuggest();
         growComposer();
+        saveDraft();
       } catch (e) { text.focus(); dspToast('Tap the box and paste.'); }
     };
     root.querySelector('#dsp-post').onclick = () => postNow();
@@ -2211,6 +2280,7 @@ const DspUI = {
         state.composeNote = false;
         state.parkOpen = false;
         state.composeOpen = false;
+        clearSavedDraft();
         paintFlags();
         paintParkChip();
         paintSuggest();
@@ -2347,7 +2417,8 @@ const DspUI = {
     bindTabs();
     paintTabs();
     renderFeed({ force: true });
-    shrinkComposer();
+    restoreDraft();
+    if (!String(text.value || '').trim()) shrinkComposer();
     tick();
     state.stopZone = startZoneWatch();
     const clockEl = document.getElementById('dsp-clock');
@@ -2367,6 +2438,7 @@ const DspUI = {
       softRender() { renderFeed(); },
       pull,
       destroy() {
+        saveDraft();
         state.destroyed = true;
         clearInterval(state.clock);
         clearInterval(state.poll);
@@ -2376,6 +2448,7 @@ const DspUI = {
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
         document.removeEventListener('click', onClosePickDocClick);
+        document.removeEventListener('click', onSuggestDocClick);
         document.removeEventListener('keydown', onClosePickKey);
         closeClosePick({ keepPaused: true });
         closeSheet();

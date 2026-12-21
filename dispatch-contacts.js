@@ -650,7 +650,183 @@
       lineStart: lineStart,
       wordStart: wordMatch ? at - wordMatch[1].length : at,
       caret: at,
+      lineIndex: before.split('\n').length - 1,
     };
+  }
+  function compactProduct(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function tightProduct(s) {
+    return compactProduct(s).replace(/\s+/g, '');
+  }
+  const PRODUCT_ALIASES = {
+    'CF Nexus Style': ['cf nexus style', 'cfs nexus style', 'brown cf', 'the brown cf', 'canadian cf', 'cf brown', 'cf - brown'],
+    'CL Nexus Style': ['cl nexus style', 'nexus style cls', 'brown cl', 'the brown cl', 'canadian cl', 'cl brown', 'cl - brown'],
+    'dM Original': ['dumont', 'dumont original', 'dm', 'dm original'],
+    PFM: ['playfair menthol'],
+    PFF: ['playfair full'],
+    PFL: ['playfair light'],
+    RGL: ['rolled gold light'],
+    RGF: ['rolled gold full'],
+    GB: ['goose blue', 'goose light', 'gl'],
+    GR: ['goose red', 'goose full', 'gf'],
+    DL: ['discount', 'discount light', 'discount lights', 'discount blue'],
+    DF: ['discount full', 'discount fulls', 'discount red'],
+    'CS R': ['cs r', 'cs real'],
+    'CS R (25 pac)': ['cs r 25 pac', 'cs_r', '25 pac'],
+  };
+  const FALLBACK_PRODUCTS = [
+    { code: 'BF', display_name: 'BF', active: true },
+    { code: 'BL', display_name: 'BL', active: true },
+    { code: 'CANADIAN_CF', display_name: 'CF Nexus Style', active: true },
+    { code: 'CANADIAN_CL', display_name: 'CL Nexus Style', active: true },
+    { code: 'CF', display_name: 'CF', active: true },
+    { code: 'CL', display_name: 'CL', active: true },
+    { code: 'CM', display_name: 'CM', active: true },
+    { code: 'CO', display_name: 'CO', active: true },
+    { code: 'CS', display_name: 'CS', active: true },
+    { code: 'DL', display_name: 'DL', active: true },
+    { code: 'DF', display_name: 'DF', active: true },
+    { code: 'DM_ORIGINAL', display_name: 'dM Original', active: true },
+    { code: 'GB', display_name: 'GB', active: true },
+    { code: 'GR', display_name: 'GR', active: true },
+    { code: 'NF', display_name: 'NF', active: true },
+    { code: 'NL', display_name: 'NL', active: true },
+    { code: 'NL_R', display_name: 'NL R', active: true },
+    { code: 'PFF', display_name: 'PFF', active: true },
+    { code: 'PFL', display_name: 'PFL', active: true },
+    { code: 'PFM', display_name: 'PFM', active: true },
+    { code: 'PUTTERS', display_name: 'Putters', active: true },
+    { code: 'RGF', display_name: 'RGF', active: true },
+    { code: 'RGL', display_name: 'RGL', active: true },
+    { code: 'CS_REAL', display_name: 'CS R', active: true },
+    { code: 'CS_R', display_name: 'CS R (25 pac)', active: true },
+  ];
+  function aliasesForProduct(display, code) {
+    const names = [];
+    const add = value => {
+      const t = String(value || '').trim();
+      if (t && names.indexOf(t) < 0) names.push(t);
+    };
+    add(display);
+    add(code);
+    (PRODUCT_ALIASES[display] || []).forEach(add);
+    Object.keys(PRODUCT_ALIASES).forEach(key => {
+      if (compactProduct(key) === compactProduct(display)) PRODUCT_ALIASES[key].forEach(add);
+    });
+    return names;
+  }
+  function productCatalog(live) {
+    const source = (live && live.length) ? live : FALLBACK_PRODUCTS;
+    const out = [];
+    const seen = {};
+    source.forEach(raw => {
+      if (!raw || raw.active === false) return;
+      const label = String(raw.display_name || raw.name || raw.code || '').trim();
+      const code = String(raw.code || label).trim();
+      if (!label) return;
+      const key = compactProduct(label) + '|' + compactProduct(code);
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push({
+        code: code,
+        abbrev: label,
+        label: label,
+        aliases: aliasesForProduct(label, code),
+      });
+    });
+    return out;
+  }
+  function parseProductLine(line) {
+    const raw = String(line || '');
+    const qty = raw.match(/^(\s*)(\d+(?:\.\d+)?)(\s*)(.*)$/);
+    if (qty) {
+      return { lead: qty[1], qty: qty[2], gap: qty[3], token: qty[4], hasQty: true };
+    }
+    const plain = raw.match(/^(\s*)(.*)$/);
+    return { lead: (plain && plain[1]) || '', qty: '', gap: '', token: (plain && plain[2]) || '', hasQty: false };
+  }
+  function isPriceLine(line) {
+    return /^\s*\$/.test(String(line || ''));
+  }
+  function isPayOrMemoLine(line) {
+    const t = String(line || '').trim();
+    if (!t) return false;
+    if (isPriceLine(t)) return true;
+    return /^(paid|owes|cash|e-?transfer|etransfer|delivered|done|received|recieved|exchanged|traded|completed)\b/i.test(t);
+  }
+  function priceAboveCursor(text, caret) {
+    const src = String(text || '');
+    const at = caret == null ? src.length : Math.max(0, Math.min(src.length, caret));
+    const before = src.slice(0, at);
+    const lineStart = before.lastIndexOf('\n') + 1;
+    return src.slice(0, lineStart).split('\n').some(isPriceLine);
+  }
+  function productNeedles(item) {
+    return (item.aliases || []).concat([item.abbrev, item.label, item.code]).map(compactProduct).filter(Boolean);
+  }
+  function productMatchesQuery(item, query) {
+    const q = compactProduct(query);
+    const tight = tightProduct(query);
+    if (!q && !tight) return true;
+    return productNeedles(item).some(needle => needle.indexOf(q) === 0 || tightProduct(needle).indexOf(tight) === 0);
+  }
+  function productExactMatch(item, query) {
+    const q = compactProduct(query);
+    const tight = tightProduct(query);
+    if (!q) return false;
+    return productNeedles(item).some(needle => needle === q || tightProduct(needle) === tight);
+  }
+  function looksLikePhoneLine(line) {
+    const t = String(line || '').trim();
+    return !!t && digits(t).length >= 7 && !/[A-Za-z]/.test(t);
+  }
+  function plausibleProductQty(qty) {
+    const n = Number(qty);
+    if (!isFinite(n) || n < 0) return false;
+    return String(qty).indexOf('.') >= 0 || n <= 9;
+  }
+  function productLineReady(parsed, catalog) {
+    if (looksLikePhoneLine((parsed.qty || '') + (parsed.gap || '') + (parsed.token || ''))) return false;
+    const token = String(parsed.token || '').trim();
+    if (parsed.hasQty) {
+      if (!parsed.gap && !token) return false;
+      if (!token) return plausibleProductQty(parsed.qty);
+      return catalog.some(item => productMatchesQuery(item, token));
+    }
+    if (!token || !/^[A-Za-z]/.test(token)) return false;
+    return catalog.some(item => productMatchesQuery(item, token));
+  }
+  function suggestProducts(line, live) {
+    const catalog = productCatalog(live);
+    const parsed = parseProductLine(line);
+    if (!productLineReady(parsed, catalog)) return [];
+    const token = String(parsed.token || '').trim();
+    const hits = catalog.filter(item => productMatchesQuery(item, token)).sort((a, b) => {
+      const aExact = productExactMatch(a, token) ? 0 : 1;
+      const bExact = productExactMatch(b, token) ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      if (a.abbrev.length !== b.abbrev.length) return a.abbrev.length - b.abbrev.length;
+      return a.abbrev.localeCompare(b.abbrev);
+    });
+    return hits.slice(0, 12).map(item => ({
+      kind: 'product',
+      id: item.code,
+      abbrev: item.abbrev,
+      label: item.label,
+      insert: item.abbrev,
+    }));
+  }
+  function applyProductInsert(text, caret, insert) {
+    const token = composerToken(text, caret);
+    const parsed = parseProductLine(token.line);
+    const src = String(text || '');
+    const abbrev = String(insert || '').trim();
+    const replacement = parsed.hasQty
+      ? (parsed.lead + parsed.qty + (parsed.gap || ' ') + abbrev)
+      : (parsed.lead + abbrev);
+    const next = src.slice(0, token.lineStart) + replacement + src.slice(token.caret);
+    return { text: next, caret: token.lineStart + replacement.length };
   }
   function customerPlaceLine(card) {
     const c = coerceCustomer(card);
@@ -731,8 +907,10 @@
     }
     return '';
   }
-  function suggestComposer(text, customers, meets, caret) {
+  function suggestComposer(text, customers, meets, caret, products) {
     const token = composerToken(text, caret);
+    if (priceAboveCursor(text, caret) || isPayOrMemoLine(token.line) || isPriceLine(token.line)) return [];
+    if (token.lineIndex > 0) return suggestProducts(token.line, products);
     const q = normText(token.word || token.line);
     if (!q || q.length < 2) return [];
     const out = [];
@@ -771,7 +949,8 @@
     });
     return out.slice(0, 8);
   }
-  function applyComposerInsert(text, caret, insert) {
+  function applyComposerInsert(text, caret, insert, kind) {
+    if (kind === 'product') return applyProductInsert(text, caret, insert);
     const token = composerToken(text, caret);
     const src = String(text || '');
     const next = src.slice(0, token.wordStart) + insert + src.slice(token.caret);
@@ -1358,7 +1537,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,
