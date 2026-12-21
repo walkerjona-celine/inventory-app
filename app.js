@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261221g';
+const APP_VERSION = 'v20261221h';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -2330,9 +2330,11 @@ window.addEventListener('hashchange', () => {
   route();
 });
 sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); } });
-// Later scripts (accounts, box tiers, dispatch) still have to parse. A timer lets them
-// finish before the first route, which is what shows or hides each home button.
-setTimeout(start, 0);
+// Later scripts (accounts, box tiers, dispatch) still have to parse. Wait until the
+// document is ready so Dispatch is defined before the first route, including a reload
+// that opens #/dispatch directly.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+else start();
 
 // Reload a stale Home Screen / cached copy when a new deploy is out.
 // Future deploys must bump APP_VERSION, version.json, and the ?v= in index.html together.

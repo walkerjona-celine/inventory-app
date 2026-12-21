@@ -144,6 +144,10 @@ const sug = C.suggestComposer('Sask', [], seedMeets, 4);
 ok('composer suggests Saskatoon Inn', sug.some(s => s.label === 'Saskatoon Inn'));
 const inserted = C.applyComposerInsert('meet Sask', 9, 'Saskatoon Inn');
 eq('composer insert replaces the current word', inserted.text, 'meet Saskatoon Inn');
+const named = C.suggestComposer('Sam', [C.coerceCustomer({ id: 'c9', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: ['44 Pine'] })], [], 3);
+ok('customer chip previews the saved address', named.some(s => /Sam Lee/.test(s.label) && /44 Pine/.test(s.label)));
+const withAddr = C.applyComposerInsert('Sam', 3, named[0].insert);
+eq('composer insert drops name and address on the next line', withAddr.text, 'Sam Lee\n44 Pine');
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

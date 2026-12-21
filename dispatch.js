@@ -354,9 +354,13 @@ const DspUI = {
       mapFuture: false,
       leaflet: null,
       leafletMarkers: [],
+      leafletTiles: null,
+      driverMarker: null,
+      mapPinKey: '',
       liveEtas: false,
       liveWatch: null,
-      mapStyle: window.DspSync ? DspSync.resolveMapStyle(document.body.classList.contains('night')) : 'clean',
+      lastFixAt: 0,
+      mapStyle: window.DspSync ? DspSync.resolveMapStyle(document.body.classList.contains('night')) : 'classic',
       mapStyleManual: !!(window.DspSync && DspSync.savedMapStyle()),
       composeOpen: false,
       alerts: {},
@@ -366,6 +370,9 @@ const DspUI = {
       alertsMuted: window.DspSync ? DspSync.alertsMuted() : false,
       primed: false,
       jumpWatch: null,
+      datePickerOpen: false,
+      dateGuardUntil: 0,
+      dateFocusAt: 0,
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
@@ -415,7 +422,7 @@ const DspUI = {
       const offset = top ? top.offsetHeight : 0;
       if (tabs && getComputedStyle(tabs).position === 'sticky') tabs.style.top = offset + 'px';
       else if (tabs) tabs.style.top = '';
-      if (top && head && getComputedStyle(head).position === 'sticky') head.style.top = (offset + (tabs ? tabs.offsetHeight : 0)) + 'px';
+      if (head) head.style.top = '';
     }
     function paintNight() {
       state.night = document.body.classList.contains('night');
@@ -466,9 +473,7 @@ const DspUI = {
     }
     function syncComposePad() {
       const wrap = root.querySelector('#dsp-feed-wrap');
-      const compose = root.querySelector('#dsp-compose');
-      if (!wrap || !compose || compose.hidden) return;
-      wrap.style.paddingBottom = Math.max(62, compose.offsetHeight + 8) + 'px';
+      if (wrap) wrap.style.paddingBottom = '';
     }
     function growComposer() {
       if (!text) return;
@@ -478,13 +483,11 @@ const DspUI = {
       if (!writing) {
         text.rows = 1;
         text.style.height = '44px';
-        syncComposePad();
         return;
       }
       text.rows = 4;
       text.style.height = 'auto';
       text.style.height = Math.min(Math.max(text.scrollHeight, 112), 160) + 'px';
-      syncComposePad();
     }
     function shrinkComposer() {
       state.composeOpen = false;
@@ -495,7 +498,6 @@ const DspUI = {
       }
       const compose = root.querySelector('#dsp-compose');
       if (compose) compose.classList.remove('dsp-compose-writing');
-      syncComposePad();
     }
     function paintJump() {
       const jump = root.querySelector('#dsp-jump');
@@ -510,6 +512,15 @@ const DspUI = {
     function touchLocal(id, updatedAt) {
       if (!id) return;
       state.localTouch[id] = updatedAt || true;
+    }
+    function keepLocalPosts(mapped) {
+      const byId = new Map((mapped || []).map(p => [p.id, p]));
+      state.posts.forEach(local => {
+        if (!local || !local.id || !state.localTouch[local.id]) return;
+        const remote = byId.get(local.id);
+        if (!remote || String(local.updated_at || '') >= String(remote.updated_at || '')) byId.set(local.id, local);
+      });
+      return [...byId.values()];
     }
     function recentLocalIds(mapped) {
       const skip = new Set();
@@ -589,8 +600,28 @@ const DspUI = {
       paintParkChip();
       document.body.classList.remove('dsp-park-open');
     }
+    function validParkDate(value) {
+      return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+    }
+    function datePickerActive() {
+      const active = document.activeElement;
+      if (state.datePickerOpen) return true;
+      if (state.dateGuardUntil && Date.now() < state.dateGuardUntil) return true;
+      return !!(active && (active.id === 'dsp-date' || (active.matches && active.matches('input[type="date"]'))));
+    }
+    function sheetLocked() {
+      return !!(state.sheet || state.parkOpen || datePickerActive());
+    }
+    function bindSheetCard(wrap) {
+      const card = wrap && wrap.querySelector('.dsp-sheet');
+      if (!card) return;
+      ['click', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'pointerdown'].forEach(type => {
+        card.addEventListener(type, e => e.stopPropagation());
+      });
+    }
     function openParkSheet(targetId) {
       closeSheet();
+      pause();
       state.parkOpen = true;
       state.parkingId = targetId || null;
       const post = targetId ? state.posts.find(p => p.id === targetId) : null;
@@ -605,15 +636,39 @@ const DspUI = {
     function bindParkSheet() {
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
-      const finish = () => { state.parkOpen = false; closeSheet(); paintParkChip(); paintFlags(); };
-      wrap.addEventListener('click', e => { if (e.target === wrap) finish(); });
+      const finish = () => { state.parkOpen = false; state.datePickerOpen = false; closeSheet(); paintParkChip(); paintFlags(); };
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => {
+        if (e.target !== wrap) return;
+        if (datePickerActive()) return;
+        finish();
+      });
       const closeBtn = document.getElementById('sheet-close');
       const cancel = document.getElementById('sheet-cancel');
       if (closeBtn) closeBtn.onclick = finish;
       if (cancel) cancel.onclick = finish;
       wrap.querySelectorAll('[data-park]').forEach(btn => btn.onclick = () => pickParkDate(btn.dataset.park));
       const date = wrap.querySelector('#dsp-date');
-      if (date) date.onchange = () => { if (date.value) pickParkDate(date.value); };
+      if (date) {
+        const startValue = date.value || '';
+        date.addEventListener('focus', () => {
+          pause();
+          state.datePickerOpen = true;
+          state.dateFocusAt = Date.now();
+          state.dateGuardUntil = Date.now() + 800;
+        });
+        date.addEventListener('blur', () => {
+          state.datePickerOpen = false;
+          state.dateGuardUntil = Date.now() + 400;
+        });
+        date.addEventListener('change', () => {
+          const value = date.value || '';
+          if (!validParkDate(value)) return;
+          if (Date.now() < (state.dateGuardUntil || 0) && value === startValue) return;
+          if (state.dateFocusAt && Date.now() - state.dateFocusAt < 350) return;
+          pickParkDate(value);
+        });
+      }
       const clear = wrap.querySelector('#dsp-park-clear');
       if (clear) clear.onclick = () => pickParkDate('');
     }
@@ -638,8 +693,8 @@ const DspUI = {
       clearTimeout(state.resumeTimer);
       state.resumeTimer = setTimeout(() => {
         const active = document.activeElement;
-        const typing = active && (active.id === 'dsp-text' || (active.closest && active.closest('#dsp-feed textarea, #dsp-feed input, #dsp-compose textarea, #dsp-compose input')));
-        if (typing || state.editingId) return;
+        const typing = active && (active.id === 'dsp-text' || (active.closest && active.closest('#dsp-feed textarea, #dsp-feed input, #dsp-compose textarea, #dsp-compose input, #dsp-sheet')));
+        if (typing || state.editingId || sheetLocked()) return;
         state.paused = false;
         state.frozenIds = null;
         if (state.held) { state.posts = state.held; state.held = null; }
@@ -647,39 +702,38 @@ const DspUI = {
         paintPocket();
       }, 400);
     }
+    function statusPills(post, band) {
+      const flags = [];
+      if (post.first_time) flags.push('<span class="dsp-badge new">New</span>');
+      if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
+      if (band === 'circle') flags.push('<span class="dsp-badge circle">No answer</span>');
+      if (band === 'scheduled') flags.push(`<span class="dsp-badge future">Future · ${dspEsc(parkChipLabel(post.scheduled_for) || L.dayLabel(post.scheduled_for, todayIso()))}</span>`);
+      if (band === 'done') flags.push('<span class="dsp-badge done">Delivered</span>');
+      if (post.claimed_by && window.DspSync) flags.push(`<span class="dsp-badge claim">${dspEsc(DspSync.claimLabel(post.claimed_by))}</span>`);
+      const alert = state.alerts[post.id];
+      if (alert === 'updated') flags.push('<span class="dsp-badge alert">Updated</span>');
+      if (alert === 'cancelled') flags.push('<span class="dsp-badge alert">Cancelled</span>');
+      return flags.join('');
+    }
     function cardHtml(post) {
       const band = L.bandOf(post);
       const parts = post.created_at ? L.zoneParts(post.created_at, state.timeZone) : null;
       const when = parts ? L.formatMin(parts.hour * 60 + parts.minute) : '';
       const notes = band === 'active' ? L.rankNotes(post, partsNow()) : [];
-      const flags = [];
-      if (post.first_time) flags.push('<span class="dsp-badge new">New Customer</span>');
-      if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
-      if (post.claimed_by && window.DspSync) flags.push(`<span class="dsp-badge claim">${dspEsc(DspSync.claimLabel(post.claimed_by))}</span>`);
       const alert = state.alerts[post.id];
-      if (alert === 'updated') flags.push('<span class="dsp-badge alert">Updated</span>');
-      if (alert === 'cancelled') flags.push('<span class="dsp-badge alert">Cancelled</span>');
-      let banner = '';
-      if (band === 'circle') banner = `<p class="dsp-banner-line">${dspEsc(circleLine(post))}</p>`;
-      if (band === 'scheduled') banner = `<p class="dsp-banner-line">Future Post · ${dspEsc(L.dayLabel(post.scheduled_for, todayIso()))}</p>`;
       const editing = state.editingId === post.id;
+      const who = [post.by || '', when].filter(Boolean).join(' · ');
       const body = editing
-        ? `<textarea class="dsp-edit" rows="5" aria-label="Edit post"></textarea>
-           <div class="dsp-actions">
+        ? `<textarea class="dsp-edit" rows="4" aria-label="Edit post"></textarea>
+           <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
-             <button type="button" class="go-quiet danger" data-act="del">Delete</button>
            </div>`
         : `<pre class="dsp-text">${dspEsc(post.text)}</pre>
            ${notes.length ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
-           ${DspDir.nudgesHtml(post, state.customers, state.meets)}
-           ${band !== 'done' ? DspDir.stopToolsHtml(DspMap.resolveStop(post, state.customers, state.meets), state.etas[post.id]) : ''}
-           ${band !== 'done' ? DspDir.savePinHtml(post, state.customers, state.meets) : ''}
-           <p class="dsp-meta">${dspEsc(post.by || '')}${post.by && when ? ' · ' : ''}${dspEsc(when)}</p>
+           <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
       return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}${alert ? ' dsp-alert' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
-        ${banner}
-        <div class="dsp-card-top">${flags.join('')}<span class="dsp-when">${dspEsc(when)}</span></div>
         ${body}
       </article>`;
     }
@@ -691,28 +745,11 @@ const DspUI = {
       return 'No answer · ' + L.formatMin(p.hour * 60 + p.minute) + ' · ' + tries;
     }
     function actionsHtml(post, band) {
-      const copy = '<button type="button" data-act="copy">Copy</button>';
-      const edit = '<button type="button" data-act="edit">Edit</button>';
+      const more = '<button type="button" class="dsp-more" data-act="more" aria-label="More">•••</button>';
       if (band === 'done') {
-        return `<div class="dsp-actions">${copy}<button type="button" data-act="reopen">Reopen</button>${edit}</div>`;
+        return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-quiet" data-act="reopen">Undo</button>${more}</div>`;
       }
-      const mine = (state.meId && post.claimed_by_id === state.meId) || (state.me && post.claimed_by === state.me);
-      const claim = `<button type="button" data-act="claim" class="${post.claimed_by ? 'on' : ''}">${mine ? 'Unclaim' : 'Claim'}</button>`;
-      if (band === 'circle') {
-        return `<div class="dsp-actions"><button type="button" class="go-resume" data-act="resume">Resume</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${claim}${copy}${edit}</div>`;
-      }
-      if (band === 'scheduled') {
-        return `<div class="dsp-actions"><button type="button" data-act="unpark">Today's queue</button><button type="button" data-act="park">Change Future Post</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${claim}${copy}${edit}</div>`;
-      }
-      return `<div class="dsp-actions">
-        <button type="button" data-act="first" class="${post.first_time ? 'on' : ''}">New Customer</button>
-        <button type="button" data-act="progress" class="${post.status === 'progress' ? 'on' : ''}">In progress</button>
-        <button type="button" data-act="park">Future Post</button>
-        ${claim}
-        <button type="button" class="go-circle" data-act="circle">No answer</button>
-        <button type="button" class="go-done" data-act="delivered">Delivered</button>
-        ${copy}${edit}
-      </div>`;
+      return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-done" data-act="delivered">Delivered</button>${more}</div>`;
     }
     function parkPanel(post) {
       const today = todayIso();
@@ -780,18 +817,68 @@ const DspUI = {
       document.body.classList.toggle('dsp-dir', !onFeed);
       document.body.classList.toggle('dsp-feed', onFeed);
       if (!onFeed) paintPanel();
+      else dropLeaflet();
+      if (state.tab !== 'map' && state.liveEtas) stopLiveEtas();
       stick();
       paintJump();
     }
     function paintPanel() {
       const panel = root.querySelector('#dsp-panel');
       if (!panel) return;
+      if (state.tab === 'map') {
+        paintMapPanel();
+        return;
+      }
+      dropLeaflet();
       if (state.tab === 'customers') panel.innerHTML = DspDir.customersHtml(state);
       else if (state.tab === 'meets') panel.innerHTML = DspDir.meetsHtml(state);
       else if (state.tab === 'import') panel.innerHTML = DspDir.importHtml(state);
-      else if (state.tab === 'map') panel.innerHTML = DspDir.mapHtml(state);
       bindPanel();
-      if (state.tab === 'map') paintLeaflet();
+    }
+    function mapPinKey() {
+      return DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture })
+        .filter(s => s.hasPin)
+        .map(s => s.id + ':' + s.lat + ':' + s.lng + ':' + ((s.post && s.post.claimed_by) || ''))
+        .join('|');
+    }
+    function paintMapPanel() {
+      const panel = root.querySelector('#dsp-panel');
+      if (!panel) return;
+      const canvas = document.getElementById('dsp-map-canvas');
+      const keep = !!(canvas && state.leaflet && panel.contains(canvas));
+      if (!keep) {
+        dropLeaflet();
+        panel.innerHTML = DspDir.mapHtml(state);
+        bindPanel();
+        paintLeaflet({ fit: true });
+        return;
+      }
+      syncMapChrome();
+      paintMapStops();
+      paintLeaflet({ fit: false });
+    }
+    function syncMapChrome() {
+      const live = document.getElementById('dsp-live-eta');
+      if (live) {
+        live.textContent = state.liveEtas ? 'Live ETAs: On' : 'Live ETAs: Off';
+        live.classList.toggle('on', !!state.liveEtas);
+      }
+      const nearest = document.getElementById('dsp-nearest');
+      if (nearest) nearest.classList.toggle('on', !!state.mapNearest);
+      const future = document.getElementById('dsp-map-future');
+      if (future) future.classList.toggle('on', !!state.mapFuture);
+      const styleSel = document.getElementById('dsp-map-style');
+      if (styleSel && styleSel.value !== state.mapStyle) styleSel.value = state.mapStyle;
+      const note = document.getElementById('dsp-eta-note');
+      const tools = document.querySelector('#dsp-map .dsp-map-tools');
+      if (state.liveEtas && !note && tools) {
+        tools.insertAdjacentHTML('afterend', '<p class="muted dsp-eta-note" id="dsp-eta-note">Updates drive times on this phone only — never saved</p>');
+      } else if (!state.liveEtas && note) note.remove();
+    }
+    function paintMapStops() {
+      const box = document.getElementById('dsp-map-stops');
+      if (box) box.innerHTML = DspDir.mapStopsHtml(state);
+      bindMapStopActs();
     }
     function dropLeaflet() {
       if (state.leaflet) {
@@ -799,13 +886,57 @@ const DspUI = {
       }
       state.leaflet = null;
       state.leafletMarkers = [];
+      state.leafletTiles = null;
+      state.driverMarker = null;
+      state.mapPinKey = '';
     }
-    function paintLeaflet() {
+    function applyMapTiles(map, canvas) {
+      const fallback = document.getElementById('dsp-map-fallback');
+      const style = window.DspSync ? DspSync.mapStyle(state.mapStyle) : { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap', maxZoom: 19 };
+      if (state.leafletTiles) {
+        try { map.removeLayer(state.leafletTiles); } catch (e) { /* tiles already gone */ }
+      }
+      const tiles = window.L.tileLayer(style.url, {
+        maxZoom: style.maxZoom || 19,
+        attribution: style.attribution || '',
+      });
+      tiles.on('tileerror', () => {
+        canvas.classList.add('dsp-map-offline');
+        if (fallback) fallback.textContent = 'Map tiles did not load. Open stops are listed below.';
+      });
+      tiles.addTo(map);
+      state.leafletTiles = tiles;
+      canvas.classList.toggle('dsp-map-dark', !!(style && style.darkTiles));
+    }
+    function syncDriverMarker(map) {
+      if (!map || !window.L) return;
+      if (!state.liveEtas || !state.driverFix) {
+        if (state.driverMarker) {
+          try { map.removeLayer(state.driverMarker); } catch (e) { /* marker already gone */ }
+          state.driverMarker = null;
+        }
+        return;
+      }
+      const latlng = [state.driverFix.lat, state.driverFix.lng];
+      if (state.driverMarker) {
+        state.driverMarker.setLatLng(latlng);
+        return;
+      }
+      state.driverMarker = window.L.circleMarker(latlng, {
+        radius: 8,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#1f6feb',
+        fillOpacity: 1,
+      }).addTo(map);
+    }
+    function paintLeaflet(opts) {
+      opts = opts || {};
       const canvas = document.getElementById('dsp-map-canvas');
       const fallback = document.getElementById('dsp-map-fallback');
-      dropLeaflet();
       if (!canvas) return;
       const stops = DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture }).filter(s => s.hasPin);
+      const pinKey = mapPinKey();
       if (!window.L || !window.L.map) {
         canvas.hidden = true;
         if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
@@ -813,45 +944,69 @@ const DspUI = {
       }
       canvas.hidden = false;
       try {
-        const map = window.L.map(canvas, { zoomControl: true, attributionControl: true });
-        const style = window.DspSync ? DspSync.mapStyle(state.mapStyle) : { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap', maxZoom: 19 };
-        const tiles = window.L.tileLayer(style.url, {
-          maxZoom: style.maxZoom || 19,
-          attribution: style.attribution || '',
-        });
-        tiles.on('tileerror', () => {
-          canvas.classList.add('dsp-map-offline');
-          if (fallback) fallback.textContent = 'Map tiles did not load. Open stops are listed below.';
-        });
-        tiles.addTo(map);
-        const markers = [];
-        stops.forEach(stop => {
-          const color = window.DspSync ? DspSync.claimColor(stop.post && stop.post.claimed_by) : '#4F8AC9';
-          const icon = window.L.divIcon({
-            className: 'dsp-pin',
-            html: '<span class="dsp-pin-dot" style="background:' + color + '"></span>',
-            iconSize: [18, 18],
-            iconAnchor: [9, 9],
-          });
-          const marker = window.L.marker([stop.lat, stop.lng], { icon: icon }).addTo(map);
-          const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
-          const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
-          marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
-          markers.push(marker);
-        });
-        if (stops.length) {
-          const bounds = window.L.latLngBounds(stops.map(s => [s.lat, s.lng]));
-          map.fitBounds(bounds.pad(0.2));
-        } else {
-          map.setView([52.1332, -106.6700], 12);
+        let map = state.leaflet;
+        const canvasAlive = map && canvas._leaflet_id && map._container === canvas;
+        if (!canvasAlive) {
+          dropLeaflet();
+          map = window.L.map(canvas, { zoomControl: true, attributionControl: true });
+          state.leaflet = map;
+          applyMapTiles(map, canvas);
+          opts.fit = true;
+        } else if (opts.swapTiles) {
+          applyMapTiles(map, canvas);
         }
-        state.leaflet = map;
-        state.leafletMarkers = markers;
+        if (state.mapPinKey !== pinKey || !state.leafletMarkers.length) {
+          (state.leafletMarkers || []).forEach(marker => {
+            try { map.removeLayer(marker); } catch (e) { /* marker already gone */ }
+          });
+          const markers = [];
+          stops.forEach(stop => {
+            const color = window.DspSync ? DspSync.claimColor(stop.post && stop.post.claimed_by) : '#4F8AC9';
+            const icon = window.L.divIcon({
+              className: 'dsp-pin',
+              html: '<span class="dsp-pin-dot" style="background:' + color + '"></span>',
+              iconSize: [18, 18],
+              iconAnchor: [9, 9],
+            });
+            const marker = window.L.marker([stop.lat, stop.lng], { icon: icon }).addTo(map);
+            const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
+            const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
+            marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+            markers.push(marker);
+          });
+          state.leafletMarkers = markers;
+          state.mapPinKey = pinKey;
+          if (opts.fit !== false) {
+            if (stops.length) {
+              const bounds = window.L.latLngBounds(stops.map(s => [s.lat, s.lng]));
+              map.fitBounds(bounds.pad(0.2));
+            } else {
+              map.setView([52.1332, -106.6700], 12);
+            }
+          }
+        } else {
+          (state.leafletMarkers || []).forEach((marker, i) => {
+            const stop = stops[i];
+            if (!stop || !marker.setPopupContent) return;
+            const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
+            const claimed = stop.post && stop.post.claimed_by && window.DspSync ? DspSync.claimLabel(stop.post.claimed_by) : '';
+            marker.setPopupContent(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(claimed)}<br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+          });
+        }
+        syncDriverMarker(map);
         setTimeout(() => { try { map.invalidateSize(); } catch (e) { /* layout still settling */ } }, 80);
         if (fallback) fallback.textContent = 'Map shows only open stops. Finished stops leave the map right away.';
       } catch (e) {
         canvas.hidden = true;
         if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+      }
+    }
+    function paintLiveEtas() {
+      if (state.tab === 'map') {
+        paintMapStops();
+        if (state.leaflet) {
+          paintLeaflet({ fit: false });
+        }
       }
     }
     async function refreshEtas() {
@@ -863,13 +1018,24 @@ const DspUI = {
         next[stop.id] = DspMap.fallbackEta(state.driverFix, { lat: stop.lat, lng: stop.lng });
       });
       state.etas = next;
-      if (state.tab === 'map') paintPanel();
-      else if (state.tab === 'feed') renderFeed({ force: true });
+      paintLiveEtas();
       for (const stop of stops) {
         if (!stop.hasPin) continue;
         next[stop.id] = await DspMap.osrmEta(state.driverFix, { lat: stop.lat, lng: stop.lng });
       }
       state.etas = next;
+      paintLiveEtas();
+    }
+    function applyLiveFix(lat, lng, at) {
+      if (!state.liveEtas || state.destroyed) return false;
+      const next = { lat: Number(lat), lng: Number(lng) };
+      if (!Number.isFinite(next.lat) || !Number.isFinite(next.lng)) return false;
+      const now = at || Date.now();
+      if (!DspMap.acceptLiveFix(state.driverFix, next, state.lastFixAt, now)) return false;
+      state.driverFix = next;
+      state.lastFixAt = now;
+      refreshEtas();
+      return true;
     }
     function stopLiveEtas() {
       state.liveEtas = false;
@@ -879,17 +1045,15 @@ const DspUI = {
       state.liveWatch = null;
       state.driverFix = null;
       state.etas = {};
+      state.lastFixAt = 0;
+      if (state.leaflet) syncDriverMarker(state.leaflet);
     }
     function startLiveEtas() {
       if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
       state.liveEtas = true;
       const onFix = pos => {
         if (!state.liveEtas || state.destroyed || !pos || !pos.coords) return;
-        state.driverFix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        refreshEtas().then(() => {
-          if (state.tab === 'map') paintPanel();
-          else if (state.tab === 'feed') renderFeed({ force: true });
-        });
+        applyLiveFix(pos.coords.latitude, pos.coords.longitude);
       };
       navigator.geolocation.getCurrentPosition(onFix, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
       if (navigator.geolocation.watchPosition) {
@@ -901,27 +1065,78 @@ const DspUI = {
     function toggleLiveEtas() {
       if (state.liveEtas) {
         stopLiveEtas();
-        if (state.tab === 'map') paintPanel();
-        else if (state.tab === 'feed') renderFeed({ force: true });
+        if (state.tab === 'map') paintMapPanel();
         return;
       }
       startLiveEtas();
-      if (state.tab === 'map') paintPanel();
+      if (state.tab === 'map') paintMapPanel();
     }
     function closeSheet() {
       const old = document.getElementById('dsp-sheet');
       if (old) old.remove();
       state.sheet = null;
       state.parkOpen = false;
+      state.datePickerOpen = false;
+      if (!state.editingId) {
+        const active = document.activeElement;
+        const typing = active && (active.id === 'dsp-text' || (active.closest && active.closest('#dsp-feed textarea, #dsp-feed input, #dsp-compose textarea, #dsp-compose input')));
+        if (!typing) {
+          state.paused = false;
+          state.frozenIds = null;
+          if (state.held) { state.posts = state.held; state.held = null; }
+          if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
+        }
+      }
+    }
+    function openPostSheet(postId) {
+      const post = state.posts.find(p => p.id === postId);
+      if (!post) return;
+      closeSheet();
+      pause();
+      const band = L.bandOf(post);
+      const mine = (state.meId && post.claimed_by_id === state.meId) || (state.me && post.claimed_by === state.me);
+      const stop = DspMap.resolveStop(post, state.customers, state.meets);
+      state.sheet = { kind: 'post', postId: postId };
+      document.body.insertAdjacentHTML('beforeend', DspDir.postActionsSheetHtml(post, {
+        band: band,
+        mine: mine,
+        stopTools: band !== 'done' ? DspDir.stopToolsHtml(stop, state.etas[post.id]) : '',
+        savePin: band !== 'done' ? DspDir.savePinHtml(post, state.customers, state.meets) : '',
+      }));
+      bindPostSheet(postId);
+    }
+    function bindPostSheet(postId) {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      wrap.querySelectorAll('[data-act]').forEach(btn => {
+        btn.onclick = () => {
+          const act = btn.dataset.act;
+          if (act === 'save-pin-cust' || act === 'save-pin-meet') {
+            closeSheet();
+            savePostPin(postId, btn);
+            return;
+          }
+          closeSheet();
+          onAct(postId, act, btn.dataset.iso || '');
+        };
+      });
     }
     function openCustomerSheet(draft) {
       closeSheet();
+      pause();
       state.sheet = { kind: 'customer', draft: DspContacts.coerceCustomer(draft) };
       document.body.insertAdjacentHTML('beforeend', DspDir.customerSheetHtml(state.sheet.draft, state.meets));
       bindSheet();
     }
     function openMeetSheet(draft) {
       closeSheet();
+      pause();
       state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft) };
       document.body.insertAdjacentHTML('beforeend', DspDir.meetSheetHtml(state.sheet.draft));
       bindSheet();
@@ -989,7 +1204,8 @@ const DspUI = {
     function bindSheet() {
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
-      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
       const closeBtn = document.getElementById('sheet-close');
       const cancel = document.getElementById('sheet-cancel');
       if (closeBtn) closeBtn.onclick = () => closeSheet();
@@ -1122,15 +1338,16 @@ const DspUI = {
       if (live) live.onclick = () => toggleLiveEtas();
       const styleSel = panel.querySelector('#dsp-map-style');
       if (styleSel) styleSel.onchange = () => {
-        if (window.DspSync) DspSync.saveMapStyle(styleSel.value);
-        state.mapStyle = styleSel.value;
+        const next = window.DspSync ? DspSync.saveMapStyle(styleSel.value) : styleSel.value;
+        state.mapStyle = next;
         state.mapStyleManual = true;
-        paintPanel();
+        if (state.leaflet) paintLeaflet({ fit: false, swapTiles: true });
+        else paintMapPanel();
       };
       const nearest = panel.querySelector('#dsp-nearest');
-      if (nearest) nearest.onclick = () => { state.mapNearest = !state.mapNearest; paintPanel(); };
+      if (nearest) nearest.onclick = () => { state.mapNearest = !state.mapNearest; paintMapPanel(); };
       const future = panel.querySelector('#dsp-map-future');
-      if (future) future.onclick = () => { state.mapFuture = !state.mapFuture; paintPanel(); };
+      if (future) future.onclick = () => { state.mapFuture = !state.mapFuture; paintMapPanel(); };
       const multi = panel.querySelector('#dsp-multi-route');
       if (multi) multi.onclick = () => {
         let stops = DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture }).filter(s => s.hasPin);
@@ -1143,15 +1360,7 @@ const DspUI = {
       };
       const googleBtn = panel.querySelector('#dsp-cust-google');
       if (googleBtn) googleBtn.onclick = () => openGoogleSheet();
-      panel.querySelectorAll('[data-map-act="add-pin"]').forEach(btn => btn.onclick = () => {
-        const post = state.posts.find(p => p.id === btn.dataset.stop);
-        if (!post) return;
-        const stop = DspMap.resolveStop(post, state.customers, state.meets);
-        if (stop.customer) openCustomerSheet(stop.customer);
-        else if (stop.meet) openMeetSheet(stop.meet);
-        else if (stop.customerName) openCustomerSheet(DspContacts.blankCustomer(stop.customerName));
-        else openMeetSheet(DspContacts.blankMeet(''));
-      });
+      bindMapStopActs();
       const apply = panel.querySelector('#dsp-import-apply');
       if (apply) apply.onclick = async () => {
         const result = DspContacts.applyImport(state.importPreview, state.customers);
@@ -1171,6 +1380,19 @@ const DspUI = {
         } catch (e) { dspToast('Could not save the import.'); }
       };
     }
+    function bindMapStopActs() {
+      const panel = root.querySelector('#dsp-panel');
+      if (!panel) return;
+      panel.querySelectorAll('[data-map-act="add-pin"]').forEach(btn => btn.onclick = () => {
+        const post = state.posts.find(p => p.id === btn.dataset.stop);
+        if (!post) return;
+        const stop = DspMap.resolveStop(post, state.customers, state.meets);
+        if (stop.customer) openCustomerSheet(stop.customer);
+        else if (stop.meet) openMeetSheet(stop.meet);
+        else if (stop.customerName) openCustomerSheet(DspContacts.blankCustomer(stop.customerName));
+        else openMeetSheet(DspContacts.blankMeet(''));
+      });
+    }
     function bindTabs() {
       const wrap = root.querySelector('#dsp-tabs-wrap');
       if (!wrap || wrap._bound) return;
@@ -1178,6 +1400,7 @@ const DspUI = {
       wrap.addEventListener('click', e => {
         const btn = e.target.closest('[data-tab]');
         if (!btn) return;
+        if (sheetLocked()) closeSheet();
         state.tab = btn.dataset.tab;
         paintTabs();
         if (state.tab === 'feed') renderFeed({ force: true });
@@ -1186,6 +1409,7 @@ const DspUI = {
     function renderFeed(opts) {
       opts = opts || {};
       if (state.destroyed) return;
+      if (sheetLocked()) { state.dirty = true; return; }
       if (state.tab !== 'feed' && !opts.forceFeed) { paintTabs(); return; }
       if (!opts.force && (state.paused || state.editingId)) { state.dirty = true; return; }
       const now = partsNow();
@@ -1299,28 +1523,8 @@ const DspUI = {
       if (!btn || !feed.contains(btn)) return;
       const card = btn.closest('[data-id]');
       if (!card) return;
-      if (btn.dataset.act === 'nudge-contact') {
-        const existing = state.customers.find(c => c.id === btn.dataset.cust) || DspContacts.findCustomerInText(btn.dataset.name, state.customers);
-        openCustomerSheet(existing || DspContacts.blankCustomer(btn.dataset.name || ''));
-        return;
-      }
-      if (btn.dataset.act === 'nudge-meet') {
-        const meet = state.meets.find(m => m.id === btn.dataset.meet);
-        if (meet) openMeetSheet(meet);
-        return;
-      }
-      if (btn.dataset.act === 'nudge-branch') {
-        const meet = state.meets.find(m => m.id === btn.dataset.suggest);
-        if (meet) openMeetSheet(meet);
-        else { state.tab = 'meets'; paintTabs(); }
-        return;
-      }
-      if (btn.dataset.act === 'nudge-meet-new') {
-        openMeetSheet(DspContacts.blankMeet(''));
-        return;
-      }
-      if (btn.dataset.act === 'save-pin-cust' || btn.dataset.act === 'save-pin-meet') {
-        savePostPin(card.dataset.id, btn);
+      if (btn.dataset.act === 'more') {
+        openPostSheet(card.dataset.id);
         return;
       }
       onAct(card.dataset.id, btn.dataset.act, btn.dataset.iso || '');
@@ -1340,6 +1544,7 @@ const DspUI = {
         if (state.destroyed) return;
         const active = document.activeElement;
         if (active && active.closest && active.closest('#dsp-compose, #dsp-sheet')) return;
+        if (sheetLocked()) return;
         if (!String(text.value || '').trim()) shrinkComposer();
         else growComposer();
       }, 0);
@@ -1371,12 +1576,14 @@ const DspUI = {
     feed.addEventListener('scroll', paintJump);
     function openCashSheet() {
       closeSheet();
+      pause();
       const tally = L.pocketToday(state.posts, todayIso(), state.timeZone);
       state.sheet = { kind: 'cash' };
       document.body.insertAdjacentHTML('beforeend', DspDir.cashSheetHtml(tally, state.alertsMuted));
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
-      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
       const closeBtn = document.getElementById('sheet-close');
       const cancel = document.getElementById('sheet-cancel');
       if (closeBtn) closeBtn.onclick = () => closeSheet();
@@ -1390,11 +1597,13 @@ const DspUI = {
     }
     function openGoogleSheet() {
       closeSheet();
+      pause();
       state.sheet = { kind: 'google' };
       document.body.insertAdjacentHTML('beforeend', DspDir.googleSheetHtml(window.DspSync ? DspSync.googleClientId() : ''));
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
-      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
       const closeBtn = document.getElementById('sheet-close');
       const cancel = document.getElementById('sheet-cancel');
       if (closeBtn) closeBtn.onclick = () => closeSheet();
@@ -1490,6 +1699,7 @@ const DspUI = {
       let mapped = remote.map(p => L.resyncForToday(dspCoerce(p), today));
       const over = overlayQueued(mapped, state.customers, state.meets);
       mapped = over.posts;
+      mapped = keepLocalPosts(mapped);
       state.customers = over.customers;
       state.meets = over.meets;
       const surfaced = mapped.filter(p => {
@@ -1518,14 +1728,14 @@ const DspUI = {
           setTimeout(() => {
             found.forEach(item => { delete state.alerts[item.id]; });
             state.posts = state.posts.filter(p => gone.indexOf(p.id) < 0 || remote.some(r => String(r.id || '') === p.id));
-            if (!state.paused && !state.editingId && state.tab === 'feed') renderFeed({ force: true });
+            if (!state.paused && !state.editingId && !sheetLocked() && state.tab === 'feed') renderFeed({ force: true });
           }, 4200);
         }
       }
       state.primed = true;
       rememberCache();
       paintSyncChip();
-      if (state.paused || state.editingId) {
+      if (state.paused || state.editingId || sheetLocked()) {
         state.held = mapped;
         paintPocket(mapped);
         return;
@@ -1534,7 +1744,8 @@ const DspUI = {
       const active = document.activeElement;
       const typingDir = active && active.closest && active.closest('#dsp-panel, #dsp-sheet');
       if (state.tab === 'feed') renderFeed({ force: true });
-      else if (!typingDir && !state.sheet) paintTabs();
+      else if (!typingDir && !sheetLocked() && state.tab === 'map') paintMapPanel();
+      else if (!typingDir && !sheetLocked()) paintTabs();
       paintPocket();
       for (const p of surfaced) {
         try { if (state.storageOk) await queueOrSave('post', Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
@@ -1565,7 +1776,7 @@ const DspUI = {
         if (n !== p && n.status !== p.status) surfaced.push(n);
         return n;
       });
-      if (!state.paused && !state.editingId) renderFeed({ force: true });
+      if (!state.paused && !state.editingId && !sheetLocked()) renderFeed({ force: true });
       paintPocket();
       tick();
       for (const p of surfaced) {
@@ -1617,6 +1828,7 @@ const DspUI = {
 
     return {
       softRender() { renderFeed(); },
+      pull,
       destroy() {
         state.destroyed = true;
         clearInterval(state.clock);
@@ -1634,6 +1846,7 @@ const DspUI = {
       },
       getOrder() { return feed.dataset.ids || ''; },
       getState() { return state; },
+      applyLiveFix,
       pause,
     };
   },
