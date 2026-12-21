@@ -29,6 +29,7 @@
   const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const DONE_WORD = 'delivered|done|paid|received|recieved|exchanged|traded|completed';
   const BANDS = ['done', 'scheduled', 'circle', 'active'];
+  const CLOSE_OUTCOMES = ['Paid', 'Paid e-transfer', 'Delivered / Owes', 'Delivered / On Account', 'Received on Account', 'Exchanged', 'Delivered'];
 
   const pad = n => String(n).padStart(2, '0');
   const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -354,7 +355,7 @@
     const commit = commitmentOf(post && post.text, p);
     if (commit && commit.asap) s += 15000;
     if (post && post.first_time) s += 9000;
-    if (post && post.status === 'progress') s += 800;
+    if (post && (post.status === 'progress' || post.status === 'in_progress')) s += 800;
     if (commit && commit.min != null) {
       const delta = commit.min - nowMin;
       if (delta <= 0) s += 12000 + Math.min(240, -delta);
@@ -374,8 +375,38 @@
       const delta = c.min - (p.hour * 60 + p.minute);
       notes.push(delta < 0 ? 'By ' + formatMin(c.min) + ' · past due' : 'By ' + formatMin(c.min));
     }
-    if (post.status === 'progress') notes.push('In progress');
     return notes;
+  }
+
+  function isCloseOutcome(value) {
+    return CLOSE_OUTCOMES.indexOf(String(value || '')) >= 0;
+  }
+  function smartCloseOutcome(text) {
+    const t = String(text || '');
+    if (/\b(?:e[\s-]?transfers?|etransfers?|e-tr|emt)\b/i.test(t)) return 'Paid e-transfer';
+    if (/\b(?:owes|will pay)\b/i.test(t)) return 'Delivered / Owes';
+    if (/\b(?:trade|trades|traded|exchange|exchanges|exchanged)\b/i.test(t)) return 'Exchanged';
+    if (/\b(?:received on account|account payment)\b/i.test(t)) return 'Received on Account';
+    if (/\bon account\b/i.test(t) && !/\b(?:received|payment|paid)\b/i.test(t)) return 'Delivered / On Account';
+    return 'Paid';
+  }
+  function doneOutcomeLabel(post) {
+    if (post && isCloseOutcome(post.outcome)) return post.outcome;
+    return 'Delivered';
+  }
+  function isDoneStatus(status) {
+    return status === 'done' || status === 'delivered';
+  }
+  function isOpenLikeStatus(status) {
+    return !status || status === 'open' || status === 'progress' || status === 'in_progress';
+  }
+  function saleAmount(text) {
+    let total = 0;
+    String(text || '').split(/\n|;(?=\s)|\s+and\s+|,(?=\s)/i).forEach(clause => {
+      if (/\b(expense|expenses|spent|spend|gas|fuel|parking|bought|paid\s+out|cash\s+out|payout)\b/i.test(clause)) return;
+      amountsIn(clause).forEach(n => { total = r2(total + n); });
+    });
+    return total;
   }
 
   function blankPost(text) {
@@ -400,6 +431,7 @@
       claimed_by_id: '',
       kind: '',
       is_note: false,
+      outcome: '',
     };
   }
   function isNote(post) {
@@ -410,16 +442,20 @@
     p.is_note = isNote(p);
     if (p.is_note) p.kind = 'note';
     if (!p.first_manual) p.first_time = looksFirstTime(p.text);
+    if (p.status === 'progress' || p.status === 'in_progress') p.status = 'open';
+    if (p.status === 'delivered') p.status = 'done';
+    if (!isCloseOutcome(p.outcome)) p.outcome = '';
     if (p.is_note) {
       if (p.schedule_manual && p.scheduled_for && p.scheduled_for > todayIso) {
         p.status = 'scheduled';
         return p;
       }
       if (p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso) return p;
-      if (p.status !== 'scheduled') p.status = p.status === 'done' ? 'open' : (p.status || 'open');
-      if (p.status === 'done') p.status = 'open';
+      if (p.status !== 'scheduled') p.status = isDoneStatus(p.status) ? 'open' : (p.status || 'open');
+      if (isDoneStatus(p.status)) p.status = 'open';
       p.completed_at = '';
       p.done_via = '';
+      p.outcome = '';
       return p;
     }
     if (p.done_via === 'tap' || p.done_via === 'reopened') return p;
@@ -431,6 +467,7 @@
       p.scheduled_for = sched;
       p.completed_at = '';
       p.done_via = '';
+      p.outcome = '';
       return p;
     }
     if (!p.schedule_manual) p.scheduled_for = '';
@@ -440,30 +477,39 @@
       p.done_via = 'verb';
       return p;
     }
-    if (p.status === 'done' || p.status === 'scheduled') {
+    if (isDoneStatus(p.status) || p.status === 'scheduled') {
       p.status = 'open';
       p.completed_at = '';
       p.done_via = '';
+      p.outcome = '';
     }
     return p;
   }
 
-  function setStatus(post, action, nowIso) {
+  function setStatus(post, action, nowIso, extra) {
     const p = Object.assign(blankPost(''), post, { updated_at: nowIso || new Date().toISOString() });
-    if (action === 'delivered') {
+    if (p.status === 'progress' || p.status === 'in_progress') p.status = 'open';
+    if (p.status === 'delivered') p.status = 'done';
+    const closeOutcome = isCloseOutcome(action) ? action
+      : (action === 'close' || action === 'delivered')
+        ? (isCloseOutcome(extra) ? extra : smartCloseOutcome(p.text))
+        : '';
+    if (closeOutcome) {
       p.status = 'done';
       p.done_via = 'tap';
       p.completed_at = p.updated_at;
+      p.outcome = closeOutcome;
     } else if (action === 'reopen') {
       p.status = 'open';
       p.done_via = 'reopened';
       p.completed_at = '';
+      p.outcome = '';
     } else if (action === 'progress') {
-      if (p.status === 'done' || p.status === 'scheduled') return p;
-      p.status = p.status === 'progress' ? 'open' : 'progress';
+      if (isDoneStatus(p.status) || p.status === 'scheduled') return p;
+      p.status = 'open';
       if (p.done_via === 'reopened') p.done_via = '';
     } else if (action === 'circle') {
-      if (p.status === 'done') return p;
+      if (isDoneStatus(p.status)) return p;
       p.status = 'circle';
       p.circle_at = p.updated_at;
       p.circle_count = Number(p.circle_count || 0) + 1;
@@ -509,14 +555,14 @@
     if (!post) return post;
     if (post.status === 'scheduled') return surfaceDue(post, todayIso);
     if (!post.surfaced_on || !post.scheduled_for || post.scheduled_for <= todayIso) return post;
-    if (post.status !== 'open' && post.status !== 'progress') return post;
+    if (!isOpenLikeStatus(post.status)) return post;
     return Object.assign({}, post, { status: 'scheduled', surfaced_on: '' });
   }
 
   function bandOf(post) {
     if (!post) return 'active';
     if (isNote(post) && post.status !== 'scheduled') return 'active';
-    if (post.status === 'done') return 'done';
+    if (isDoneStatus(post.status)) return 'done';
     if (post.status === 'scheduled') return 'scheduled';
     if (post.status === 'circle') return 'circle';
     return 'active';
@@ -598,8 +644,18 @@
       if (future) return;
       const money = parseMoney(p.text);
       expense = r2(expense + money.expense);
-      const inhand = p.status === 'done' || looksCompleted(p.text);
+      const inhand = isDoneStatus(p.status) || looksCompleted(p.text);
       if (!inhand) return;
+      const outcome = isCloseOutcome(p.outcome) ? p.outcome : '';
+      if (outcome === 'Paid') {
+        cash = r2(cash + (money.cash || saleAmount(p.text)));
+        return;
+      }
+      if (outcome === 'Paid e-transfer') {
+        etransfer = r2(etransfer + (money.etransfer || saleAmount(p.text)));
+        return;
+      }
+      if (outcome) return;
       cash = r2(cash + money.cash);
       etransfer = r2(etransfer + money.etransfer);
     });
@@ -666,9 +722,10 @@
   }
 
   const api = {
-    SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS,
+    SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS, CLOSE_OUTCOMES,
     pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, clockShort, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
+    isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     parseMoney, pocketToday, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,

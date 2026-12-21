@@ -245,7 +245,7 @@ else ok('resume returns the stop');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
-  el.querySelector('button[data-act="delivered"]').click();
+  el.querySelector('button[data-act="close"]').click();
 });
 await delay(50);
 const delivered = await page.evaluate(() => {

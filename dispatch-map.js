@@ -178,7 +178,7 @@
   }
   function isOpenStop(post) {
     if (!post || isNotePost(post)) return false;
-    return post.status === 'open' || post.status === 'progress' || post.status === 'circle';
+    return post.status === 'open' || post.status === 'progress' || post.status === 'in_progress' || post.status === 'circle';
   }
   function isFutureStop(post) {
     return !!(post && post.status === 'scheduled' && !isNotePost(post));
