@@ -78,10 +78,17 @@ function run(st) {
   const rows = window.__store.settings;
   if (st.op === 'upsert') {
     const row = st.payload;
-    const i = rows.findIndex(r => r.key === row.key);
-    if (i >= 0) rows[i] = Object.assign({}, rows[i], row);
-    else rows.push(Object.assign({}, row));
-    return { data: row, error: null };
+    const finish = () => {
+      const i = rows.findIndex(r => r.key === row.key);
+      if (i >= 0) rows[i] = Object.assign({}, rows[i], row);
+      else rows.push(Object.assign({}, row));
+      return { data: row, error: null };
+    };
+    const delayMs = Number(window.__store.saveDelayMs || 0);
+    if (delayMs && String(row.key || '').indexOf('dsp:cust:') === 0) {
+      return new Promise(resolve => setTimeout(() => resolve(finish()), delayMs));
+    }
+    return finish();
   }
   if (st.op === 'delete') {
     const key = (st.filters.find(f => f[0] === 'key') || [])[1];

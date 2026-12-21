@@ -357,6 +357,7 @@ const DspUI = {
       meetQuery: '',
       sheet: null,
       importPreview: [],
+      importing: false,
       driverFix: null,
       etas: {},
       mapNearest: false,
@@ -372,6 +373,7 @@ const DspUI = {
       mapStyle: window.DspSync ? DspSync.resolveMapStyle(document.body.classList.contains('night')) : 'classic',
       mapStyleManual: !!(window.DspSync && DspSync.savedMapStyle()),
       composeOpen: false,
+      suggestHold: false,
       alerts: {},
       localTouch: {},
       syncing: false,
@@ -441,20 +443,58 @@ const DspUI = {
       state.night = document.body.classList.contains('night');
       if (!state.mapStyleManual && window.DspSync) state.mapStyle = DspSync.defaultMapStyle(state.night);
     }
+    function liveProducts() {
+      return (typeof S !== 'undefined' && Array.isArray(S.products)) ? S.products : [];
+    }
+    function clearSuggest() {
+      const wrap = root.querySelector('#dsp-suggest-wrap');
+      if (wrap) wrap.innerHTML = '';
+    }
+    function currentDraft() {
+      return {
+        text: text ? String(text.value || '') : '',
+        first: !!state.composeFirst,
+        park: state.composePark || '',
+        note: !!state.composeNote,
+      };
+    }
+    function saveDraft() {
+      if (!window.DspSync || !window.DspSync.writeDraft) return;
+      window.DspSync.writeDraft(currentDraft());
+    }
+    function clearSavedDraft() {
+      if (window.DspSync && window.DspSync.clearDraft) window.DspSync.clearDraft();
+    }
+    function restoreDraft() {
+      if (!text || !window.DspSync || !window.DspSync.readDraft) return;
+      const draft = window.DspSync.readDraft();
+      if (!String(draft.text || '').trim()) return;
+      text.value = draft.text;
+      state.composeFirst = !!draft.first;
+      state.composePark = draft.park || '';
+      state.composeNote = !!draft.note;
+      paintFlags();
+      paintParkChip();
+      growComposer();
+    }
     function paintSuggest() {
       const wrap = root.querySelector('#dsp-suggest-wrap');
       if (!wrap) return;
-      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart);
+      if (state.suggestHold) { wrap.innerHTML = ''; return; }
+      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart, liveProducts());
       wrap.innerHTML = DspDir.suggestHtml(items);
       wrap.querySelectorAll('[data-insert]').forEach(btn => {
         btn.onclick = e => {
           e.preventDefault();
-          const next = DspContacts.applyComposerInsert(text.value, text.selectionStart, btn.dataset.insert);
+          const next = DspContacts.applyComposerInsert(text.value, text.selectionStart, btn.dataset.insert, btn.dataset.kind);
           text.value = next.text;
           text.focus();
           text.setSelectionRange(next.caret, next.caret);
+          state.suggestHold = true;
           paintSuggest();
           pause();
+          growComposer();
+          saveDraft();
         };
       });
     }
@@ -613,6 +653,7 @@ const DspUI = {
             state.composePark = '';
             paintParkChip();
             paintFlags();
+            saveDraft();
           };
         }
       }
@@ -625,6 +666,7 @@ const DspUI = {
         state.composeNote = false;
         paintParkChip();
         paintFlags();
+        saveDraft();
       };
     }
     function paintParkBox() {
@@ -717,6 +759,7 @@ const DspUI = {
       state.composePark = iso && iso > todayIso() ? iso : '';
       paintParkChip();
       paintFlags();
+      saveDraft();
     }
     function pause() {
       if (state.paused) return;
@@ -857,8 +900,14 @@ const DspUI = {
       if (compose) compose.hidden = !onFeed;
       document.body.classList.toggle('dsp-dir', !onFeed);
       document.body.classList.toggle('dsp-feed', onFeed);
-      if (!onFeed) paintPanel();
-      else dropLeaflet();
+      if (!onFeed) {
+        saveDraft();
+        paintPanel();
+      } else {
+        dropLeaflet();
+        if (text && !String(text.value || '').trim()) restoreDraft();
+        if (text && String(text.value || '').trim()) growComposer();
+      }
       if (state.tab !== 'map' && state.liveEtas) stopLiveEtas();
       stick();
       paintJump();
@@ -1648,6 +1697,7 @@ const DspUI = {
       paintSuggest();
       pause();
       growComposer();
+      saveDraft();
     }
     function openPickCustomerSheet() {
       closeSheet();
@@ -1741,7 +1791,11 @@ const DspUI = {
       const importBtn = panel.querySelector('#dsp-cust-import');
       if (importBtn) importBtn.onclick = () => { state.tab = 'import'; paintTabs(); };
       const importBack = panel.querySelector('#dsp-import-back');
-      if (importBack) importBack.onclick = () => { state.tab = 'customers'; paintTabs(); };
+      if (importBack) importBack.onclick = () => {
+        if (state.importing) return;
+        state.tab = 'customers';
+        paintTabs();
+      };
       const vcfAll = panel.querySelector('#dsp-cust-vcf-all');
       if (vcfAll) vcfAll.onclick = () => DspDir.shareFile('depot-customers.vcf', DspContacts.customersToVcf(state.customers), 'text/vcard');
       const csvAll = panel.querySelector('#dsp-cust-csv-all');
@@ -1777,6 +1831,7 @@ const DspUI = {
       });
       const file = panel.querySelector('#dsp-import-file');
       if (file) file.onchange = async () => {
+        if (state.importing) return;
         const picked = file.files && file.files[0];
         if (!picked) return;
         const text = await picked.text();
@@ -1786,6 +1841,7 @@ const DspUI = {
       };
       panel.querySelectorAll('[data-imp]').forEach(row => {
         row.querySelectorAll('[data-imp-act]').forEach(btn => btn.onclick = () => {
+          if (state.importing) return;
           const item = state.importPreview[Number(row.dataset.imp)];
           if (!item) return;
           if (btn.dataset.impAct === 'merge' && !item.match) return;
@@ -1822,45 +1878,64 @@ const DspUI = {
       bindMapStopActs();
       const clearImport = panel.querySelector('#dsp-import-clear');
       if (clearImport) clearImport.onclick = () => {
+        if (state.importing) return;
         state.importPreview = [];
         paintPanel();
       };
       const apply = panel.querySelector('#dsp-import-apply');
-      if (apply) apply.onclick = async () => {
-        if (apply.disabled) return;
-        apply.disabled = true;
-        const preview = state.importPreview || [];
-        const result = DspContacts.applyImport(preview, state.customers);
-        const next = result.customers.map(c => {
-          if (!c.created_at) c.created_at = new Date().toISOString();
-          c.updated_at = new Date().toISOString();
-          return DspContacts.coerceCustomer(c);
-        });
-        const touched = new Set();
-        preview.forEach(row => {
-          if (!row || row.action === 'skip') return;
-          if (row.action === 'merge' && row.match && row.match.id) touched.add(row.match.id);
-        });
-        (result.created || []).forEach(card => { if (card && card.id) touched.add(card.id); });
-        try {
-          const saving = next.filter(card => touched.has(card.id));
-          rememberCache();
-          for (let i = 0; i < saving.length; i += 8) {
-            await Promise.all(saving.slice(i, i + 8).map(card => queueOrSave('customer', card, null, { quiet: true })));
-          }
-          state.customers = next;
-          rememberCache();
-          paintSyncChip();
-          state.importPreview = [];
-          state.custQuery = '';
-          dspToast('Contacts saved');
-          state.tab = 'customers';
-          paintTabs();
-        } catch (e) {
-          apply.disabled = false;
-          dspToast('Could not save the import.');
+      if (apply) apply.onclick = () => { runContactImport(); };
+    }
+    async function runContactImport() {
+      if (state.importing) return;
+      const preview = (state.importPreview || []).map(row => Object.assign({}, row));
+      if (!preview.length) return;
+      const ready = preview.filter(row => row && row.action !== 'skip');
+      if (!ready.length) return;
+      state.importing = true;
+      state.importPreview = preview.map(row => Object.assign({}, row, { committed: true }));
+      paintPanel();
+      const previous = state.customers;
+      const result = DspContacts.applyImport(preview, state.customers);
+      const next = result.customers.map(c => {
+        if (!c.created_at) c.created_at = new Date().toISOString();
+        c.updated_at = new Date().toISOString();
+        return DspContacts.coerceCustomer(c);
+      });
+      const touched = new Set();
+      preview.forEach(row => {
+        if (!row || row.action === 'skip') return;
+        if (row.action === 'merge' && row.match && row.match.id) touched.add(row.match.id);
+      });
+      (result.created || []).forEach(card => { if (card && card.id) touched.add(card.id); });
+      next.forEach(card => {
+        if (!card || !card.id) return;
+        const before = previous.find(c => c.id === card.id);
+        if (!before) touched.add(card.id);
+        else if (JSON.stringify(before) !== JSON.stringify(card)) touched.add(card.id);
+      });
+      state.customers = next;
+      rememberCache();
+      try {
+        const saving = next.filter(card => touched.has(card.id));
+        for (let i = 0; i < saving.length; i += 8) {
+          await Promise.all(saving.slice(i, i + 8).map(card => queueOrSave('customer', card, null, { quiet: true })));
         }
-      };
+        rememberCache();
+        paintSyncChip();
+        state.importPreview = [];
+        state.importing = false;
+        state.custQuery = '';
+        dspToast('Contacts saved');
+        state.tab = 'customers';
+        paintTabs();
+      } catch (e) {
+        state.customers = previous;
+        state.importPreview = preview;
+        state.importing = false;
+        rememberCache();
+        paintPanel();
+        dspToast('Could not save the import.');
+      }
     }
     function bindMapStopActs() {
       const panel = root.querySelector('#dsp-panel');
@@ -2045,7 +2120,14 @@ const DspUI = {
     document.addEventListener('keydown', onClosePickKey);
 
     text.addEventListener('focus', () => { pause(); growComposer(); });
-    text.addEventListener('input', () => { pause(); paintSuggest(); growComposer(); });
+    text.addEventListener('input', () => {
+      state.suggestHold = false;
+      pause();
+      paintSuggest();
+      growComposer();
+      if (!String(text.value || '').trim()) clearSavedDraft();
+      else saveDraft();
+    });
     text.addEventListener('blur', () => {
       resumeSoon();
       setTimeout(() => {
@@ -2059,15 +2141,27 @@ const DspUI = {
     });
     text.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); postNow(); }
+      if (e.key === 'Escape') {
+        state.suggestHold = true;
+        clearSuggest();
+      }
     });
+    function onSuggestDocClick(e) {
+      if (state.destroyed) return;
+      if (e.target && e.target.closest && e.target.closest('#dsp-compose')) return;
+      state.suggestHold = true;
+      clearSuggest();
+    }
+    document.addEventListener('click', onSuggestDocClick);
     root.querySelector('#dsp-plus').onclick = () => { state.composeOpen = !state.composeOpen; paintFlags(); };
-    root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); };
+    root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); saveDraft(); };
     root.querySelector('#dsp-pick').onclick = () => { openPickCustomerSheet(); };
     root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
     root.querySelector('#dsp-note').onclick = () => {
       state.composeNote = !state.composeNote;
       paintParkChip();
       paintFlags();
+      saveDraft();
     };
     root.querySelector('#dsp-paste').onclick = async () => {
       try {
@@ -2079,6 +2173,7 @@ const DspUI = {
         pause();
         paintSuggest();
         growComposer();
+        saveDraft();
       } catch (e) { text.focus(); dspToast('Tap the box and paste.'); }
     };
     root.querySelector('#dsp-post').onclick = () => postNow();
@@ -2126,6 +2221,7 @@ const DspUI = {
       if (exp) exp.onclick = () => DspDir.shareFile('google-contacts.csv', DspContacts.customersToGoogleCsv(state.customers), 'text/csv');
       const file = document.getElementById('dsp-google-file');
       if (file) file.onchange = async () => {
+        if (state.importing) return;
         const picked = file.files && file.files[0];
         if (!picked) return;
         const raw = await picked.text();
@@ -2196,6 +2292,7 @@ const DspUI = {
         state.composeNote = false;
         state.parkOpen = false;
         state.composeOpen = false;
+        clearSavedDraft();
         paintFlags();
         paintParkChip();
         paintSuggest();
@@ -2217,8 +2314,10 @@ const DspUI = {
       const over = overlayQueued(mapped, state.customers, state.meets);
       mapped = over.posts;
       mapped = keepLocalPosts(mapped);
-      state.customers = over.customers;
-      state.meets = over.meets;
+      if (!state.importing) {
+        state.customers = over.customers;
+        state.meets = over.meets;
+      }
       const surfaced = mapped.filter(p => {
         const old = remote.find(r => String(r.id || '') === p.id);
         return old && old.status === 'scheduled' && p.status !== 'scheduled';
@@ -2227,8 +2326,10 @@ const DspUI = {
         try {
           const dir = await api.pullDirectory();
           if (dir && !state.destroyed) {
-            state.customers = (dir.customers || []).map(DspContacts.coerceCustomer);
-            state.meets = (dir.meets || []).map(DspContacts.coerceMeet);
+            if (!state.importing) {
+              state.customers = (dir.customers || []).map(DspContacts.coerceCustomer);
+              state.meets = (dir.meets || []).map(DspContacts.coerceMeet);
+            }
             if (state.driverFix) refreshEtas();
           }
         } catch (e) { /* keep the cards already on screen */ }
@@ -2262,6 +2363,7 @@ const DspUI = {
       const typingDir = active && active.closest && active.closest('#dsp-panel, #dsp-sheet');
       if (state.tab === 'feed') renderFeed({ force: true });
       else if (!typingDir && !sheetLocked() && state.tab === 'map') paintMapPanel();
+      else if (state.importing && state.tab === 'import') paintPanel();
       else if (!typingDir && !sheetLocked()) paintTabs();
       paintPocket();
       for (const p of surfaced) {
@@ -2327,7 +2429,8 @@ const DspUI = {
     bindTabs();
     paintTabs();
     renderFeed({ force: true });
-    shrinkComposer();
+    restoreDraft();
+    if (!String(text.value || '').trim()) shrinkComposer();
     tick();
     state.stopZone = startZoneWatch();
     const clockEl = document.getElementById('dsp-clock');
@@ -2347,6 +2450,7 @@ const DspUI = {
       softRender() { renderFeed(); },
       pull,
       destroy() {
+        saveDraft();
         state.destroyed = true;
         clearInterval(state.clock);
         clearInterval(state.poll);
@@ -2356,6 +2460,7 @@ const DspUI = {
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
         document.removeEventListener('click', onClosePickDocClick);
+        document.removeEventListener('click', onSuggestDocClick);
         document.removeEventListener('keydown', onClosePickKey);
         closeClosePick({ keepPaused: true });
         closeSheet();

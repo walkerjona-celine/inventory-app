@@ -146,6 +146,23 @@ ok('500-contact preview and apply stay snappy', bulkMs < 1500, String(bulkMs) + 
 const bulkSorted = C.sortImportPreview(bulkPreview).map(item => item.row.incoming.name);
 eq('500 preview display starts at Person 1', bulkSorted[0], 'Person 1');
 ok('500 preview display uses natural order', bulkSorted.indexOf('Person 2') < bulkSorted.indexOf('Person 10') && bulkSorted[bulkSorted.length - 1] === 'Person 500');
+const bulkAgain = C.applyImport(bulkPreview, bulkApplied.customers);
+eq('re-running applyImport creates no second 500 batch', bulkAgain.created.length, 0);
+eq('re-running applyImport keeps 500 unique customers', bulkAgain.customers.length, 500);
+ok('re-running applyImport keeps unique customer keys', new Set(bulkAgain.customers.map(c => C.customerKey(c.id))).size === 500);
+const replayPreview = C.previewImport(incoming, customers);
+const replayFirst = C.applyImport(replayPreview, customers);
+const replaySecond = C.applyImport(replayPreview, replayFirst.customers);
+ok('re-running applyImport does not duplicate the new csv person', replaySecond.customers.filter(c => c.name === 'New Person').length === 1);
+eq('re-running applyImport creates no extra csv rows', replaySecond.created.length, 0);
+const addrPreview = C.previewImport([
+  { name: 'Pat Ng', phones: [], addresses: ['18 River'] },
+], [C.coerceCustomer({ id: 'c-addr', name: 'Pat Ng', phones: [], addresses: ['18 River'] })]);
+addrPreview[0].action = 'create';
+const addrApplied = C.applyImport(addrPreview, [C.coerceCustomer({ id: 'c-addr', name: 'Pat Ng', phones: [], addresses: ['18 River'] })]);
+ok('applyImport merges a matching name and address instead of creating a second card', addrApplied.created.length === 0 && addrApplied.customers.filter(c => c.name === 'Pat Ng').length === 1);
+const committedPreview = replayPreview.map(row => Object.assign({}, row, { committed: true }));
+eq('committed preview rows cannot be applied again', C.applyImport(committedPreview, replayFirst.customers).created.length, 0);
 
 // Storage keys stay on the Phase 1 settings table and posts stay distinct.
 ok('post key is not a customer key', C.isPostKey('dsp:abc123'));
@@ -246,6 +263,43 @@ ok('choice pills include Home Work Meet and Name only', choices.indexOf('Home') 
 const multiSug = C.suggestComposer('Pat', [multi], seedMeets, 3);
 ok('autocomplete offers Home for a multi-location customer', multiSug.some(s => /Pat Ng · Home/.test(s.label) && s.insert === 'Pat Ng\n18 River\n'));
 ok('autocomplete offers Meet Cheesetoast', multiSug.some(s => /Meet: Cheesetoast Restaurant/.test(s.label)));
+
+// Line-aware composer: customers on line 1, product codes after that, silence after a price.
+const samCard = C.coerceCustomer({ id: 'c9', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: ['44 Pine'] });
+const line1 = C.suggestComposer('Sam', [samCard], seedMeets, 3);
+ok('line 1 still suggests the customer name and address', line1.some(s => s.kind === 'customer' && /Sam Lee/.test(s.label) && /44 Pine/.test(s.label)));
+const line2Name = 'Sam Lee\n44 Pine\nSa';
+ok('line 2+ never shows customer suggestions', C.suggestComposer(line2Name, [samCard], seedMeets, line2Name.length).every(s => s.kind !== 'customer'));
+const afterAddr = 'Sam Lee\n44 Pine\n2 c';
+const qtyC = C.suggestComposer(afterAddr, [samCard], seedMeets, afterAddr.length);
+ok('quantity plus letter suggests matching product codes', qtyC.some(s => s.kind === 'product' && s.abbrev === 'CF') && qtyC.every(s => s.kind === 'product'));
+const pickCf = C.applyComposerInsert(afterAddr, afterAddr.length, 'CF', 'product');
+eq('picking CF keeps the leading quantity', pickCf.text, 'Sam Lee\n44 Pine\n2 CF');
+const halfB = 'Sam Lee\n44 Pine\n1.5 b';
+const qtyB = C.suggestComposer(halfB, [samCard], seedMeets, halfB.length);
+ok('decimal quantity still suggests product codes', qtyB.some(s => s.abbrev === 'BF' || s.abbrev === 'BL'));
+const bareCf = 'Sam Lee\n44 Pine\ncf';
+ok('letters alone suggest the product code', C.suggestComposer(bareCf, [samCard], seedMeets, bareCf.length).some(s => s.abbrev === 'CF'));
+const oneN = 'Sam Lee\n44 Pine\n1 n';
+ok('1 n suggests N product codes', C.suggestComposer(oneN, [samCard], seedMeets, oneN.length).some(s => s.abbrev === 'NL' || s.abbrev === 'NF'));
+const pickBare = C.applyComposerInsert(bareCf, bareCf.length, 'CF', 'product');
+eq('bare product insert replaces the typed token', pickBare.text, 'Sam Lee\n44 Pine\nCF');
+const threeProducts = 'Sam Lee\n44 Pine\n2 CF\n1 NL\n3 c';
+const third = C.suggestComposer(threeProducts, [samCard], seedMeets, threeProducts.length);
+ok('a third product line still suggests abbreviations', third.some(s => s.abbrev === 'CF' || s.abbrev === 'CL' || s.abbrev === 'CO'));
+ok('product lines never mix in customer chips', third.every(s => s.kind === 'product'));
+const priceLine = 'Sam Lee\n44 Pine\n2 CF\n1 NL\n3 CO\n$40';
+eq('a $ price line shows no suggestions', C.suggestComposer(priceLine, [samCard], seedMeets, priceLine.length).length, 0);
+const memoLine = 'Sam Lee\n44 Pine\n2 CF\n1 NL\n3 CO\n$40\nBack door';
+eq('directions after a price show no suggestions', C.suggestComposer(memoLine, [samCard], seedMeets, memoLine.length).length, 0);
+const memoOnly = 'Sam Lee\n44 Pine\n2 CF\nBack door';
+eq('multi-word directions stay quiet even before a price', C.suggestComposer(memoOnly, [samCard], seedMeets, memoOnly.length).length, 0);
+const paidLine = 'Sam Lee\n44 Pine\n2 CF\nPaid';
+eq('payment words show no suggestions', C.suggestComposer(paidLine, [samCard], seedMeets, paidLine.length).length, 0);
+const afterPriceProduct = 'Sam Lee\n44 Pine\n$40\n2 c';
+eq('lines after a $ price never suggest products', C.suggestComposer(afterPriceProduct, [samCard], seedMeets, afterPriceProduct.length).length, 0);
+ok('fallback catalog includes repo product codes', C.productCatalog([]).some(p => p.abbrev === 'CF') && C.productCatalog([]).some(p => p.abbrev === 'NL'));
+ok('live catalog prefers the app product list', C.productCatalog([{ code: 'CF', display_name: 'CF', active: true }]).length === 1);
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
