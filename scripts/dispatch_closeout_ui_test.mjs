@@ -70,7 +70,7 @@ await post('Pay Sam\n$12 account payment');
 const faces = await page.evaluate(() => {
   const read = text => {
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === text);
-    const btn = el && el.querySelector('button.go-done');
+    const btn = el && el.querySelector('button.dsp-status');
     return btn ? btn.textContent.trim() : '';
   };
   return {
@@ -82,37 +82,37 @@ const faces = await page.evaluate(() => {
     payment: read('Pay Sam\n$12 account payment'),
   };
 });
-if (faces.plain !== 'Paid') fail('default Paid button', JSON.stringify(faces));
-else ok('Open card shows Paid by default');
-if (faces.wire !== 'Paid e-transfer' || faces.owes !== 'Delivered / Owes' || faces.trade !== 'Exchanged' || faces.account !== 'Delivered / On Account' || faces.payment !== 'Received on Account') fail('smart close-out labels', JSON.stringify(faces));
-else ok('Open cards smart-match Paid e-transfer, Delivered / Owes, Exchanged, Delivered / On Account, and Received on Account');
+const statusLabel = 'Status ▾';
+if (faces.plain !== statusLabel || faces.wire !== statusLabel || faces.owes !== statusLabel || faces.trade !== statusLabel || faces.account !== statusLabel || faces.payment !== statusLabel) fail('Status button', JSON.stringify(faces));
+else ok('Open cards show Status instead of a Paid split button');
 
 const split = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   const row = el && el.querySelector('.dsp-actions-slim');
-  const main = el && el.querySelector('button.go-done');
-  const pick = el && el.querySelector('button.dsp-close-pick');
+  const main = el && el.querySelector('button.dsp-status');
   const more = el && el.querySelector('button[data-act="more"]');
-  const tops = [main, pick, more].map(node => node ? Math.round(node.getBoundingClientRect().top) : -1);
-  if (pick) pick.click();
+  const tops = [main, more].map(node => node ? Math.round(node.getBoundingClientRect().top) : -1);
+  if (main) main.click();
   const menu = document.getElementById('dsp-close-menu');
   const options = menu ? [...menu.querySelectorAll('.dsp-close-opt')].map(o => o.dataset.outcome).join('|') : '';
-  if (pick) pick.click();
+  const paid = menu && menu.querySelector('.dsp-close-opt.primary');
+  if (main) main.click();
   return {
     options,
-    placeholder: pick ? pick.textContent.trim() : 'missing',
+    label: main ? main.textContent.trim() : 'missing',
+    paidFirst: paid ? paid.dataset.outcome : '',
     closed: !document.getElementById('dsp-close-menu'),
     oneLine: tops[0] >= 0 && Math.max(...tops) - Math.min(...tops) < 4,
     fits: !!(row && row.scrollWidth <= row.clientWidth + 1),
     width: row ? Math.round(row.getBoundingClientRect().width) : 0,
   };
 });
-if (split.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || split.placeholder !== '▾' || !split.closed || !split.oneLine || !split.fits) fail('light split row', JSON.stringify(split));
-else ok('Open card split row Paid | ▾ | ••• fits on one 375px line with all close-outs including Done');
+if (split.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || split.label !== 'Status ▾' || split.paidFirst !== 'Paid' || !split.closed || !split.oneLine || !split.fits) fail('status menu', JSON.stringify(split));
+else ok('Status ▾ opens every close-out with Paid first and stays on one line with •••');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
-  el.querySelector('button.dsp-close-pick').click();
+  el.querySelector('button.dsp-status').click();
 });
 await page.waitForSelector('#dsp-close-menu');
 await delay(1200);
@@ -138,12 +138,12 @@ if (!afterEsc) fail('Escape closes close-out menu');
 else ok('Escape closes the close-out menu');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
-  el.querySelector('button.dsp-close-pick').click();
+  el.querySelector('button.dsp-status').click();
 });
 await page.waitForSelector('#dsp-close-menu');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
-  el.querySelector('button.dsp-close-pick').click();
+  el.querySelector('button.dsp-status').click();
 });
 await delay(40);
 const afterToggle = await page.evaluate(() => !document.getElementById('dsp-close-menu'));
@@ -151,7 +151,7 @@ if (!afterToggle) fail('second ▾ tap closes close-out menu');
 else ok('tapping ▾ again closes the close-out menu');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
-  el.querySelector('button.dsp-close-pick').click();
+  el.querySelector('button.dsp-status').click();
 });
 await page.waitForSelector('#dsp-close-menu');
 await page.click('#dsp-clock');
@@ -187,10 +187,19 @@ else ok('••• Post actions stay open across a 1s tick, soft render, and bac
 await page.click('#sheet-close');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
+async function confirmUndo(text) {
+  await page.evaluate((needle) => {
+    const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === needle);
+    el.querySelector('button[data-act="reopen"]').click();
+  }, text);
+  await page.waitForSelector('#undo-confirm');
+  await page.click('#undo-confirm');
+  await delay(80);
+}
 async function closeWith(text, outcome) {
   await page.evaluate((needle) => {
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === needle);
-    el.querySelector('button.dsp-close-pick').click();
+    el.querySelector('button.dsp-status').click();
   }, text);
   await page.waitForSelector('#dsp-close-menu');
   await page.evaluate((chosen) => {
@@ -240,7 +249,9 @@ else ok('▾ Exchanged marks Done and leaves retail Wallet unchanged');
 await post('Tap Sam\n$18');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Tap Sam\n$18');
-  el.querySelector('button[data-act="close"]').click();
+  el.querySelector('button[data-act="status"]').click();
+  const opt = [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid');
+  opt.click();
 });
 await delay(80);
 const oneTap = await page.evaluate(() => {
@@ -252,13 +263,9 @@ const oneTap = await page.evaluate(() => {
     pocket: ((document.getElementById('dsp-pocket') || {}).innerText || '').replace(/\s+/g, ' '),
   };
 });
-if (oneTap.outcome !== 'Paid' || oneTap.badge !== 'Paid' || !/Wallet\s*\$58\.00/.test(oneTap.pocket)) fail('1-tap Paid', JSON.stringify(oneTap));
-else ok('1-tap Paid closes the Open card as Paid and adds the amount to Wallet Cash');
-await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Tap Sam\n$18');
-  el.querySelector('button[data-act="reopen"]').click();
-});
-await delay(80);
+if (oneTap.outcome !== 'Paid' || oneTap.badge !== 'Paid' || !/Wallet\s*\$58\.00/.test(oneTap.pocket)) fail('Status Paid', JSON.stringify(oneTap));
+else ok('Status Paid closes the Open card as Paid and adds the amount to Wallet Cash');
+await confirmUndo('Tap Sam\n$18');
 
 await post('Drop Sam\n$8');
 const delivered = await closeWith('Drop Sam\n$8', 'Delivered');
@@ -269,11 +276,7 @@ await post('Memo Sam\n$22 cash');
 const donePick = await closeWith('Memo Sam\n$22 cash', 'Done');
 if (donePick.band !== 'done' || donePick.badge !== 'Done' || donePick.outcome !== 'Done' || donePick.status !== 'done' || donePick.undo !== true || !/Wallet\s*\$40\.00/.test(donePick.pocket) || !/E-tr\s*\$25\.00/.test(donePick.pocket)) fail('Done close-out', JSON.stringify(donePick));
 else ok('▾ Done marks the post Done, shows the Done badge, and leaves Wallet unchanged');
-await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Memo Sam\n$22 cash');
-  el.querySelector('button[data-act="reopen"]').click();
-});
-await delay(80);
+await confirmUndo('Memo Sam\n$22 cash');
 const undoneDone = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Memo Sam\n$22 cash');
   const stored = window._dspHandle.getState().posts.find(p => p.text === 'Memo Sam\n$22 cash');
@@ -288,11 +291,7 @@ const undoneDone = await page.evaluate(() => {
 if (undoneDone.band !== 'active' || undoneDone.badge || undoneDone.outcome || undoneDone.status !== 'open' || !/Wallet\s*\$40\.00/.test(undoneDone.pocket) || !/E-tr\s*\$25\.00/.test(undoneDone.pocket)) fail('Undo Done close-out', JSON.stringify(undoneDone));
 else ok('Undo reverts Done back to Open and leaves Wallet unchanged');
 
-await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
-  el.querySelector('button[data-act="reopen"]').click();
-});
-await delay(80);
+await confirmUndo('Plain Sam\n$40');
 const undone = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   const stored = window._dspHandle.getState().posts.find(p => p.text === 'Plain Sam\n$40');
@@ -305,14 +304,10 @@ const undone = await page.evaluate(() => {
     pocket: ((document.getElementById('dsp-pocket') || {}).innerText || '').replace(/\s+/g, ' '),
   };
 });
-if (undone.band !== 'active' || undone.badge || undone.paid !== 'Paid' || undone.outcome || undone.status !== 'open' || !/Wallet\s*\$0\.00/.test(undone.pocket) || !/E-tr\s*\$25\.00/.test(undone.pocket)) fail('Undo Paid close-out', JSON.stringify(undone));
+if (undone.band !== 'active' || undone.badge || undone.paid !== 'Status ▾' || undone.outcome || undone.status !== 'open' || !/Wallet\s*\$0\.00/.test(undone.pocket) || !/E-tr\s*\$25\.00/.test(undone.pocket)) fail('Undo Paid close-out', JSON.stringify(undone));
 else ok('Undo reverts Paid back to Open and removes it from Wallet');
 
-await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Wire Sam\n$25 e-transfer');
-  el.querySelector('button[data-act="reopen"]').click();
-});
-await delay(80);
+await confirmUndo('Wire Sam\n$25 e-transfer');
 const pocketZero = await page.$eval('#dsp-pocket', el => el.innerText.replace(/\s+/g, ' '));
 if (!/Wallet\s*\$0\.00/.test(pocketZero) || !/E-tr\s*\$0\.00/.test(pocketZero)) fail('Undo returns Wallet to $0', pocketZero);
 else ok('Undo of Paid e-transfer returns Wallet Cash and E-tr to $0');
@@ -325,7 +320,7 @@ const darkSplit = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   const row = el && el.querySelector('.dsp-actions-slim');
   const main = el && el.querySelector('button.go-done');
-  const pick = el && el.querySelector('button.dsp-close-pick');
+  const pick = el && el.querySelector('button.dsp-status');
   const more = el && el.querySelector('button[data-act="more"]');
   const tops = [main, pick, more].map(node => node ? Math.round(node.getBoundingClientRect().top) : -1);
   const pickStyle = pick ? getComputedStyle(pick) : null;
@@ -338,7 +333,7 @@ const darkSplit = await page.evaluate(() => {
   };
 });
 if (!darkSplit.night || !darkSplit.oneLine || !darkSplit.fits) fail('dark split row', JSON.stringify(darkSplit));
-else ok('Charcoal Steel keeps the Paid | ▾ | ••• split row on one 375px line');
+else ok('Charcoal Steel keeps Status and ••• on one 375px line');
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');
