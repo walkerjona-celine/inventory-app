@@ -157,7 +157,8 @@ body.dsp-on header#top { flex-wrap: wrap; }
 #dsp-clock .d { font-size: 15px; }
 #dsp-clock .t { font-size: 22px; }
 #dsp-clock .sep { display: none; }
-.dsp-night { min-height: 48px; min-width: 84px; padding: 8px 14px; border-radius: 12px; border: 2px solid #fff; background: #fff; color: #1f3a5f; font-size: 17px; font-weight: 800; }
+.home-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 30px; }
+.home-foot .chip { min-width: 96px; font-weight: 800; }
 .dsp-head { position: sticky; z-index: 4; background: #f4f6f8; padding: 8px 0 6px; }
 .dsp-pocket { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .dsp-pocket div { background: #fff; border-radius: 12px; padding: 8px 12px; }
@@ -166,7 +167,8 @@ body.dsp-on header#top { flex-wrap: wrap; }
 .dsp-pocket-sub { grid-column: 1 / -1; margin: 0; font-size: 14px; color: #3d4c5c; }
 .dsp-jump { width: 100%; min-height: 48px; margin-top: 8px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fff; color: #1f3a5f; font-size: 17px; font-weight: 800; }
 .dsp-hint { font-size: 15px; color: #3d4c5c; margin: 8px 0; }
-.dsp-sec { scroll-margin-top: 150px; margin: 16px 0 6px; }
+.dsp-sec { scroll-margin-top: 230px; margin: 16px 0 6px; }
+.dsp-empty { margin-top: 12px; }
 .dsp-count { font-size: 15px; color: #3d4c5c; }
 .dsp-card { background: #fff; border: 2px solid #d5dee8; border-radius: 14px; padding: 12px; margin: 8px 0; }
 .dsp-card.first { box-shadow: inset 6px 0 0 #1f6feb; }
@@ -202,55 +204,61 @@ body.dsp-on header#top { flex-wrap: wrap; }
 .dsp-park-chip { margin: 0 0 8px; }
 .dsp-park-chip .chip { min-height: 48px; }
 .dsp-post { width: 100%; min-height: 60px; border: 0; border-radius: 12px; background: #1f3a5f; color: #fff; font-size: 22px; font-weight: 800; touch-action: manipulation; }
-body.dsp-on main { padding-bottom: 250px; }
+body.dsp-on main { padding-bottom: 310px; }
 .access-card h2 { margin-top: 0; }
 .access-check { display: flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 700; }
 .access-check input { width: 28px; height: 28px; min-height: 28px; }
 .access-sections { margin: 8px 0; }
 
-/* High-contrast night mode for evening driving. */
-body.night { background: #000; color: #fff; color-scheme: dark; }
-body.night header { background: #000; color: #fff; border-bottom: 2px solid #fff; }
-body.night button.link { color: #fff; }
-body.night .muted, body.night .dsp-hint, body.night .dsp-count, body.night .dsp-when, body.night .dsp-meta, body.night .dsp-notes, body.night .dsp-pocket span, body.night .dsp-pocket-sub { color: #fff; }
-body.night h2, body.night h3 { color: #fff; }
-body.night .big { background: #fff; color: #000; }
-body.night .big.alt { background: #000; color: #fff; border: 2px solid #fff; }
-body.night .big.counted { background: #ffe14a; color: #000; }
-body.night .chip { background: #000; color: #fff; border-color: #fff; }
-body.night .chip.on { background: #ffe14a; color: #000; border-color: #ffe14a; }
-body.night input, body.night textarea, body.night select { background: #000; color: #fff; border-color: #fff; }
-body.night .card, body.night .grid, body.night .dsp-card, body.night .dsp-pocket div { background: #000; color: #fff; border: 2px solid #fff; }
-body.night .grid th, body.night .grid td { background: #000; color: #fff; border-color: #fff; }
-body.night .dsp-head, body.night #dsp-tabs-wrap { background: #000; }
-body.night .dsp-card.first { box-shadow: inset 6px 0 0 #7db7ff; }
-body.night .dsp-card.circle { background: #1a1200; border-color: #ffb020; }
-body.night .dsp-card.scheduled { border-color: #7db7ff; }
-body.night .dsp-card.done { border-color: #7dffb3; }
-body.night .dsp-banner-line { color: #ffe14a; }
-body.night .dsp-badge.new { background: #7db7ff; color: #000; }
-body.night .dsp-badge.prog { background: #fff; color: #000; }
-body.night .dsp-actions button, body.night .dsp-jump, body.night .dsp-night { background: #000; color: #fff; border-color: #fff; }
-body.night .dsp-actions button.on, body.night .dsp-actions .go-resume { background: #ffe14a; color: #000; border-color: #ffe14a; }
-body.night .dsp-actions .go-done, body.night .dsp-actions .go-save { background: #b6ff9c; color: #000; border-color: #b6ff9c; }
-body.night .dsp-actions .go-circle { background: #ffb020; color: #000; border-color: #ffb020; }
-body.night .dsp-compose { background: #000; border-top-color: #fff; }
-body.night .dsp-post { background: #ffe14a; color: #000; }
-body.night #toast { background: #fff; color: #000; }
+/* Charcoal Steel dark mode (Palette B). */
+body.night { background: #121417; color: #ECEFF4; color-scheme: dark; }
+body.night header { background: #1A1E24; color: #ECEFF4; border-bottom: 1px solid #2F3640; }
+body.night button.link { color: #ECEFF4; }
+body.night .muted, body.night .dsp-hint, body.night .dsp-count, body.night .dsp-when, body.night .dsp-meta, body.night .dsp-notes, body.night .dsp-pocket span, body.night .dsp-pocket-sub { color: #9AA4B2; }
+body.night h2, body.night h3 { color: #ECEFF4; }
+body.night .big { background: #4F8AC9; color: #FFFFFF; }
+body.night .big.alt { background: #1D2127; color: #ECEFF4; border: 2px solid #2F3640; }
+body.night .big.counted { background: #223142; color: #9CC4EC; }
+body.night .chip { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .chip.on { background: #4F8AC9; color: #FFFFFF; border-color: #4F8AC9; }
+body.night input, body.night textarea, body.night select { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .card, body.night .grid, body.night .dsp-card, body.night .dsp-pocket div { background: #1D2127; color: #ECEFF4; border: 1px solid #2F3640; }
+body.night .grid th, body.night .grid td { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .grid th { background: #1A1E24; }
+body.night .dsp-head, body.night #dsp-tabs-wrap { background: #121417; }
+body.night .dsp-card.first { box-shadow: inset 6px 0 0 #4F8AC9; }
+body.night .dsp-card.circle { background: #1D2127; border-color: #4F8AC9; }
+body.night .dsp-card.scheduled { border-color: #4F8AC9; }
+body.night .dsp-card.done { background: #1A2F27; border-color: #7FD6B2; }
+body.night .dsp-banner-line { color: #9CC4EC; }
+body.night .dsp-badge.new, body.night .dsp-badge.prog { background: #223142; color: #9CC4EC; }
+body.night .dsp-actions button, body.night .dsp-jump { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .dsp-actions button.on, body.night .dsp-actions .go-resume { background: #4F8AC9; color: #FFFFFF; border-color: #4F8AC9; }
+body.night .dsp-actions .go-done, body.night .dsp-actions .go-save { background: #1A2F27; color: #7FD6B2; border-color: #7FD6B2; }
+body.night .dsp-actions .go-circle { background: #223142; color: #9CC4EC; border-color: #2F3640; }
+body.night .dsp-compose { background: #1A1E24; border-top-color: #2F3640; }
+body.night .dsp-post { background: #4F8AC9; color: #FFFFFF; }
+body.night #toast { background: #1A1E24; color: #ECEFF4; border: 1px solid #2F3640; }
 body.night .err, body.night .neg { color: #ff8a80; }
-body.night .pos { color: #7dffb3; }
-body.night .savebar { background: #000; border-top-color: #fff; color: #fff; }
-body.night .danger { background: #000; color: #ff8a80; border-color: #ff8a80; }
+body.night .pos { color: #7FD6B2; }
+body.night .savebar { background: #1A1E24; border-top-color: #2F3640; color: #ECEFF4; }
+body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80; }
+body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
+body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261221c) */
-#dsp-tabs-wrap { position: sticky; z-index: 5; background: #f4f6f8; padding: 4px 0 6px; }
-.dsp-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 4px; }
-.dsp-tabs .chip { min-height: 48px; padding: 8px 4px; font-size: 14px; font-weight: 800; text-align: center; white-space: nowrap; }
+/* Dispatch customers, meet spots, nudges, and sheets (v20261221f) */
+#dsp-tabs-wrap { position: sticky; z-index: 5; background: #f4f6f8; padding: 6px 0 8px; }
+.dsp-tabs { display: flex; gap: 4px; margin: 0 0 4px; }
+.dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 52px; padding: 10px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
 .dsp-nudges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .dsp-nudge { min-height: 48px; padding: 8px 14px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fff8e8; color: #1f3a5f; font-size: 16px; font-weight: 800; }
 .dsp-nudge.quiet { background: #fff; }
 .dsp-dir-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .dsp-dir-actions .chip { min-height: 48px; }
+.dsp-cust-io { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0 8px; }
+.dsp-cust-io .chip { min-height: 52px; padding: 10px 8px; font-size: 16px; font-weight: 800; text-align: center; white-space: nowrap; }
+.dsp-cust-io #dsp-cust-import { grid-column: 1 / -1; }
+#dsp-import-back { margin: 0 0 12px; text-align: center; }
 .dsp-cust h2, .dsp-meet h2, .dsp-import-row h2 { margin-top: 0; }
 .dsp-tel { color: #1f3a5f; font-weight: 800; }
 .dsp-note { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -264,9 +272,30 @@ body.night .danger { background: #000; color: #ff8a80; border-color: #ff8a80; }
 .dsp-sheet textarea, .dsp-sheet select { width: 100%; min-height: 52px; font-size: 18px; }
 body.dsp-dir main { padding-bottom: 24px; }
 #dsp-import-file { width: 100%; min-height: 52px; font-size: 18px; margin: 8px 0 12px; }
-body.night .dsp-nudge, body.night .dsp-nudge.quiet { background: #000; color: #fff; border-color: #fff; }
-body.night .dsp-tel { color: #ffe14a; }
-body.night .dsp-miss, body.night .dsp-pin-kind { color: #ffe14a; }
-body.night .dsp-sheet { background: #000; color: #fff; border: 2px solid #fff; }
-body.night .dsp-sheet-wrap { background: rgba(0,0,0,.75); }
-body.night .dsp-sheet-close { background: #000; color: #fff; border-color: #fff; }
+body.night .dsp-nudge, body.night .dsp-nudge.quiet { background: #223142; color: #9CC4EC; border-color: #2F3640; }
+body.night .dsp-tel { color: #9CC4EC; }
+body.night .dsp-miss, body.night .dsp-pin-kind { color: #9CC4EC; }
+body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #2F3640; }
+body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
+body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+
+/* Phase 3 map, composer suggestions, typed phones (v20261221f) */
+.dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
+.dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; }
+.dsp-phone-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 8px; margin: 0 0 8px; }
+.dsp-pin-row { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.dsp-pin-row label { margin-bottom: 0; }
+.dsp-pin-row .chip, .dsp-pin-row .big { margin: 0; min-height: 52px; width: 100%; text-align: center; }
+.dsp-sheet-extra { margin-top: 12px; padding-top: 8px; border-top: 1px solid #d5dee8; }
+.dsp-map-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+.dsp-map-tools .chip { min-height: 48px; }
+.dsp-map-canvas { width: 100%; height: 280px; border-radius: 12px; background: #d9e2ec; margin: 8px 0; }
+.dsp-map-offline { background: #eef1f4; }
+.dsp-road, .dsp-stop-tools, .dsp-save-pin { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.dsp-road .chip, .dsp-save-pin .chip, .dsp-nav { min-height: 44px; text-decoration: none; display: inline-flex; align-items: center; }
+.dsp-eta { display: inline-block; background: #223142; color: #1f3a5f; border-radius: 8px; padding: 4px 8px; font-weight: 800; font-size: 14px; }
+body.night .dsp-eta { background: #223142; color: #9CC4EC; }
+body.night .dsp-map-canvas { background: #1A1E24; }
+body.night .dsp-sheet-extra { border-top-color: #2F3640; }
+body.night .dsp-badge, body.night .flagtag { background: #223142; color: #9CC4EC; border-color: #2F3640; }
+body.night .home-foot .chip { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }

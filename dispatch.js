@@ -17,8 +17,10 @@ function applyNight(on) {
   document.body.classList.toggle('night', !!on);
   try { localStorage.setItem('depot.night', on ? '1' : '0'); } catch (e) { /* keep the toggle for this page */ }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', on ? '#000000' : '#1f3a5f');
+  if (meta) meta.setAttribute('content', on ? '#121417' : '#1f3a5f');
 }
+window.applyNight = applyNight;
+window.depotNightOn = function () { return document.body.classList.contains('night'); };
 try { if (localStorage.getItem('depot.night') === '1') applyNight(true); } catch (e) { /* private mode */ }
 
 const DepotAccess = {
@@ -250,6 +252,29 @@ async function dspLoadPrefixed(prefix, coerce) {
 }
 async function dspLoadCustomers() { return dspLoadPrefixed('dsp:cust:', DspContacts.coerceCustomer); }
 async function dspLoadMeets() { return dspLoadPrefixed('dsp:meet:', DspContacts.coerceMeet); }
+async function dspLoadMeetSeed() {
+  try {
+    const rows = await q(sb.from('app_settings').select('key,value').eq('key', DspContacts.meetSeedKey()));
+    const row = (rows || [])[0];
+    if (!row) return null;
+    try { return JSON.parse(row.value); } catch (e) { return { applied: true }; }
+  } catch (e) { return null; }
+}
+async function dspSaveMeetSeed(rec) {
+  await q(sb.from('app_settings').upsert({ key: DspContacts.meetSeedKey(), value: JSON.stringify(rec), updated_at: new Date().toISOString() }));
+}
+async function dspEnsureMeetSeed(meets, storageOk) {
+  const seed = storageOk ? await dspLoadMeetSeed() : null;
+  const result = DspContacts.seedMeetSpots(meets, seed);
+  if (result.skipped) return result.meets;
+  if (storageOk) {
+    for (const meet of result.added) {
+      try { await dspSaveMeet(meet); } catch (e) { /* keep the in-memory seed even if one write fails */ }
+    }
+    try { await dspSaveMeetSeed({ applied: true, at: new Date().toISOString(), ids: DspContacts.MEET_SEED.map(s => s.id) }); } catch (e) { /* seed still shows on this phone */ }
+  }
+  return result.meets;
+}
 async function dspSaveCustomer(card) {
   const rec = DspContacts.coerceCustomer(card);
   rec.updated_at = rec.updated_at || new Date().toISOString();
@@ -310,6 +335,12 @@ const DspUI = {
       meetQuery: '',
       sheet: null,
       importPreview: [],
+      driverFix: null,
+      etas: {},
+      mapNearest: false,
+      mapFuture: false,
+      leaflet: null,
+      leafletMarkers: [],
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
@@ -323,6 +354,7 @@ const DspUI = {
       </div>
       <div id="dsp-panel" hidden></div>
       <div class="dsp-compose" id="dsp-compose">
+        <div id="dsp-suggest-wrap"></div>
         <textarea id="dsp-text" rows="3" placeholder="Paste or type anything" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
         <div class="dsp-compose-flags">
           <button type="button" class="chip" id="dsp-first">New Customer</button>
@@ -337,7 +369,7 @@ const DspUI = {
       topClock = document.createElement('div');
       topClock.id = 'dsp-topclock';
       topClock.className = 'dsp-topclock';
-      topClock.innerHTML = '<span id="dsp-clock" title="Local time"></span><button type="button" class="dsp-night" id="dsp-night" aria-pressed="false">Night</button>';
+      topClock.innerHTML = '<span id="dsp-clock" title="Local time"></span>';
       const header = document.getElementById('top');
       if (header) header.appendChild(topClock);
     }
@@ -356,10 +388,24 @@ const DspUI = {
       if (top && head) head.style.top = (offset + (tabs ? tabs.offsetHeight : 0)) + 'px';
     }
     function paintNight() {
-      const btn = document.getElementById('dsp-night');
-      if (!btn) return;
-      btn.textContent = state.night ? 'Day' : 'Night';
-      btn.setAttribute('aria-pressed', state.night ? 'true' : 'false');
+      state.night = document.body.classList.contains('night');
+    }
+    function paintSuggest() {
+      const wrap = root.querySelector('#dsp-suggest-wrap');
+      if (!wrap) return;
+      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart);
+      wrap.innerHTML = DspDir.suggestHtml(items);
+      wrap.querySelectorAll('[data-insert]').forEach(btn => {
+        btn.onclick = e => {
+          e.preventDefault();
+          const next = DspContacts.applyComposerInsert(text.value, text.selectionStart, btn.dataset.insert);
+          text.value = next.text;
+          text.focus();
+          text.setSelectionRange(next.caret, next.caret);
+          paintSuggest();
+          pause();
+        };
+      });
     }
     function paintPocket(posts) {
       const tally = L.pocketToday(posts || state.posts, todayIso(), state.timeZone);
@@ -475,6 +521,8 @@ const DspUI = {
         : `<pre class="dsp-text">${dspEsc(post.text)}</pre>
            ${notes.length ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            ${DspDir.nudgesHtml(post, state.customers, state.meets)}
+           ${band !== 'done' ? DspDir.stopToolsHtml(DspMap.resolveStop(post, state.customers, state.meets), state.etas[post.id]) : ''}
+           ${band !== 'done' ? DspDir.savePinHtml(post, state.customers, state.meets) : ''}
            <p class="dsp-meta">${dspEsc(post.by || '')}${post.by && when ? ' · ' : ''}${dspEsc(when)}</p>
            ${actionsHtml(post, band)}`;
       return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
@@ -553,7 +601,88 @@ const DspUI = {
       if (state.tab === 'customers') panel.innerHTML = DspDir.customersHtml(state);
       else if (state.tab === 'meets') panel.innerHTML = DspDir.meetsHtml(state);
       else if (state.tab === 'import') panel.innerHTML = DspDir.importHtml(state);
+      else if (state.tab === 'map') panel.innerHTML = DspDir.mapHtml(state);
       bindPanel();
+      if (state.tab === 'map') paintLeaflet();
+    }
+    function dropLeaflet() {
+      if (state.leaflet) {
+        try { state.leaflet.remove(); } catch (e) { /* map node already gone */ }
+      }
+      state.leaflet = null;
+      state.leafletMarkers = [];
+    }
+    function paintLeaflet() {
+      const canvas = document.getElementById('dsp-map-canvas');
+      const fallback = document.getElementById('dsp-map-fallback');
+      dropLeaflet();
+      if (!canvas) return;
+      const stops = DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture }).filter(s => s.hasPin);
+      if (!window.L || !window.L.map) {
+        canvas.hidden = true;
+        if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+        return;
+      }
+      canvas.hidden = false;
+      try {
+        const map = window.L.map(canvas, { zoomControl: true, attributionControl: true });
+        const tiles = window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; OpenStreetMap',
+        });
+        tiles.on('tileerror', () => {
+          canvas.classList.add('dsp-map-offline');
+          if (fallback) fallback.textContent = 'Map tiles did not load. Open stops are listed below.';
+        });
+        tiles.addTo(map);
+        const markers = [];
+        stops.forEach(stop => {
+          const marker = window.L.marker([stop.lat, stop.lng]).addTo(map);
+          const eta = state.etas[stop.id] ? DspMap.etaLabel(state.etas[stop.id]) : '';
+          marker.bindPopup(`<strong>${dspEsc(stop.customerName || 'Open stop')}</strong><br>${dspEsc(eta)}<br>${DspDir.stopToolsHtml(stop, state.etas[stop.id])}`);
+          markers.push(marker);
+        });
+        if (stops.length) {
+          const bounds = window.L.latLngBounds(stops.map(s => [s.lat, s.lng]));
+          map.fitBounds(bounds.pad(0.2));
+        } else {
+          map.setView([52.1332, -106.6700], 12);
+        }
+        state.leaflet = map;
+        state.leafletMarkers = markers;
+        setTimeout(() => { try { map.invalidateSize(); } catch (e) { /* layout still settling */ } }, 80);
+        if (fallback) fallback.textContent = 'Map shows only open stops. Finished stops leave the map right away.';
+      } catch (e) {
+        canvas.hidden = true;
+        if (fallback) fallback.textContent = 'Map tiles are unavailable. Open stops are listed below.';
+      }
+    }
+    async function refreshEtas() {
+      if (!state.driverFix) return;
+      const stops = DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture });
+      const next = {};
+      stops.forEach(stop => {
+        if (!stop.hasPin) return;
+        next[stop.id] = DspMap.fallbackEta(state.driverFix, { lat: stop.lat, lng: stop.lng });
+      });
+      state.etas = next;
+      if (state.tab === 'map') paintPanel();
+      else if (state.tab === 'feed') renderFeed({ force: true });
+      for (const stop of stops) {
+        if (!stop.hasPin) continue;
+        next[stop.id] = await DspMap.osrmEta(state.driverFix, { lat: stop.lat, lng: stop.lng });
+      }
+      state.etas = next;
+    }
+    function locateDriver() {
+      if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
+      navigator.geolocation.getCurrentPosition(async pos => {
+        state.driverFix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        await refreshEtas();
+        if (state.tab === 'map') paintPanel();
+        else if (state.tab === 'feed') renderFeed({ force: true });
+        dspToast('Drive times updated. Location stays on this phone only.');
+      }, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
     }
     function closeSheet() {
       const old = document.getElementById('dsp-sheet');
@@ -575,14 +704,23 @@ const DspUI = {
     }
     function readCustomerSheet() {
       const draft = DspContacts.coerceCustomer(state.sheet && state.sheet.draft);
-      draft.name = (document.getElementById('sheet-name') || {}).value || '';
-      draft.aliases = DspContacts.asList((document.getElementById('sheet-aliases') || {}).value || '');
-      draft.phones = DspContacts.asList((document.getElementById('sheet-phones') || {}).value || '');
+      draft.first_name = (document.getElementById('sheet-first') || {}).value || '';
+      draft.last_name = (document.getElementById('sheet-last') || {}).value || '';
+      draft.company = (document.getElementById('sheet-company') || {}).value || '';
+      draft.email = (document.getElementById('sheet-email') || {}).value || '';
+      draft.phones = [...document.querySelectorAll('#sheet-phones .dsp-phone-row')].map(row => ({
+        number: (row.querySelector('.sheet-phone-num') || {}).value || '',
+        type: (row.querySelector('.sheet-phone-type') || {}).value || 'Mobile',
+      }));
       const addr = ((document.getElementById('sheet-address') || {}).value || '').trim();
-      draft.addresses = addr ? [DspContacts.blankAddress(addr)] : [];
+      const pin = DspMap.parsePin((document.getElementById('sheet-pin') || {}).value || '');
+      const address = DspContacts.blankAddress(addr);
+      if (pin) { address.lat = pin.lat; address.lng = pin.lng; }
+      draft.addresses = (addr || pin) ? [address] : [];
       draft.referred_by = (document.getElementById('sheet-referred') || {}).value || '';
       draft.usual_meet = (document.getElementById('sheet-usual') || {}).value || '';
       draft.notes = (document.getElementById('sheet-notes') || {}).value || '';
+      draft.aliases = (state.sheet && state.sheet.draft && state.sheet.draft.aliases) || [];
       return DspContacts.coerceCustomer(draft);
     }
     function readMeetSheet() {
@@ -590,10 +728,12 @@ const DspUI = {
       draft.name = (document.getElementById('sheet-meet-name') || {}).value || '';
       draft.aliases = DspContacts.asList((document.getElementById('sheet-meet-aliases') || {}).value || '');
       draft.address = (document.getElementById('sheet-meet-address') || {}).value || '';
+      const pasted = DspMap.parsePin((document.getElementById('sheet-meet-pin') || {}).value || '');
       const lat = (document.getElementById('sheet-meet-lat') || {}).value;
       const lng = (document.getElementById('sheet-meet-lng') || {}).value;
-      draft.lat = lat === '' ? null : Number(lat);
-      draft.lng = lng === '' ? null : Number(lng);
+      draft.lat = lat === '' ? (pasted ? pasted.lat : null) : Number(lat);
+      draft.lng = lng === '' ? (pasted ? pasted.lng : null) : Number(lng);
+      if (pasted && (lat === '' || lng === '')) { draft.lat = pasted.lat; draft.lng = pasted.lng; }
       const kind = document.querySelector('#sheet-pin-kind [data-pin].on');
       draft.pin_exact = !kind || kind.dataset.pin !== 'approx';
       draft.notes = (document.getElementById('sheet-meet-notes') || {}).value || '';
@@ -635,7 +775,7 @@ const DspUI = {
         try {
           if (state.sheet && state.sheet.kind === 'customer') {
             const rec = readCustomerSheet();
-            if (!String(rec.name || '').trim()) { dspToast('Type a name.'); return; }
+            if (!String(rec.name || rec.first_name || rec.company || '').trim()) { dspToast('Type a name.'); return; }
             await persistCustomer(rec);
             dspToast('Customer saved');
           } else if (state.sheet && state.sheet.kind === 'meet') {
@@ -654,16 +794,35 @@ const DspUI = {
         kind.querySelectorAll('[data-pin]').forEach(x => x.classList.toggle('on', x === btn));
       });
       const here = document.getElementById('sheet-meet-here');
-      if (here) here.onclick = () => {
-        if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
-        navigator.geolocation.getCurrentPosition(pos => {
-          const lat = document.getElementById('sheet-meet-lat');
-          const lng = document.getElementById('sheet-meet-lng');
-          if (lat) lat.value = String(pos.coords.latitude);
-          if (lng) lng.value = String(pos.coords.longitude);
-          dspToast('Pin filled. Save to keep it on this meet spot.');
-        }, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+      if (here) here.onclick = () => fillPinFromPhone('meet');
+      const custHere = document.getElementById('sheet-cust-here');
+      if (custHere) custHere.onclick = () => fillPinFromPhone('customer');
+      const addPhone = document.getElementById('sheet-phone-add');
+      if (addPhone) addPhone.onclick = () => {
+        const box = document.getElementById('sheet-phones');
+        if (!box) return;
+        box.insertAdjacentHTML('beforeend', DspDir.phoneRowHtml({ number: '', type: 'Mobile' }, box.children.length));
       };
+    }
+    function fillPinFromPhone(kind) {
+      if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
+      navigator.geolocation.getCurrentPosition(pos => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        if (kind === 'meet') {
+          const latEl = document.getElementById('sheet-meet-lat');
+          const lngEl = document.getElementById('sheet-meet-lng');
+          const pinEl = document.getElementById('sheet-meet-pin');
+          if (latEl) latEl.value = String(lat);
+          if (lngEl) lngEl.value = String(lng);
+          if (pinEl) pinEl.value = lat + ', ' + lng;
+          dspToast('Pin filled. Save to keep it on this meet spot.');
+        } else {
+          const pinEl = document.getElementById('sheet-pin');
+          if (pinEl) pinEl.value = lat + ', ' + lng;
+          dspToast('Pin filled. Save to keep it on this customer card.');
+        }
+      }, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
     }
     function bindPanel() {
       const panel = root.querySelector('#dsp-panel');
@@ -680,6 +839,10 @@ const DspUI = {
       if (addC) addC.onclick = () => openCustomerSheet(DspContacts.blankCustomer(''));
       const addM = panel.querySelector('#dsp-meet-add');
       if (addM) addM.onclick = () => openMeetSheet(DspContacts.blankMeet(''));
+      const importBtn = panel.querySelector('#dsp-cust-import');
+      if (importBtn) importBtn.onclick = () => { state.tab = 'import'; paintTabs(); };
+      const importBack = panel.querySelector('#dsp-import-back');
+      if (importBack) importBack.onclick = () => { state.tab = 'customers'; paintTabs(); };
       const vcfAll = panel.querySelector('#dsp-cust-vcf-all');
       if (vcfAll) vcfAll.onclick = () => DspDir.shareFile('depot-customers.vcf', DspContacts.customersToVcf(state.customers), 'text/vcard');
       const csvAll = panel.querySelector('#dsp-cust-csv-all');
@@ -730,6 +893,29 @@ const DspUI = {
           item.action = btn.dataset.impAct;
           paintPanel();
         });
+      });
+      const locate = panel.querySelector('#dsp-locate');
+      if (locate) locate.onclick = () => locateDriver();
+      const nearest = panel.querySelector('#dsp-nearest');
+      if (nearest) nearest.onclick = () => { state.mapNearest = !state.mapNearest; paintPanel(); };
+      const future = panel.querySelector('#dsp-map-future');
+      if (future) future.onclick = () => { state.mapFuture = !state.mapFuture; paintPanel(); };
+      const multi = panel.querySelector('#dsp-multi-route');
+      if (multi) multi.onclick = () => {
+        let stops = DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture }).filter(s => s.hasPin);
+        if (state.mapNearest && state.driverFix) stops = DspMap.sortNearest(stops, state.driverFix);
+        const url = DspMap.googleMultiStopUrl(stops);
+        if (!url) { dspToast('Pin at least one open stop first.'); return; }
+        window.open(url, '_blank', 'noopener');
+      };
+      panel.querySelectorAll('[data-map-act="add-pin"]').forEach(btn => btn.onclick = () => {
+        const post = state.posts.find(p => p.id === btn.dataset.stop);
+        if (!post) return;
+        const stop = DspMap.resolveStop(post, state.customers, state.meets);
+        if (stop.customer) openCustomerSheet(stop.customer);
+        else if (stop.meet) openMeetSheet(stop.meet);
+        else if (stop.customerName) openCustomerSheet(DspContacts.blankCustomer(stop.customerName));
+        else openMeetSheet(DspContacts.blankMeet(''));
       });
       const apply = panel.querySelector('#dsp-import-apply');
       if (apply) apply.onclick = async () => {
@@ -799,8 +985,10 @@ const DspUI = {
       window.scrollTo(0, y);
       if (!state.didScroll) {
         state.didScroll = true;
-        const el = document.getElementById('dsp-active');
-        if (el) el.scrollIntoView({ block: 'start' });
+        if (state.posts.length) {
+          const el = document.getElementById('dsp-active');
+          if (el) el.scrollIntoView({ block: 'start' });
+        }
       }
       stick();
     }
@@ -912,6 +1100,10 @@ const DspUI = {
         openMeetSheet(DspContacts.blankMeet(''));
         return;
       }
+      if (btn.dataset.act === 'save-pin-cust' || btn.dataset.act === 'save-pin-meet') {
+        savePostPin(card.dataset.id, btn);
+        return;
+      }
       onAct(card.dataset.id, btn.dataset.act, btn.dataset.iso || '');
     });
     feed.addEventListener('change', e => {
@@ -922,7 +1114,7 @@ const DspUI = {
     });
 
     text.addEventListener('focus', pause);
-    text.addEventListener('input', pause);
+    text.addEventListener('input', () => { pause(); paintSuggest(); });
     text.addEventListener('blur', resumeSoon);
     text.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); postNow(); }
@@ -937,6 +1129,7 @@ const DspUI = {
         text.value = text.value.slice(0, start) + clip + text.value.slice(end);
         text.focus();
         pause();
+        paintSuggest();
       } catch (e) { text.focus(); dspToast('Tap the box and paste.'); }
     };
     root.querySelector('#dsp-post').onclick = () => postNow();
@@ -944,13 +1137,26 @@ const DspUI = {
       const el = document.getElementById('dsp-active');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
-    const nightBtn = document.getElementById('dsp-night');
-    if (nightBtn) nightBtn.onclick = () => {
-      state.night = !state.night;
-      applyNight(state.night);
-      if (api.setNight) api.setNight(state.night);
-      paintNight();
-    };
+    async function savePostPin(postId, btn) {
+      const post = state.posts.find(p => p.id === postId);
+      const pin = post && DspMap.parsePin(post.text);
+      if (!pin) { dspToast('No pin found on that post.'); return; }
+      try {
+        if (btn.dataset.act === 'save-pin-cust') {
+          let card = state.customers.find(c => c.id === btn.dataset.cust);
+          if (!card && btn.dataset.name) card = DspContacts.blankCustomer(btn.dataset.name);
+          if (!card) { dspToast('Pick a customer card first.'); return; }
+          await persistCustomer(DspMap.applyPinToCustomer(card, pin));
+          dspToast('Pin saved on the customer card');
+        } else {
+          let meet = state.meets.find(m => m.id === btn.dataset.meet);
+          if (!meet) meet = DspContacts.blankMeet('');
+          await persistMeet(DspMap.applyPinToMeet(meet, pin));
+          dspToast('Pin saved on the meet spot');
+        }
+        renderFeed({ force: true });
+      } catch (e) { dspToast('Could not save that pin.'); }
+    }
 
     async function postNow() {
       if (state.saving) return;
@@ -983,6 +1189,7 @@ const DspUI = {
         state.parkOpen = false;
         paintFlags();
         paintParkChip();
+        paintSuggest();
       } finally { state.saving = false; }
     }
 
@@ -1003,6 +1210,7 @@ const DspUI = {
           if (dir && !state.destroyed) {
             state.customers = (dir.customers || []).map(DspContacts.coerceCustomer);
             state.meets = (dir.meets || []).map(DspContacts.coerceMeet);
+            if (state.driverFix) refreshEtas();
           }
         } catch (e) { /* keep the cards already on screen */ }
       }
@@ -1118,6 +1326,9 @@ const DspUI = {
         if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
         closeSheet();
+        dropLeaflet();
+        state.driverFix = null;
+        state.etas = {};
         const row = document.getElementById('dsp-topclock');
         if (row) row.remove();
       },
@@ -1166,10 +1377,12 @@ async function viewDispatch() {
     posts = await dspLoad();
     customers = await dspLoadCustomers();
     meets = await dspLoadMeets();
+    meets = await dspEnsureMeetSeed(meets, true);
   }
   catch (e) {
     storageOk = false;
     if (!DSP_MISS(e) && typeof fail === 'function') fail(e);
+    meets = DspContacts.seedMeetSpots(meets, null).meets;
   }
   const today = DspLogic.zoneParts(new Date(), DspLogic.resolveZone({ intlZone: readBrowserZone() })).iso;
   const surfaced = [];
@@ -1195,7 +1408,7 @@ async function viewDispatch() {
     persist: dspSave,
     remove: dspDelete,
     pull: storageOk ? dspLoad : null,
-    pullDirectory: storageOk ? async () => ({ customers: await dspLoadCustomers(), meets: await dspLoadMeets() }) : null,
+    pullDirectory: storageOk ? async () => ({ customers: await dspLoadCustomers(), meets: await dspEnsureMeetSeed(await dspLoadMeets(), true) }) : null,
     saveCustomer: dspSaveCustomer,
     saveMeet: dspSaveMeet,
     removeCustomer: dspDeleteCustomer,

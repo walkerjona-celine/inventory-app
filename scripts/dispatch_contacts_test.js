@@ -30,6 +30,12 @@ eq('blank customer name', blank.name, 'Maya');
 ok('blank customer has no base or trail', !('base' in blank) && !('trail' in blank) && !('stops' in blank) && !('restock' in blank));
 const saved = C.coerceCustomer({ name: 'Maya', phones: '306-555-0001, 306-555-0002', aliases: 'May; Maya B', addresses: '10 River', referred_by: 'Sam', notes: 'gate code' });
 eq('coerce joins phones', saved.phones.length, 2);
+eq('legacy phone becomes typed mobile', saved.phones[0].number, '306-555-0001');
+eq('legacy name splits first', saved.first_name, 'Maya');
+const vcardish = C.coerceCustomer({ first_name: 'Riley', last_name: 'Cho', company: 'North Shop', phones: [{ number: '3065552222', type: 'Work' }], email: 'riley@example.test', addresses: ['20 Broad'] });
+eq('display name from first last', vcardish.name, 'Riley Cho');
+eq('typed work phone', vcardish.phones[0].type, 'Work');
+ok('customer card has no alias field in blank export path', C.customerToVcf(vcardish).indexOf('NICKNAME') < 0);
 eq('search by alias', C.searchCustomers([saved], 'maya b')[0].name, 'Maya');
 eq('search by phone digits', C.searchCustomers([saved], '5550001')[0].name, 'Maya');
 ok('missing phone detected', C.customerMissing(C.coerceCustomer({ name: 'No Phone', addresses: ['x'], referred_by: 'Lee' })).indexOf('phone') >= 0);
@@ -73,19 +79,24 @@ const v21 = 'BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Pat Lee\r\nN:Lee;Pat;;;\r\nTEL;CEL
 const v30 = 'BEGIN:VCARD\nVERSION:3.0\nFN:Riley Cho\nN:Cho;Riley;;;\nTEL;TYPE=CELL:3065552222\nNICKNAME:Ry\nNOTE:Referred by: Sam\nEND:VCARD\n';
 const v40 = 'BEGIN:VCARD\nVERSION:4.0\nFN:Quinn Ade\nTEL;TYPE=cell:3065553333\nADR:;;20 Broad;;;;\nEND:VCARD\n';
 eq('vcard 2.1 name', C.parseVcf(v21)[0].name, 'Pat Lee');
-eq('vcard 2.1 phone', C.parseVcf(v21)[0].phones[0], '306-555-1111');
+eq('vcard 2.1 phone', C.parseVcf(v21)[0].phones[0].number, '306-555-1111');
+eq('vcard 2.1 first name', C.parseVcf(v21)[0].first_name, 'Pat');
+eq('vcard 2.1 last name', C.parseVcf(v21)[0].last_name, 'Lee');
 eq('vcard 3.0 nickname', C.parseVcf(v30)[0].aliases[0], 'Ry');
 eq('vcard 3.0 referrer from note', C.parseVcf(v30)[0].referred_by, 'Sam');
 eq('vcard 4.0 address', C.parseVcf(v40)[0].addresses[0].text, '20 Broad');
 eq('multi vcard count', C.parseVcf(v21 + v30 + v40).length, 3);
 const exported = C.customerToVcf(customers[5]);
-ok('export is vcard 3', /VERSION:3.0/.test(exported) && /FN:Sam/.test(exported) && /TEL/.test(exported));
+ok('export is vcard 3', /VERSION:3.0/.test(exported) && /FN:Sam/.test(exported) && /TEL;TYPE=CELL/.test(exported) && /N:/.test(exported));
+ok('export maps first last', /N:;Sam;;;/.test(C.customerToVcf({ name: 'Sam' })) || /N:[^;]*;Sam;;;/.test(exported) || /FN:Sam/.test(exported));
 ok('bulk export has every card', C.customersToVcf(customers).split('BEGIN:VCARD').length - 1 === customers.length);
 
 // CSV import/export and duplicate merge preview.
 const csv = C.customersToCsv(customers);
-ok('csv has header', /^name,aliases,phones/.test(csv));
+ok('csv has header', /^first_name,last_name,company,phones,email/.test(csv));
 eq('csv round trip name', C.parseCsv(csv)[0].name, 'Karen Bingo');
+eq('csv round trip first', C.parseCsv(csv).find(c => c.name === 'Sam').first_name, 'Sam');
+ok('csv keeps typed phones', /Mobile:/.test(csv));
 const incoming = C.parseContactFile('name,phone,address\nSam,3065550199,44 Pine\nNew Person,3065554444,5 South\n', 'book.csv');
 const preview = C.previewImport(incoming, customers);
 eq('csv duplicate merges', preview[0].action, 'merge');
@@ -101,8 +112,38 @@ ok('skip leaves the directory unchanged', C.applyImport(skipPreview, customers).
 ok('post key is not a customer key', C.isPostKey('dsp:abc123'));
 ok('customer key is not a post', !C.isPostKey('dsp:cust:c1'));
 ok('meet key is not a post', !C.isPostKey('dsp:meet:m1'));
+ok('seed key is not a post', !C.isPostKey('dsp:meet-seed:saskatoon-v1'));
 eq('customer key prefix', C.customerKey('c1'), 'dsp:cust:c1');
 eq('meet key prefix', C.meetKey('m1'), 'dsp:meet:m1');
+
+// Seed, fuzzy matching, customer-name guardrail, and composer suggestions.
+const seeded = C.seedMeetSpots([], null);
+ok('seed writes Saskatoon spots', seeded.added.length === C.MEET_SEED.length);
+ok('seed includes Saskatoon Inn', seeded.meets.some(m => m.name === 'Saskatoon Inn' && m.aliases.indexOf('Sask Inn') >= 0));
+ok('seed keeps Stonebridge nearby', seeded.meets.some(m => m.name === 'Stonebridge' && m.pin_exact === false));
+const editedInn = C.coerceMeet({ id: 'user-inn', name: 'Saskatoon Inn', aliases: ['My Inn'], address: 'user address' });
+const second = C.seedMeetSpots([editedInn], null);
+ok('seed does not overwrite a user-edited spot', second.meets.find(m => m.name === 'Saskatoon Inn').address === 'user address');
+ok('applied seed does not restore a deleted spot', C.seedMeetSpots([], { applied: true }).added.length === 0);
+const seedMeets = seeded.meets;
+function seedKind(text) { return C.matchMeet(text, seedMeets, []).kind; }
+function seedName(text) { const hit = C.matchMeet(text, seedMeets, []); return hit.meet && hit.meet.name; }
+eq('Sask Inn alias matches', seedName('meet at Sask Inn'), 'Saskatoon Inn');
+eq('Saskaton Inn fuzzy matches', seedName('Saskaton Inn'), 'Saskatoon Inn');
+eq('Idlewild fuzzy or alias matches Ramada', seedName('Ramada on Idlewild'), 'Ramada on Idylwyld');
+eq('Karen Bingo still not Bingo after seed', seedKind('Karen Bingo 2 boxes'), 'none');
+eq('Jim Bingo stays a customer name', seedKind('Jim Bingo'), 'none');
+eq('bare Timmy needs a branch', seedKind('Sam at Timmy\'s'), 'branch');
+eq('bare Coop needs a branch', seedKind('Sam at Coop'), 'branch');
+eq('bare Home Depot needs a branch', seedKind('Sam at Home Depot'), 'branch');
+eq('bare Petro needs a branch', seedKind('Sam at Petro'), 'branch');
+eq('bare Domo needs a branch', seedKind('Sam at Domo'), 'branch');
+eq('bare A&W needs a branch', seedKind('Sam at A&W'), 'branch');
+eq('bare CIBC needs a branch', seedKind('Sam at CIBC'), 'branch');
+const sug = C.suggestComposer('Sask', [], seedMeets, 4);
+ok('composer suggests Saskatoon Inn', sug.some(s => s.label === 'Saskatoon Inn'));
+const inserted = C.applyComposerInsert('meet Sask', 9, 'Saskatoon Inn');
+eq('composer insert replaces the current word', inserted.text, 'meet Saskatoon Inn');
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

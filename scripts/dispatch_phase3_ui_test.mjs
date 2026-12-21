@@ -1,0 +1,218 @@
+/* Browser checks for Dispatch phase 3 live map, drive time, and road tools. */
+import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
+import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 8767;
+const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: ROOT, stdio: 'ignore' });
+let failed = 0;
+const fail = (name, detail) => { failed++; console.log('FAIL ' + name + (detail ? ' — ' + detail : '')); };
+const ok = name => console.log('ok  ' + name);
+
+function waitServer() {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const tick = () => {
+      fetch('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html').then(r => r.ok ? resolve() : retry()).catch(retry);
+      function retry() {
+        if (Date.now() - start > 8000) reject(new Error('server'));
+        else setTimeout(tick, 100);
+      }
+    };
+    tick();
+  });
+}
+
+await waitServer();
+const browser = await puppeteer.launch({
+  executablePath: '/usr/bin/google-chrome',
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage'],
+});
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', err => errors.push(String(err)));
+await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  const point = { latitude: 52.1332, longitude: -106.6700 };
+  navigator.geolocation.getCurrentPosition = (ok) => ok({ coords: point });
+  navigator.geolocation.watchPosition = (ok) => { ok({ coords: point }); return 1; };
+  navigator.geolocation.clearWatch = () => {};
+});
+await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
+await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
+
+const homeTheme = await page.evaluate(() => {
+  const dark = document.getElementById('home-night');
+  const out = document.getElementById('out');
+  return {
+    label: dark && dark.textContent.trim(),
+    sign: out && out.textContent.trim(),
+    opposite: dark && out && dark.getBoundingClientRect().left < out.getBoundingClientRect().left,
+  };
+});
+if (homeTheme.label !== 'Dark' || !/Sign Out/.test(homeTheme.sign) || !homeTheme.opposite) fail('home theme placement', JSON.stringify(homeTheme));
+else ok('Home footer holds Dark opposite Sign Out');
+
+await page.click('button[data-h="#/dispatch"]');
+await page.waitForSelector('#dsp-tabs');
+const tabs = await page.evaluate(() => {
+  const chips = [...document.querySelectorAll('#dsp-tabs .chip')].map(el => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent.trim(), top: Math.round(r.top), scroll: el.scrollWidth, client: el.clientWidth, nowrap: getComputedStyle(el).whiteSpace };
+  });
+  return {
+    labels: chips.map(c => c.text).join('|'),
+    wrap: chips.length ? Math.max(...chips.map(c => c.top)) - Math.min(...chips.map(c => c.top)) : 99,
+    cut: chips.some(c => c.scroll > c.client + 1 || c.nowrap !== 'nowrap'),
+    dispatchToggle: !!document.getElementById('dsp-night'),
+  };
+});
+if (tabs.labels !== 'Feed|Map|Customers|Meet Spots' || tabs.wrap > 4 || tabs.cut || tabs.dispatchToggle) fail('four tabs at 375px', JSON.stringify(tabs));
+else ok('Feed, Map, Customers, and Meet Spots fit on one row at 375px');
+
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-first');
+await page.type('#sheet-first', 'Sam');
+await page.type('#sheet-last', 'Lee');
+await page.type('.sheet-phone-num', '306-555-0199');
+await page.select('.sheet-phone-type', 'Mobile');
+await page.type('#sheet-email', 'sam@example.test');
+await page.type('#sheet-address', '44 Pine');
+await page.$eval('#sheet-pin', el => { el.value = '52.1300, -106.6700'; });
+await page.click('#sheet-cust-here');
+await delay(50);
+const filledPin = await page.$eval('#sheet-pin', el => el.value);
+if (!/52\.1332/.test(filledPin)) fail('use current location fills customer pin', filledPin);
+else ok('Use current location fills the customer pin only after a tap');
+await page.click('#sheet-save');
+await page.waitForSelector('.dsp-cust');
+const card = await page.$eval('.dsp-cust', el => el.innerText);
+if (!/Sam Lee/.test(card) || /Also /.test(card) || /Aliases/.test(card)) fail('vcard customer card', card);
+else ok('customer card shows First Last and hides aliases');
+
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-text');
+await page.$eval('#dsp-text', el => { el.value = 'Sask'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await delay(40);
+const suggest = await page.$$eval('#dsp-suggest .chip', els => els.map(el => el.textContent.trim()));
+if (!suggest.some(t => /Saskatoon Inn/.test(t))) fail('composer autocomplete', suggest.join('|'));
+else ok('composer suggests matching Meet Spots');
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => /Saskatoon Inn/.test(el.textContent));
+  if (chip) chip.click();
+});
+const inserted = await page.$eval('#dsp-text', el => el.value);
+if (!/Saskatoon Inn/.test(inserted)) fail('composer insert', inserted);
+else ok('tapping a suggestion inserts the Meet Spot');
+
+async function post(text) {
+  await page.$eval('#dsp-text', (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, text);
+  await page.click('#dsp-post');
+  await delay(80);
+}
+await post('Sam Lee 2 boxes');
+await post('Riley at Saskatoon Inn');
+await post('Drop 52.1200, -106.6500 call 306-555-0101');
+await post('Maya 1 box');
+
+const feedTools = await page.evaluate(() => {
+  const sam = [...document.querySelectorAll('#dsp-feed article')].find(el => /Sam Lee 2 boxes/.test((el.querySelector('.dsp-text') || {}).textContent || ''));
+  const drop = [...document.querySelectorAll('#dsp-feed article')].find(el => /52\.1200/.test((el.querySelector('.dsp-text') || {}).textContent || ''));
+  return {
+    google: !!(sam && [...sam.querySelectorAll('a')].some(a => /Google Maps/.test(a.textContent) && /google\.com\/maps/.test(a.href))),
+    apple: !!(sam && [...sam.querySelectorAll('a')].some(a => /Apple Maps/.test(a.textContent) && /maps\.apple\.com/.test(a.href))),
+    call: !!(sam && [...sam.querySelectorAll('a')].some(a => a.textContent.trim() === 'Call' && /^tel:/.test(a.getAttribute('href') || ''))),
+    text: !!(sam && [...sam.querySelectorAll('a')].some(a => a.textContent.trim() === 'Text' && /^sms:/.test(a.getAttribute('href') || ''))),
+    five: !!(sam && [...sam.querySelectorAll('a')].some(a => a.textContent.trim() === '5 mins away' && /body=/.test(a.getAttribute('href') || ''))),
+    save: !!(drop && [...drop.querySelectorAll('button')].some(b => /Save pin to Customer|Save pin to Meet Spot/.test(b.textContent))),
+  };
+});
+if (!feedTools.google || !feedTools.apple || !feedTools.call || !feedTools.text || !feedTools.five || !feedTools.save) fail('feed road tools', JSON.stringify(feedTools));
+else ok('Feed cards offer Maps, Call, Text, ETA chips, and Save pin');
+
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+await page.waitForSelector('#dsp-map');
+const mapOpen = await page.evaluate(() => {
+  const stops = [...document.querySelectorAll('.dsp-map-stop')].map(el => el.innerText);
+  return {
+    count: stops.length,
+    sam: stops.some(t => /Sam Lee/.test(t)),
+    mayaNeed: stops.some(t => /Maya/.test(t) && /Needs a pin/.test(t)),
+    addPin: !!document.querySelector('[data-map-act="add-pin"]'),
+    multi: !!document.getElementById('dsp-multi-route'),
+    locate: (document.getElementById('dsp-locate') || {}).textContent || '',
+  };
+});
+if (!mapOpen.sam || !mapOpen.mayaNeed || !mapOpen.addPin || !mapOpen.multi || !/Locate me/.test(mapOpen.locate)) fail('live map open stops', JSON.stringify(mapOpen));
+else ok('Map lists only open stops and flags missing pins');
+
+await page.click('#dsp-locate');
+await page.waitForSelector('.dsp-map-stop .dsp-eta', { timeout: 8000 }).catch(() => {});
+const eta = await page.evaluate(() => {
+  const badge = document.querySelector('.dsp-map-stop .dsp-eta');
+  return badge ? badge.textContent : '';
+});
+if (!/~?\d+ min/.test(eta)) fail('drive time badge', eta);
+else ok('Locate me shows drive-time badges without leaving Dispatch');
+
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-feed');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sam Lee 2 boxes/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="delivered"]').click();
+});
+await delay(80);
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+await page.waitForSelector('#dsp-map');
+const afterDone = await page.evaluate(() => [...document.querySelectorAll('.dsp-map-stop')].map(el => el.innerText).join('\n'));
+if (/Sam Lee 2 boxes/.test(afterDone)) fail('delivered stop stayed on the map', afterDone);
+else ok('Delivered stops leave the live map immediately');
+
+const leaked = await page.evaluate(() => {
+  const blob = JSON.stringify(localStorage) + JSON.stringify(window.__store.settings);
+  return {
+    trail: /gps trail|location history|breadcrumb/i.test(blob),
+    driver: /"driverFix"|locate me/i.test(blob),
+    storedFix: /52\.1332/.test(JSON.stringify(localStorage)),
+  };
+});
+if (leaked.trail || leaked.driver || leaked.storedFix) fail('GPS trail stored', JSON.stringify(leaked));
+else ok('live GPS stays out of localStorage and app_settings');
+
+await page.evaluate(() => {
+  const drop = [...document.querySelectorAll('.dsp-map-stop')].length;
+  return drop;
+});
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /52\.1200/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const btn = [...el.querySelectorAll('button')].find(b => /Save pin to Meet Spot/.test(b.textContent));
+  if (btn) btn.click();
+});
+await delay(80);
+const savedPin = await page.evaluate(() => window.__store.settings.filter(r => String(r.key).startsWith('dsp:meet:')).map(r => r.value).join('\n'));
+if (!/52\.12/.test(savedPin)) fail('save pin to meet spot', savedPin.slice(0, 200));
+else ok('1-tap Save pin writes the pasted coordinates onto a Meet Spot');
+
+await page.setViewport({ width: 390, height: 812, isMobile: true, hasTouch: true });
+await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
+const tabFit390 = await page.evaluate(() => {
+  const chips = [...document.querySelectorAll('#dsp-tabs .chip')];
+  return chips.map(el => ({ text: el.textContent.trim(), scroll: el.scrollWidth, client: el.clientWidth }));
+});
+if (tabFit390.some(c => c.scroll > c.client + 1) || tabFit390.map(c => c.text).join('|') !== 'Feed|Map|Customers|Meet Spots') fail('tabs at 390px', JSON.stringify(tabFit390));
+else ok('all 4 tabs stay uncut at 390px');
+
+if (errors.length) fail('page errors', errors.join(' | '));
+else ok('no page errors');
+
+await browser.close();
+server.kill();
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('all phase 3 ui checks passed');

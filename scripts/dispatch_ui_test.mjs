@@ -203,8 +203,10 @@ else ok('sort resumes after typing');
 
 await page.$eval('#dsp-text', el => { el.value = ''; });
 await post('circle me');
-const circleCard = await page.evaluateHandle(() => [...document.querySelectorAll('#dsp-feed article')].find(el => (el.querySelector('.dsp-text') || {}).textContent === 'circle me'));
-await circleCard.$('button[data-act="circle"]').then(btn => btn.click());
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
+  el.querySelector('button[data-act="circle"]').click();
+});
 await delay(50);
 const circled = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
@@ -274,21 +276,63 @@ const heights = await page.$$eval('.dsp-post, .dsp-actions button', els => els.m
 if (heights.some(h => h < 48)) fail('thumb targets', heights.join(','));
 else ok('thumb targets are at least 48px');
 
-await page.click('#dsp-night');
+const dispatchThemeGone = await page.evaluate(() => !document.getElementById('dsp-night'));
+if (!dispatchThemeGone) fail('theme toggle still in Dispatch header');
+else ok('Dispatch header no longer holds the theme toggle');
+await page.click('#homeBtn');
+await page.waitForSelector('#home-night');
+const themeBefore = await page.evaluate(() => {
+  const btn = document.getElementById('home-night');
+  const out = document.getElementById('out');
+  const foot = document.getElementById('home-foot');
+  const body = getComputedStyle(document.body);
+  const br = btn.getBoundingClientRect();
+  const or = out.getBoundingClientRect();
+  return {
+    label: btn.textContent.trim(),
+    aria: btn.getAttribute('aria-label'),
+    stored: localStorage.getItem('depot.night'),
+    night: document.body.classList.contains('night'),
+    bg: body.backgroundColor,
+    color: body.color,
+    opposite: Math.abs(br.top - or.top) < 8 && br.left < or.left,
+    foot: !!foot,
+  };
+});
+if (themeBefore.label !== 'Dark' || /[☀🌙]/.test(themeBefore.label) || themeBefore.aria !== 'Switch to dark mode' || themeBefore.night || !themeBefore.opposite) fail('light mode theme button', JSON.stringify(themeBefore));
+else ok('light mode shows a plain Dark button opposite Sign Out');
+await page.click('#home-night');
 const night = await page.evaluate(() => {
   const body = getComputedStyle(document.body);
-  const btn = getComputedStyle(document.querySelector('.dsp-post'));
+  const btn = document.getElementById('home-night');
   return {
     on: document.body.classList.contains('night'),
     bg: body.backgroundColor,
     color: body.color,
-    postBg: btn.backgroundColor,
-    postColor: btn.color,
+    label: btn.textContent.trim(),
+    aria: btn.getAttribute('aria-label'),
+    stored: localStorage.getItem('depot.night'),
   };
 });
-if (!night.on || night.bg !== 'rgb(0, 0, 0)' || night.color !== 'rgb(255, 255, 255)') fail('night mode contrast', JSON.stringify(night));
-else ok('night mode is high contrast');
-await page.click('#dsp-night');
+if (!night.on || night.bg !== 'rgb(18, 20, 23)' || night.color !== 'rgb(236, 239, 244)') fail('tapping Dark switches to the dark screen', JSON.stringify(night));
+else ok('tapping Dark switches to Charcoal Steel');
+if (night.label !== 'Light' || /[☀🌙]/.test(night.label) || night.aria !== 'Switch to light mode' || night.stored !== '1') fail('dark mode theme button', JSON.stringify(night));
+else ok('dark mode shows a plain Light button and keeps depot.night');
+await page.click('#home-night');
+const themeAfter = await page.evaluate(() => {
+  const body = getComputedStyle(document.body);
+  return {
+    label: document.getElementById('home-night').textContent.trim(),
+    stored: localStorage.getItem('depot.night'),
+    night: document.body.classList.contains('night'),
+    bg: body.backgroundColor,
+    color: body.color,
+  };
+});
+if (themeAfter.label !== 'Dark' || themeAfter.stored !== '0' || themeAfter.night || themeAfter.bg === 'rgb(18, 20, 23)') fail('tapping Light switches to the light screen', JSON.stringify(themeAfter));
+else ok('tapping Light switches to the light screen and keeps depot.night');
+await page.click('button[data-h="#/dispatch"]');
+await page.waitForSelector('#dsp-clock');
 
 await page.click('#homeBtn');
 await page.waitForSelector('button[data-h="#/access"]');
