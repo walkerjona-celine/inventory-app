@@ -1,4 +1,4 @@
-/* Browser checks for Sales close-out triggers, Pocket totals, and Undo. */
+/* Browser checks for Sales close-out triggers, Wallet totals, and Undo. */
 import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -214,28 +214,28 @@ async function closeWith(text, outcome) {
 }
 
 const paid = await closeWith('Plain Sam\n$40', 'Paid');
-if (paid.band !== 'done' || paid.badge !== 'Paid' || paid.outcome !== 'Paid' || paid.status !== 'done' || paid.sheet || !/Pocket\s*\$40\.00/.test(paid.pocket)) fail('Paid close-out', JSON.stringify(paid));
-else ok('▾ Paid marks the post Done, shows the Paid badge, and adds $40 to Pocket Cash');
+if (paid.band !== 'done' || paid.badge !== 'Paid' || paid.outcome !== 'Paid' || paid.status !== 'done' || paid.sheet || !/Wallet\s*\$40\.00/.test(paid.pocket)) fail('Paid close-out', JSON.stringify(paid));
+else ok('▾ Paid marks the post Done, shows the Paid badge, and adds $40 to Wallet Cash');
 
 const wire = await closeWith('Wire Sam\n$25 e-transfer', 'Paid e-transfer');
-if (wire.band !== 'done' || wire.badge !== 'Paid e-transfer' || wire.outcome !== 'Paid e-transfer' || !/E-tr\s*\$25\.00/.test(wire.pocket) || !/Pocket\s*\$40\.00/.test(wire.pocket)) fail('Paid e-transfer close-out', JSON.stringify(wire));
-else ok('▾ Paid e-transfer marks Done and adds $25 to Pocket E-tr');
+if (wire.band !== 'done' || wire.badge !== 'Paid e-transfer' || wire.outcome !== 'Paid e-transfer' || !/E-tr\s*\$25\.00/.test(wire.pocket) || !/Wallet\s*\$40\.00/.test(wire.pocket)) fail('Paid e-transfer close-out', JSON.stringify(wire));
+else ok('▾ Paid e-transfer marks Done and adds $25 to Wallet E-tr');
 
 const owes = await closeWith('Owes Sam\n$15 owes', 'Delivered / Owes');
-if (owes.badge !== 'Delivered / Owes' || owes.outcome !== 'Delivered / Owes' || !/Pocket\s*\$40\.00/.test(owes.pocket) || !/E-tr\s*\$25\.00/.test(owes.pocket)) fail('Delivered / Owes close-out', JSON.stringify(owes));
-else ok('▾ Delivered / Owes marks Done and leaves retail Pocket unchanged');
+if (owes.badge !== 'Delivered / Owes' || owes.outcome !== 'Delivered / Owes' || !/Wallet\s*\$40\.00/.test(owes.pocket) || !/E-tr\s*\$25\.00/.test(owes.pocket)) fail('Delivered / Owes close-out', JSON.stringify(owes));
+else ok('▾ Delivered / Owes marks Done and leaves retail Wallet unchanged');
 
 const account = await closeWith('Account Sam\n$12 on account', 'Delivered / On Account');
-if (account.badge !== 'Delivered / On Account' || account.outcome !== 'Delivered / On Account' || !/Pocket\s*\$40\.00/.test(account.pocket) || !/E-tr\s*\$25\.00/.test(account.pocket)) fail('Delivered / On Account close-out', JSON.stringify(account));
-else ok('▾ Delivered / On Account marks Done and leaves retail Pocket unchanged');
+if (account.badge !== 'Delivered / On Account' || account.outcome !== 'Delivered / On Account' || !/Wallet\s*\$40\.00/.test(account.pocket) || !/E-tr\s*\$25\.00/.test(account.pocket)) fail('Delivered / On Account close-out', JSON.stringify(account));
+else ok('▾ Delivered / On Account marks Done and leaves retail Wallet unchanged');
 
 const payment = await closeWith('Pay Sam\n$12 account payment', 'Received on Account');
-if (payment.badge !== 'Received on Account' || payment.outcome !== 'Received on Account' || !/Pocket\s*\$40\.00/.test(payment.pocket)) fail('Received on Account close-out', JSON.stringify(payment));
-else ok('▾ Received on Account marks Done and leaves retail Pocket unchanged');
+if (payment.badge !== 'Received on Account' || payment.outcome !== 'Received on Account' || !/Wallet\s*\$40\.00/.test(payment.pocket)) fail('Received on Account close-out', JSON.stringify(payment));
+else ok('▾ Received on Account marks Done and leaves retail Wallet unchanged');
 
 const trade = await closeWith('Trade Sam\n$9 trade', 'Exchanged');
-if (trade.badge !== 'Exchanged' || trade.outcome !== 'Exchanged' || !/Pocket\s*\$40\.00/.test(trade.pocket)) fail('Exchanged close-out', JSON.stringify(trade));
-else ok('▾ Exchanged marks Done and leaves retail Pocket unchanged');
+if (trade.badge !== 'Exchanged' || trade.outcome !== 'Exchanged' || !/Wallet\s*\$40\.00/.test(trade.pocket)) fail('Exchanged close-out', JSON.stringify(trade));
+else ok('▾ Exchanged marks Done and leaves retail Wallet unchanged');
 
 await post('Tap Sam\n$18');
 await page.evaluate(() => {
@@ -252,8 +252,8 @@ const oneTap = await page.evaluate(() => {
     pocket: ((document.getElementById('dsp-pocket') || {}).innerText || '').replace(/\s+/g, ' '),
   };
 });
-if (oneTap.outcome !== 'Paid' || oneTap.badge !== 'Paid' || !/Pocket\s*\$58\.00/.test(oneTap.pocket)) fail('1-tap Paid', JSON.stringify(oneTap));
-else ok('1-tap Paid closes the Open card as Paid and adds the amount to Pocket Cash');
+if (oneTap.outcome !== 'Paid' || oneTap.badge !== 'Paid' || !/Wallet\s*\$58\.00/.test(oneTap.pocket)) fail('1-tap Paid', JSON.stringify(oneTap));
+else ok('1-tap Paid closes the Open card as Paid and adds the amount to Wallet Cash');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Tap Sam\n$18');
   el.querySelector('button[data-act="reopen"]').click();
@@ -262,13 +262,13 @@ await delay(80);
 
 await post('Drop Sam\n$8');
 const delivered = await closeWith('Drop Sam\n$8', 'Delivered');
-if (delivered.badge !== 'Delivered' || delivered.outcome !== 'Delivered' || !/Pocket\s*\$40\.00/.test(delivered.pocket) || !/E-tr\s*\$25\.00/.test(delivered.pocket)) fail('Delivered close-out', JSON.stringify(delivered));
-else ok('▾ Delivered marks Done and leaves retail Pocket unchanged');
+if (delivered.badge !== 'Delivered' || delivered.outcome !== 'Delivered' || !/Wallet\s*\$40\.00/.test(delivered.pocket) || !/E-tr\s*\$25\.00/.test(delivered.pocket)) fail('Delivered close-out', JSON.stringify(delivered));
+else ok('▾ Delivered marks Done and leaves retail Wallet unchanged');
 
 await post('Memo Sam\n$22 cash');
 const donePick = await closeWith('Memo Sam\n$22 cash', 'Done');
-if (donePick.band !== 'done' || donePick.badge !== 'Done' || donePick.outcome !== 'Done' || donePick.status !== 'done' || donePick.undo !== true || !/Pocket\s*\$40\.00/.test(donePick.pocket) || !/E-tr\s*\$25\.00/.test(donePick.pocket)) fail('Done close-out', JSON.stringify(donePick));
-else ok('▾ Done marks the post Done, shows the Done badge, and leaves Pocket unchanged');
+if (donePick.band !== 'done' || donePick.badge !== 'Done' || donePick.outcome !== 'Done' || donePick.status !== 'done' || donePick.undo !== true || !/Wallet\s*\$40\.00/.test(donePick.pocket) || !/E-tr\s*\$25\.00/.test(donePick.pocket)) fail('Done close-out', JSON.stringify(donePick));
+else ok('▾ Done marks the post Done, shows the Done badge, and leaves Wallet unchanged');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Memo Sam\n$22 cash');
   el.querySelector('button[data-act="reopen"]').click();
@@ -285,8 +285,8 @@ const undoneDone = await page.evaluate(() => {
     pocket: ((document.getElementById('dsp-pocket') || {}).innerText || '').replace(/\s+/g, ' '),
   };
 });
-if (undoneDone.band !== 'active' || undoneDone.badge || undoneDone.outcome || undoneDone.status !== 'open' || !/Pocket\s*\$40\.00/.test(undoneDone.pocket) || !/E-tr\s*\$25\.00/.test(undoneDone.pocket)) fail('Undo Done close-out', JSON.stringify(undoneDone));
-else ok('Undo reverts Done back to Open and leaves Pocket unchanged');
+if (undoneDone.band !== 'active' || undoneDone.badge || undoneDone.outcome || undoneDone.status !== 'open' || !/Wallet\s*\$40\.00/.test(undoneDone.pocket) || !/E-tr\s*\$25\.00/.test(undoneDone.pocket)) fail('Undo Done close-out', JSON.stringify(undoneDone));
+else ok('Undo reverts Done back to Open and leaves Wallet unchanged');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
@@ -305,8 +305,8 @@ const undone = await page.evaluate(() => {
     pocket: ((document.getElementById('dsp-pocket') || {}).innerText || '').replace(/\s+/g, ' '),
   };
 });
-if (undone.band !== 'active' || undone.badge || undone.paid !== 'Paid' || undone.outcome || undone.status !== 'open' || !/Pocket\s*\$0\.00/.test(undone.pocket) || !/E-tr\s*\$25\.00/.test(undone.pocket)) fail('Undo Paid close-out', JSON.stringify(undone));
-else ok('Undo reverts Paid back to Open and removes it from Pocket');
+if (undone.band !== 'active' || undone.badge || undone.paid !== 'Paid' || undone.outcome || undone.status !== 'open' || !/Wallet\s*\$0\.00/.test(undone.pocket) || !/E-tr\s*\$25\.00/.test(undone.pocket)) fail('Undo Paid close-out', JSON.stringify(undone));
+else ok('Undo reverts Paid back to Open and removes it from Wallet');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Wire Sam\n$25 e-transfer');
@@ -314,8 +314,8 @@ await page.evaluate(() => {
 });
 await delay(80);
 const pocketZero = await page.$eval('#dsp-pocket', el => el.innerText.replace(/\s+/g, ' '));
-if (!/Pocket\s*\$0\.00/.test(pocketZero) || !/E-tr\s*\$0\.00/.test(pocketZero)) fail('Undo returns Pocket to $0', pocketZero);
-else ok('Undo of Paid e-transfer returns Pocket Cash and E-tr to $0');
+if (!/Wallet\s*\$0\.00/.test(pocketZero) || !/E-tr\s*\$0\.00/.test(pocketZero)) fail('Undo returns Wallet to $0', pocketZero);
+else ok('Undo of Paid e-transfer returns Wallet Cash and E-tr to $0');
 
 await page.evaluate(() => {
   document.body.classList.add('night');

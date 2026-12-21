@@ -477,23 +477,38 @@
     return bits.length ? `<div class="dsp-save-pin">${bits.join('')}</div>` : '';
   }
 
+  function walletMoney(n) {
+    const v = Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+    const sign = v < 0 ? '-' : '';
+    return sign + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function walletEntryRows(entries, kind) {
+    const rows = (entries || []).filter(row => row && row.kind === kind);
+    if (!rows.length) return '<p class="muted dsp-wallet-empty">None</p>';
+    return rows.map(row => `<div class="dsp-wallet-row"><span>${esc(row.label || 'Post')}</span><strong>${walletMoney(row.amount)}</strong></div>`).join('');
+  }
   function cashSheetHtml(tally, alertsMuted) {
-    const t = tally || { pocket: 0, etransfer: 0, cash: 0, expense: 0 };
-    const money = n => {
-      const v = Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-      const sign = v < 0 ? '-' : '';
-      return sign + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    };
+    const t = tally || { wallet: 0, pocket: 0, etransfer: 0, cash: 0, expense: 0, entries: [] };
+    const money = walletMoney;
+    const net = t.wallet != null ? t.wallet : t.pocket;
     return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
-      <div class="dsp-sheet" role="dialog" aria-label="Cash details">
-        ${sheetTop('Cash details')}
+      <div class="dsp-sheet" role="dialog" aria-label="Wallet details">
+        ${sheetTop('Wallet details')}
         <div class="dsp-cash-grid">
-          <div><span>Pocket</span><strong>${money(t.pocket)}</strong></div>
+          <div><span>Wallet</span><strong>${money(net)}</strong></div>
           <div><span>E-transfer</span><strong>${money(t.etransfer)}</strong></div>
           <div><span>Cash</span><strong>${money(t.cash)}</strong></div>
           <div><span>Expenses</span><strong>${money(t.expense)}</strong></div>
         </div>
         <p class="muted">Cash − expenses ${money(t.cash)} − ${money(t.expense)}</p>
+        <div class="dsp-wallet-list" id="dsp-wallet-list">
+          <h3>Cash</h3>
+          ${walletEntryRows(t.entries, 'cash')}
+          <h3>E-transfer</h3>
+          ${walletEntryRows(t.entries, 'etransfer')}
+          <h3>Expenses</h3>
+          ${walletEntryRows(t.entries, 'expense')}
+        </div>
         <button type="button" class="chip${alertsMuted ? '' : ' on'}" id="dsp-alerts-toggle">${alertsMuted ? 'Alerts: Muted' : 'Alerts: On'}</button>
         <button type="button" class="big alt" id="sheet-cancel">Close</button>
       </div>
