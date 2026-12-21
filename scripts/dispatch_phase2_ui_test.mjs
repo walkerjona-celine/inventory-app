@@ -43,11 +43,49 @@ await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-tabs');
 
 const tabs = await page.$$eval('#dsp-tabs .chip', els => els.map(el => el.textContent.trim()));
-if (tabs.join('|') !== 'Feed|Customers|Meet Spots|Import') fail('dispatch tabs', tabs.join('|'));
-else ok('Customers, Meet Spots, and Import sit inside Dispatch');
+if (tabs.join('|') !== 'Feed|Customers|Meet Spots') fail('dispatch tabs', tabs.join('|'));
+else ok('Feed, Customers, and Meet Spots are the Dispatch tabs');
+const tabFit = await page.evaluate(() => {
+  const chips = [...document.querySelectorAll('#dsp-tabs .chip')].map(el => {
+    const r = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return {
+      text: el.textContent.trim(),
+      top: Math.round(r.top),
+      height: Math.round(r.height),
+      width: Math.round(r.width),
+      scroll: el.scrollWidth,
+      client: el.clientWidth,
+      nowrap: style.whiteSpace,
+      font: style.fontSize,
+    };
+  });
+  const meet = chips.find(c => c.text === 'Meet Spots');
+  return {
+    chips,
+    wrap: chips.length ? Math.max(...chips.map(c => c.top)) - Math.min(...chips.map(c => c.top)) : 99,
+    meetFits: !!(meet && meet.scroll <= meet.client + 1 && meet.text === 'Meet Spots'),
+  };
+});
+if (tabFit.wrap > 4 || tabFit.chips.some(c => c.height < 52 || c.nowrap !== 'nowrap' || c.scroll > c.client + 1) || !tabFit.meetFits) fail('dispatch tabs fit at 375px', JSON.stringify(tabFit));
+else ok('Meet Spots stays on one line with roomy tabs at 375px');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
+const ioPlace = await page.evaluate(() => {
+  const dir = document.getElementById('dsp-customers');
+  const io = document.getElementById('dsp-cust-io');
+  const cards = [...document.querySelectorAll('.dsp-cust')];
+  const lastCard = cards[cards.length - 1];
+  const labels = io ? [...io.querySelectorAll('button')].map(b => b.textContent.trim()) : [];
+  const ioTop = io ? io.getBoundingClientRect().top : 0;
+  const afterCards = !lastCard || ioTop >= lastCard.getBoundingClientRect().bottom - 1;
+  const afterList = io && dir && dir.lastElementChild === io;
+  const chips = io ? [...io.querySelectorAll('button')].map(el => ({ text: el.textContent.trim(), scroll: el.scrollWidth, client: el.clientWidth, height: Math.round(el.getBoundingClientRect().height) })) : [];
+  return { labels, afterCards, afterList, chips, hasImportTab: !!document.querySelector('#dsp-tabs [data-tab="import"]') };
+});
+if (ioPlace.hasImportTab || ioPlace.labels.join('|') !== 'Import contacts|Export all .vcf|Export CSV' || !ioPlace.afterCards || !ioPlace.afterList || ioPlace.chips.some(c => c.scroll > c.client + 1 || c.height < 48)) fail('customers import and export sit at the bottom', JSON.stringify(ioPlace));
+else ok('Import and Export sit together at the bottom of Customers');
 await page.click('#dsp-cust-add');
 await page.waitForSelector('#sheet-name');
 await page.type('#sheet-name', 'Sam');
@@ -151,7 +189,21 @@ const branch = await page.evaluate(() => {
 if (!/Branch needed/.test(branch)) fail('branchless chain hint', branch);
 else ok('bare Tim Hortons asks for a branch');
 
-await page.$eval('#dsp-tabs [data-tab="import"]', el => el.click());
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-import');
+await page.click('#dsp-cust-import');
+await page.waitForSelector('#dsp-import-file');
+const importNav = await page.evaluate(() => ({
+  back: (document.getElementById('dsp-import-back') || {}).textContent || '',
+  customersOn: !!(document.querySelector('#dsp-tabs [data-tab="customers"].on')),
+  importTab: !!document.querySelector('#dsp-tabs [data-tab="import"]'),
+}));
+if (!/Back to Customers/.test(importNav.back) || !importNav.customersOn || importNav.importTab) fail('import opens from Customers', JSON.stringify(importNav));
+else ok('Import opens the preview view with Back to Customers');
+await page.click('#dsp-import-back');
+await page.waitForSelector('#dsp-cust-import');
+ok('Back to Customers returns from Import');
+await page.click('#dsp-cust-import');
 await page.waitForSelector('#dsp-import-file');
 const vcfPath = path.join(ROOT, 'scripts', '_phase2_import.vcf');
 fs.writeFileSync(vcfPath, 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Sam\r\nTEL;TYPE=CELL:306-555-0199\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:Riley Cho\r\nTEL:3065552222\r\nEND:VCARD\r\n');
@@ -168,27 +220,58 @@ if (names.filter(n => n === 'Sam').length !== 1 || !names.includes('Riley Cho'))
 else ok('import merges Sam and creates Riley Cho');
 fs.unlinkSync(vcfPath);
 
+const customersLight = await page.evaluate(() => ({
+  label: (document.getElementById('dsp-night') || {}).textContent.trim(),
+  night: document.body.classList.contains('night'),
+}));
+if (customersLight.label !== 'Dark' || customersLight.night) fail('customers light mode shows Dark', JSON.stringify(customersLight));
+else ok('customers light mode shows a plain Dark button');
 await page.click('#dsp-night');
 const night = await page.evaluate(() => {
   const sheetish = getComputedStyle(document.querySelector('.dsp-cust') || document.body);
+  const btn = document.getElementById('dsp-night');
   return {
     on: document.body.classList.contains('night'),
     bg: getComputedStyle(document.body).backgroundColor,
     color: getComputedStyle(document.body).color,
     cardBg: sheetish.backgroundColor,
     cardColor: sheetish.color,
+    label: btn ? btn.textContent.trim() : '',
+    stored: localStorage.getItem('depot.night'),
   };
 });
-if (!night.on || night.bg !== 'rgb(0, 0, 0)' || night.color !== 'rgb(255, 255, 255)') fail('night mode on customers', JSON.stringify(night));
-else ok('night mode stays high contrast on customer cards');
+if (!night.on || night.bg !== 'rgb(0, 0, 0)' || night.color !== 'rgb(255, 255, 255)') fail('tapping Dark on customers switches to the dark screen', JSON.stringify(night));
+else ok('tapping Dark on customers switches to the dark screen');
+if (night.label !== 'Light' || night.stored !== '1') fail('customers dark theme button', JSON.stringify(night));
+else ok('dark mode on customers shows a plain Light button');
+await page.click('#dsp-night');
+const customersBack = await page.evaluate(() => ({
+  label: (document.getElementById('dsp-night') || {}).textContent.trim(),
+  night: document.body.classList.contains('night'),
+  bg: getComputedStyle(document.body).backgroundColor,
+  stored: localStorage.getItem('depot.night'),
+}));
+if (customersBack.label !== 'Dark' || customersBack.night || customersBack.bg === 'rgb(0, 0, 0)' || customersBack.stored !== '0') fail('tapping Light on customers switches to the light screen', JSON.stringify(customersBack));
+else ok('tapping Light on customers switches to the light screen');
 
 const cssMark = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--depot-css').trim());
 if (cssMark !== '1') fail('stylesheet marker', cssMark);
 else ok('style.css marker is present');
 
-const heights = await page.$$eval('#dsp-tabs .chip, .dsp-cust .chip, .big', els => els.map(el => el.getBoundingClientRect().height));
+const heights = await page.$$eval('#dsp-tabs .chip, .dsp-cust .chip, .dsp-cust-io .chip, .big', els => els.map(el => el.getBoundingClientRect().height));
 if (heights.some(h => h && h < 48)) fail('thumb targets', heights.join(','));
 else ok('directory controls stay thumb sized');
+
+await page.setViewport({ width: 390, height: 812, isMobile: true, hasTouch: true });
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-tabs');
+const tabFit390 = await page.evaluate(() => {
+  const meet = [...document.querySelectorAll('#dsp-tabs .chip')].find(el => el.textContent.trim() === 'Meet Spots');
+  if (!meet) return null;
+  return { scroll: meet.scrollWidth, client: meet.clientWidth, text: meet.textContent.trim(), height: Math.round(meet.getBoundingClientRect().height) };
+});
+if (!tabFit390 || tabFit390.scroll > tabFit390.client + 1 || tabFit390.height < 52) fail('Meet Spots fits at 390px', JSON.stringify(tabFit390));
+else ok('Meet Spots stays on one line at 390px');
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');

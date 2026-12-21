@@ -4,9 +4,10 @@
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
 
   function tabsHtml(tab) {
-    const items = [['feed', 'Feed'], ['customers', 'Customers'], ['meets', 'Meet Spots'], ['import', 'Import']];
+    const items = [['feed', 'Feed'], ['customers', 'Customers'], ['meets', 'Meet Spots']];
+    const active = tab === 'import' ? 'customers' : tab;
     return `<div class="dsp-tabs" id="dsp-tabs">${items.map(([id, label]) =>
-      `<button type="button" class="chip${tab === id ? ' on' : ''}" data-tab="${id}">${label}</button>`
+      `<button type="button" class="chip${active === id ? ' on' : ''}" data-tab="${id}">${label}</button>`
     ).join('')}</div>`;
   }
 
@@ -50,12 +51,13 @@
       <label for="dsp-cust-q">Search customers</label>
       <input type="text" id="dsp-cust-q" value="${esc(state.custQuery || '')}" placeholder="Name, phone, alias, address" autocomplete="off">
       <button type="button" class="big" id="dsp-cust-add">Add customer</button>
-      <div class="dsp-dir-actions">
+      <p class="muted">${rows.length} customer${rows.length === 1 ? '' : 's'}</p>
+      ${rows.length ? rows.map(c => customerCardHtml(c, state.meets)).join('') : '<p class="card">No customers match that search.</p>'}
+      <div class="dsp-dir-actions dsp-cust-io" id="dsp-cust-io">
+        <button type="button" class="chip" id="dsp-cust-import">Import contacts</button>
         <button type="button" class="chip" id="dsp-cust-vcf-all">Export all .vcf</button>
         <button type="button" class="chip" id="dsp-cust-csv-all">Export CSV</button>
       </div>
-      <p class="muted">${rows.length} customer${rows.length === 1 ? '' : 's'}</p>
-      ${rows.length ? rows.map(c => customerCardHtml(c, state.meets)).join('') : '<p class="card">No customers match that search.</p>'}
     </div>`;
   }
 
@@ -105,6 +107,7 @@
       </article>`;
     }).join('');
     return `<div class="dsp-dir" id="dsp-import">
+      <button type="button" class="big alt" id="dsp-import-back">← Back to Customers</button>
       <p class="dsp-hint">Import a .vcf or .csv from the phone. Duplicates are previewed so you can merge or skip.</p>
       <label for="dsp-import-file">Choose file</label>
       <input type="file" id="dsp-import-file" accept=".vcf,.csv,text/vcard,text/x-vcard,text/csv">
