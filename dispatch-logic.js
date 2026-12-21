@@ -398,11 +398,30 @@
       done_via: '',
       claimed_by: '',
       claimed_by_id: '',
+      kind: '',
+      is_note: false,
     };
+  }
+  function isNote(post) {
+    return !!(post && (post.is_note || post.kind === 'note'));
   }
   function applyText(post, todayIso) {
     const p = Object.assign(blankPost(''), post, { text: String((post && post.text) || '') });
+    p.is_note = isNote(p);
+    if (p.is_note) p.kind = 'note';
     if (!p.first_manual) p.first_time = looksFirstTime(p.text);
+    if (p.is_note) {
+      if (p.schedule_manual && p.scheduled_for && p.scheduled_for > todayIso) {
+        p.status = 'scheduled';
+        return p;
+      }
+      if (p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso) return p;
+      if (p.status !== 'scheduled') p.status = p.status === 'done' ? 'open' : (p.status || 'open');
+      if (p.status === 'done') p.status = 'open';
+      p.completed_at = '';
+      p.done_via = '';
+      return p;
+    }
     if (p.done_via === 'tap' || p.done_via === 'reopened') return p;
     const sched = p.schedule_manual
       ? (p.scheduled_for && p.scheduled_for > todayIso ? p.scheduled_for : '')
@@ -496,6 +515,7 @@
 
   function bandOf(post) {
     if (!post) return 'active';
+    if (isNote(post) && post.status !== 'scheduled') return 'active';
     if (post.status === 'done') return 'done';
     if (post.status === 'scheduled') return 'scheduled';
     if (post.status === 'circle') return 'circle';
@@ -571,6 +591,7 @@
     const zone = timeZone || 'America/Regina';
     let cash = 0, etransfer = 0, expense = 0;
     (posts || []).forEach(p => {
+      if (isNote(p)) return;
       const day = zoneParts(p.created_at || 0, zone).iso;
       if (day !== todayIso) return;
       const future = p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso;
@@ -648,7 +669,7 @@
     SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS,
     pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, clockShort, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
-    blankPost, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
+    blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     parseMoney, pocketToday, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
   };

@@ -41,6 +41,18 @@ await page.evaluateOnNewDocument(() => {
   navigator.geolocation.getCurrentPosition = (ok) => ok({ coords: point });
   navigator.geolocation.watchPosition = (ok) => { ok({ coords: point }); return 1; };
   navigator.geolocation.clearWatch = () => {};
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (url, opts) => {
+    const href = String(url || '');
+    if (/photon\.komoot\.io|nominatim\.openstreetmap\.org/.test(href) && /Buffet(%20|\+| )World/i.test(decodeURIComponent(href))) {
+      const photon = /photon\.komoot\.io/.test(href);
+      const body = photon
+        ? { features: [{ properties: { name: 'Buffet World', housenumber: '1601', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan' }, geometry: { coordinates: [-106.7085, 52.1311] } }] }
+        : [{ name: 'Buffet World', display_name: 'Buffet World, 1601, 22nd Street West, Saskatoon, Saskatchewan, Canada', lat: '52.1311', lon: '-106.7085', address: { house_number: '1601', road: '22nd Street West', city: 'Saskatoon', state: 'Saskatchewan' } }];
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return realFetch(url, opts);
+  };
 });
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
@@ -117,6 +129,7 @@ async function post(text) {
   await delay(80);
 }
 await post('Sam Lee 2 boxes');
+await post('Sam Lee at Cheese Toast');
 await post('Riley at Saskatoon Inn');
 await post('Drop 52.1200, -106.6500 call 306-555-0101');
 await post('Maya 1 box');
@@ -169,6 +182,12 @@ const mapOpen = await page.evaluate(() => {
 });
 if (!mapOpen.sam || !mapOpen.mayaNeed || !mapOpen.addPin || !mapOpen.multi || !/Live ETAs: Off/.test(mapOpen.locate)) fail('live map open stops', JSON.stringify(mapOpen));
 else ok('Map lists only open stops and flags missing pins');
+const cheesePin = await page.evaluate(() => {
+  const stop = DspMap.resolveStop({ text: 'Sam Lee at Cheese Toast', status: 'open' }, window._dspHandle.getState().customers, window._dspHandle.getState().meets);
+  return { lat: stop.lat, lng: stop.lng, address: stop.address, meet: stop.meet && stop.meet.name };
+});
+if (cheesePin.lat !== 52.129867 || cheesePin.lng !== -106.708511 || !/Cheesetoast/.test(cheesePin.meet || '')) fail('cheese toast pin', JSON.stringify(cheesePin));
+else ok('Map pin prefers Cheese Toast over the customer home address');
 
 await page.click('#dsp-live-eta');
 await page.waitForSelector('.dsp-map-stop .dsp-eta', { timeout: 8000 }).catch(() => {});
@@ -223,6 +242,61 @@ await delay(80);
 const savedPin = await page.evaluate(() => window.__store.settings.filter(r => String(r.key).startsWith('dsp:meet:')).map(r => r.value).join('\n'));
 if (!/52\.12/.test(savedPin)) fail('save pin to meet spot', savedPin.slice(0, 200));
 else ok('1-tap Save pin writes the pasted coordinates onto a Meet Spot');
+
+await page.$eval('#dsp-tabs [data-tab="meets"]', el => el.click());
+await page.waitForSelector('#dsp-meet-add');
+await page.click('#dsp-meet-add');
+await page.waitForSelector('#sheet-meet-name');
+const searchUi = await page.evaluate(() => ({
+  label: [...document.querySelectorAll('#dsp-sheet label')].some(el => el.textContent.trim() === 'Find place online'),
+  placeholder: (document.querySelector('#dsp-sheet .dsp-place-q') || {}).placeholder || '',
+  search: [...document.querySelectorAll('#dsp-sheet .dsp-place-go')].some(el => el.textContent.trim() === 'Search'),
+  paste: !!document.getElementById('sheet-meet-pin'),
+  here: !!document.getElementById('sheet-meet-here'),
+}));
+if (!searchUi.label || !/Buffet World/.test(searchUi.placeholder) || !searchUi.search || !searchUi.paste || !searchUi.here) fail('meet place search chrome', JSON.stringify(searchUi));
+else ok('Meet Spot form has Find place online beside Paste pin and Use current location');
+await page.type('#dsp-sheet .dsp-place-q', 'Buffet World');
+await page.click('#dsp-sheet .dsp-place-go');
+await page.waitForSelector('#dsp-sheet .dsp-place-hit');
+await page.click('#dsp-sheet .dsp-place-hit');
+const filled = await page.evaluate(() => ({
+  name: (document.getElementById('sheet-meet-name') || {}).value || '',
+  address: (document.getElementById('sheet-meet-address') || {}).value || '',
+  lat: (document.getElementById('sheet-meet-lat') || {}).value || '',
+  lng: (document.getElementById('sheet-meet-lng') || {}).value || '',
+  pin: (document.getElementById('sheet-meet-pin') || {}).value || '',
+  exact: !!(document.querySelector('#sheet-pin-kind [data-pin="exact"].on')),
+}));
+if (filled.name !== 'Buffet World' || !/22nd St W/.test(filled.address) || !/Saskatoon, SK/.test(filled.address) || filled.lat !== '52.1311' || filled.lng !== '-106.7085' || !/52\.1311/.test(filled.pin) || !filled.exact) fail('place search fill', JSON.stringify(filled));
+else ok('searching Buffet World and tapping a result fills Name, Address, and lat/lng in one tap');
+const meetHitsLeft = await page.$$('#dsp-sheet .dsp-place-hit');
+if (meetHitsLeft.length) fail('meet search results stayed open', String(meetHitsLeft.length));
+else ok('tapping a Meet Spot search result clears the result list');
+await page.click('#sheet-cancel');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-address');
+const custSearch = await page.$('.dsp-addr-row .dsp-place-q');
+if (!custSearch) fail('customer address place search missing');
+else ok('Customer Address rows include Find place online');
+await page.type('.dsp-addr-row .dsp-place-q', 'Buffet World');
+await page.click('.dsp-addr-row .dsp-place-go');
+await page.waitForSelector('.dsp-addr-row .dsp-place-hit');
+await page.click('.dsp-addr-row .dsp-place-hit');
+const custFilled = await page.evaluate(() => ({
+  address: (document.getElementById('sheet-address') || {}).value || '',
+  pin: (document.getElementById('sheet-pin') || {}).value || '',
+}));
+if (!/22nd St W/.test(custFilled.address) || !/52\.1311/.test(custFilled.pin) || !/-106\.7085/.test(custFilled.pin)) fail('customer place search fill', JSON.stringify(custFilled));
+else ok('Customer Address lookup fills the street address and pin');
+const custHitsLeft = await page.$$('.dsp-addr-row .dsp-place-hit');
+if (custHitsLeft.length) fail('customer search results stayed open', String(custHitsLeft.length));
+else ok('tapping a Customer Address search result clears the result list');
+await page.click('#sheet-cancel');
 
 await page.setViewport({ width: 390, height: 812, isMobile: true, hasTouch: true });
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
