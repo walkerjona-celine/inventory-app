@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3a5f">
+<title>Depot</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header id="top"><button id="homeBtn" class="link" hidden>&larr; Home</button><span id="title">Depot</span><span id="who"></span></header>
+<main id="app"><p class="muted">Loading&hellip;</p></main>
+<div id="toast" hidden></div>
+<script>
+window.APP_CONFIG = {
+  url: 'https://example.invalid',
+  key: 'test',
+  people: [
+    { name: 'Lee', email: 'lee@inventory.local' },
+    { name: 'Habeeb', email: 'habeeb@inventory.local' }
+  ],
+  categoryCosts: {}
+};
+window.__store = {
+  settings: [],
+  session: { user: { id: 'u-lee', email: 'lee@inventory.local', user_metadata: {} } }
+};
+function __idFor(email) {
+  if (email === 'lee@inventory.local') return 'u-lee';
+  if (email === 'habeeb@inventory.local') return 'u-habeeb';
+  return 'u-' + String(email || '').split('@')[0];
+}
+window.supabase = {
+  createClient() {
+    return {
+      auth: {
+        async getSession() { return { data: { session: window.__store.session } }; },
+        onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
+        async signOut() { window.__store.session = null; return { error: null }; },
+        async signInWithPassword({ email, password }) {
+          if (!password) return { error: { message: 'no' } };
+          window.__store.session = { user: { id: __idFor(email), email, user_metadata: {} } };
+          return { error: null };
+        },
+        async updateUser() { return { error: null }; }
+      },
+      from(table) {
+        const st = { table, filters: [], like: null, op: 'select', payload: null };
+        const b = {
+          select() { return b; },
+          eq(col, val) { st.filters.push([col, val]); return b; },
+          like(col, pat) { st.like = [col, pat]; return b; },
+          not() { return b; },
+          order() { return b; },
+          limit() { return b; },
+          range() { return b; },
+          gte() { return b; },
+          upsert(row) { st.op = 'upsert'; st.payload = row; return b; },
+          insert(row) { st.op = 'insert'; st.payload = row; return b; },
+          update(row) { st.op = 'update'; st.payload = row; return b; },
+          delete() { st.op = 'delete'; return b; },
+          then(resolve, reject) { return Promise.resolve(run(st)).then(resolve, reject); }
+        };
+        return b;
+      }
+    };
+  }
+};
+function run(st) {
+  if (st.table === 'people') {
+    return { data: [
+      { user_id: 'u-lee', display_name: 'Lee' },
+      { user_id: 'u-habeeb', display_name: 'Habeeb' }
+    ], error: null };
+  }
+  if (st.table !== 'app_settings') return { data: [], error: null };
+  const rows = window.__store.settings;
+  if (st.op === 'upsert') {
+    const row = st.payload;
+    const i = rows.findIndex(r => r.key === row.key);
+    if (i >= 0) rows[i] = Object.assign({}, rows[i], row);
+    else rows.push(Object.assign({}, row));
+    return { data: row, error: null };
+  }
+  if (st.op === 'delete') {
+    const key = (st.filters.find(f => f[0] === 'key') || [])[1];
+    window.__store.settings = rows.filter(r => r.key !== key);
+    return { data: null, error: null };
+  }
+  let out = rows.slice();
+  if (st.like) {
+    const pat = String(st.like[1] || '');
+    const prefix = pat.endsWith('%') ? pat.slice(0, -1) : pat;
+    out = out.filter(r => String(r.key || '').startsWith(prefix));
+  }
+  st.filters.forEach(([col, val]) => { out = out.filter(r => r[col] === val); });
+  return { data: out, error: null };
+}
+</script>
+<script src="../app.js"></script>
+<script src="../accounts.js"></script>
+<script src="../boxtiers.js"></script>
+<script src="../dispatch-logic.js"></script>
+<script src="../dispatch.js"></script>
+</body>
+</html>
