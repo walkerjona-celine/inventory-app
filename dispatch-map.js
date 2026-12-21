@@ -489,7 +489,7 @@
     return C.coerceMeet(m);
   }
 
-  const GEOCODE_VERSION = 'v20261221v';
+  const GEOCODE_VERSION = 'v20261221w';
   const GEOCODE_STORE = 'depot.dsp.geocode';
   const SASKATOON_NEAR_KM = 25;
   const memoryGeocode = { version: GEOCODE_VERSION, entries: {} };

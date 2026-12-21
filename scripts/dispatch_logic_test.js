@@ -199,6 +199,70 @@ const undonePocket = L.pocketToday([
   { text: 'Sam\n$40', status: 'open', outcome: '', created_at: '2026-12-21T18:00:00Z' },
 ], TODAY);
 eq('undo removes Paid cash from Pocket', undonePocket.cash, 0);
+
+// Wallet parsing: comma amounts, line-1 headers, equations, deductions, unit rates, partial pays, splits, and day filter.
+eq('walletToday aliases pocketToday cash', L.walletToday(pocketPosts, TODAY).cash, 200);
+eq('comma amount stays whole', L.amountsIn('$1,460.00')[0], 1460);
+eq('comma thousands stay whole', L.amountsIn('$7,500')[0], 7500);
+eq('comma cents stay whole', L.amountsIn('$12,345.50')[0], 12345.5);
+eq('plain dollar still parses', L.amountsIn('$80')[0], 80);
+eq('plain thousands still parse', L.amountsIn('$1500')[0], 1500);
+eq('plain cents still parse', L.amountsIn('$40.50')[0], 40.5);
+eq('line 1 price reminder is ignored', L.saleAmount('Customer A $30\n$80'), 80);
+eq('equation with comma result', L.saleAmount('$1500 - $40 = $1,460.00'), 1460);
+eq('equation with bare result', L.saleAmount('$1500 - $40 = 1460'), 1460);
+eq('equation with bare operands', L.saleAmount('1500 - 40 = $1,460'), 1460);
+eq('subtraction without equals', L.saleAmount('$1500 - $40'), 1460);
+eq('minus wording subtracts', L.saleAmount('$1500 minus $40'), 1460);
+eq('commission plus equation uses net once', L.saleAmount("Customer A\nRep A's $40 commission\n$1500 - $40 = $1,460.00"), 1460);
+eq('gross plus commission subtracts once', L.saleAmount("Customer B\n$1500\nRep A's $40 commission"), 1460);
+eq('already-net line is not reduced again', L.saleAmount("Customer B\n$1500\n$40 commission\n$1460"), 1460);
+eq('total line wins over commission', L.saleAmount('Customer B\n$1500\ncommission $40\ntotal $1,460.00'), 1460);
+eq('leading minus is a deduction', L.saleAmount('Customer A\n$80\n-$40'), 40);
+eq('spaced leading minus is a deduction', L.saleAmount('Customer A\n$80\n- $40'), 40);
+eq('unit rate is ignored when total exists', L.saleAmount('Customer A\n2 item @ $40\n$80'), 80);
+eq('at-rate without space is ignored', L.saleAmount('Customer A\n2 item @$30\n$80'), 80);
+eq('each rate is ignored', L.saleAmount('Customer A\n$30 each\n$80'), 80);
+eq('ea rate is ignored', L.saleAmount('Customer A\n$30 ea\n$80'), 80);
+eq('per-carton rate is ignored', L.saleAmount('Customer A\n$30 per carton\n$80'), 80);
+eq('slash-box rate is ignored', L.saleAmount('Customer B\n$750/box\n$1,500'), 1500);
+eq('paid and owes counts paid only', L.saleAmount('Customer A\nPaid $100, Owes $50'), 100);
+eq('order paid owes counts paid only', L.saleAmount('Customer A\n$150\nPaid $100\nOwes $50'), 100);
+eq('owes from before does not hide paid', L.saleAmount('Customer A\nOwes from before\nPaid $100'), 100);
+eq('standalone gas is an expense', L.parseMoney('Gas $40').expense, 40);
+eq('standalone gas is not a sale', L.saleAmount('Gas $40'), 0);
+eq('comma cash label parses', L.parseMoney('Customer A\n$1,460.00 cash').cash, 1460);
+eq('split labeled cash', L.parseMoney('Customer A\n$100 cash\n$50 e-transfer').cash, 100);
+eq('split labeled e-transfer', L.parseMoney('Customer A\n$100 cash\n$50 e-transfer').etransfer, 50);
+const walletPaid = (text, extra) => L.walletToday([Object.assign({
+  text: text, status: 'done', outcome: 'Paid', created_at: '2026-12-21T18:00:00Z',
+}, extra || {})], TODAY);
+eq('wallet line 1 plus body', walletPaid('Customer A $30\n$80').cash, 80);
+eq('wallet equation net', walletPaid('Customer A\n$1500 - $40 = $1,460.00').cash, 1460);
+eq('wallet commission and equation', walletPaid("Customer A\nRep A's $40 commission\n$1500 - $40 = $1,460.00").cash, 1460);
+eq('wallet gross and commission', walletPaid("Customer B\n$1500\nRep A's $40 commission").cash, 1460);
+eq('wallet comma thousands', walletPaid('Customer A\n$7,500').cash, 7500);
+eq('wallet unit rate plus total', walletPaid('Customer A\n2 item @ $40\n$80').cash, 80);
+eq('wallet paid owes clause', walletPaid('Customer A\nPaid $100, Owes $50').cash, 100);
+eq('wallet paid owes lines', walletPaid('Customer A\n$150\nPaid $100\nOwes $50').cash, 100);
+const splitWallet = L.walletToday([{
+  text: 'Customer A\n$100 cash\n$50 e-transfer', status: 'done', outcome: 'Paid', created_at: '2026-12-21T18:00:00Z',
+}], TODAY);
+eq('split post cash bucket', splitWallet.cash, 100);
+eq('split post e-transfer bucket', splitWallet.etransfer, 50);
+const gasWallet = L.walletToday([{ text: 'Gas $40', status: 'open', created_at: '2026-12-21T18:10:00Z' }], TODAY);
+eq('standalone gas counts as wallet expense', gasWallet.expense, 40);
+const lateWallet = L.walletToday([{
+  text: 'Customer A\n$80', status: 'done', outcome: 'Paid',
+  created_at: '2026-12-20T23:10:00Z', completed_at: '2026-12-21T08:15:00Z',
+}], TODAY);
+eq('created yesterday and completed today counts', lateWallet.cash, 80);
+eq('wallet details keep line-1 label', lateWallet.entries[0].label, 'Customer A');
+eq('wallet details keep parsed amount', lateWallet.entries[0].amount, 80);
+eq('received on account stays out of wallet', L.walletToday([{
+  text: 'Customer A\n$12 cash', status: 'done', outcome: 'Received on Account', created_at: '2026-12-21T18:00:00Z',
+}], TODAY).cash, 0);
+
 ok('note posts are detected', L.isNote({ kind: 'note', text: 'memo' }) && L.isNote({ is_note: true, text: 'memo' }));
 eq('note text with delivered stays a note', L.applyText({ text: 'Delivered sample', kind: 'note', is_note: true }, TODAY).status, 'open');
 
