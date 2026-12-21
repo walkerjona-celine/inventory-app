@@ -51,12 +51,10 @@ ok('pay on delivery stays open', !L.looksCompleted('Order for Sam, pay on delive
 ok('deliver to stays open', !L.looksCompleted('Deliver to Sam, 2 boxes'));
 ok('shorthand order stays open', !L.looksCompleted('sam 2 r maybe later idk'));
 
-// First-time, rush, time commitment.
+// First-time and time commitment. There is no separate rush flag.
 ok('new customer detected', L.looksFirstTime('new customer Sam, 2 boxes'));
 ok('first-time detected', L.looksFirstTime('first-time order'));
 ok('plain order is not new', !L.looksFirstTime('Sam 2 boxes'));
-ok('rush word', L.looksRush('rush for Sam'));
-ok('asap word', L.looksRush('asap'));
 
 const afternoon = { iso: TODAY, hour: 14, minute: 0, second: 0, dow: 1, month: 12, day: 21, year: 2026 };
 const morning = { iso: TODAY, hour: 8, minute: 0, second: 0, dow: 1, month: 12, day: 21, year: 2026 };
@@ -67,34 +65,35 @@ eq('morning by 9 stays 9am', L.commitmentOf('by 9', morning).min, 9 * 60);
 eq('afternoon by 9 becomes 9pm', L.commitmentOf('by 9', afternoon).min, 21 * 60);
 ok('asap commitment', L.commitmentOf('asap please', afternoon).asap);
 
-const plain = { text: 'Sam 2 boxes', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T15:00:00Z' };
-const fresh = { text: 'new customer Maya', status: 'open', rush: false, first_time: true, created_at: '2026-12-21T15:10:00Z' };
-const rush = { text: 'Sam 2 boxes', status: 'open', rush: true, first_time: false, created_at: '2026-12-21T15:20:00Z' };
-const soon = { text: 'Sam by 3', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T15:00:00Z' };
-const later = { text: 'Sam by 6', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T15:00:00Z' };
+const plain = { text: 'Sam 2 boxes', status: 'open', first_time: false, created_at: '2026-12-21T15:00:00Z' };
+const fresh = { text: 'new customer Maya', status: 'open', first_time: true, created_at: '2026-12-21T15:10:00Z' };
+const leftoverRush = { text: 'Sam 2 boxes', status: 'open', rush: true, first_time: false, created_at: '2026-12-21T15:20:00Z' };
+const soon = { text: 'Sam by 3', status: 'open', first_time: false, created_at: '2026-12-21T15:00:00Z' };
+const later = { text: 'Sam by 6', status: 'open', first_time: false, created_at: '2026-12-21T15:00:00Z' };
 ok('new customer outranks a plain stop', L.priorityScore(fresh, afternoon) > L.priorityScore(plain, afternoon));
-ok('rush outranks a new customer', L.priorityScore(rush, afternoon) > L.priorityScore(fresh, afternoon));
+ok('a leftover rush flag does not change priority', L.priorityScore(leftoverRush, afternoon) === L.priorityScore(plain, afternoon));
 ok('sooner time outranks later time', L.priorityScore(soon, afternoon) > L.priorityScore(later, afternoon));
 ok('past due outranks a later stop', L.priorityScore({ text: 'Sam by 1pm', status: 'open' }, afternoon) > L.priorityScore(later, afternoon));
+ok('asap outranks a new customer', L.priorityScore({ text: 'asap Sam', status: 'open' }, afternoon) > L.priorityScore(fresh, afternoon));
 
 // Feed order: done, scheduled, no-answer, then open by priority.
 const feed = [
-  { id: 'open-plain', text: 'Sam 2 boxes', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T16:00:00Z' },
+  { id: 'open-plain', text: 'Sam 2 boxes', status: 'open', first_time: false, created_at: '2026-12-21T16:00:00Z' },
   { id: 'done', text: 'Delivered', status: 'done', completed_at: '2026-12-21T17:00:00Z', created_at: '2026-12-21T15:00:00Z' },
   { id: 'sched', text: 'Tuesday', status: 'scheduled', scheduled_for: '2026-12-22', created_at: '2026-12-21T15:30:00Z' },
   { id: 'circle', text: 'no answer', status: 'circle', circle_at: '2026-12-21T16:10:00Z', created_at: '2026-12-21T15:40:00Z' },
-  { id: 'open-new', text: 'new customer Maya', status: 'open', rush: false, first_time: true, created_at: '2026-12-21T16:05:00Z' },
-  { id: 'open-rush', text: 'rush Sam', status: 'open', rush: true, first_time: false, created_at: '2026-12-21T16:06:00Z' },
+  { id: 'open-new', text: 'new customer Maya', status: 'open', first_time: true, created_at: '2026-12-21T16:05:00Z' },
+  { id: 'open-soon', text: 'asap Sam', status: 'open', first_time: false, created_at: '2026-12-21T16:06:00Z' },
 ];
-eq('feed order', L.orderPosts(feed, afternoon).map(p => p.id).join(','), 'done,sched,circle,open-rush,open-new,open-plain');
+eq('feed order', L.orderPosts(feed, afternoon).map(p => p.id).join(','), 'done,sched,circle,open-soon,open-new,open-plain');
 
-// Pause keeps the on-screen order even after a rush flag changes, and appends a new post in its band.
-const frozen = ['done', 'sched', 'circle', 'open-plain', 'open-new', 'open-rush'];
-const afterRush = feed.map(p => p.id === 'open-plain' ? Object.assign({}, p, { rush: true }) : p);
-eq('frozen order holds', L.orderPosts(afterRush, afternoon, frozen).map(p => p.id).join(','), frozen.join(','));
-const withNew = afterRush.concat([{ id: 'fresh', text: 'pasted note', status: 'open', created_at: '2026-12-21T18:00:00Z' }]);
+// Pause keeps the on-screen order even after a first-time flag changes, and appends a new post in its band.
+const frozen = ['done', 'sched', 'circle', 'open-plain', 'open-new', 'open-soon'];
+const afterFirst = feed.map(p => p.id === 'open-plain' ? Object.assign({}, p, { first_time: true }) : p);
+eq('frozen order holds', L.orderPosts(afterFirst, afternoon, frozen).map(p => p.id).join(','), frozen.join(','));
+const withNew = afterFirst.concat([{ id: 'fresh', text: 'pasted note', status: 'open', created_at: '2026-12-21T18:00:00Z' }]);
 eq('new post appends while paused', L.orderPosts(withNew, afternoon, frozen).map(p => p.id).join(','), frozen.join(',') + ',fresh');
-eq('live sort after pause', L.orderPosts(afterRush, afternoon).map(p => p.id).join(','), 'done,sched,circle,open-plain,open-rush,open-new');
+eq('live sort after pause', L.orderPosts(afterFirst, afternoon).map(p => p.id).join(','), 'done,sched,circle,open-soon,open-plain,open-new');
 
 // Scheduled posts surface when the Regina date arrives, and stay parked the day before.
 const parked = { id: 'p', text: 'Tuesday', status: 'scheduled', scheduled_for: '2026-12-22', schedule_manual: false };
@@ -111,7 +110,8 @@ eq('tomorrow order parks', L.applyText({ text: '2 boxes for Sam tomorrow' }, TOD
 eq('delivered post completes', L.applyText({ text: 'Delivered Sam $40 cash' }, TODAY).status, 'done');
 eq('future completion word parks', L.applyText({ text: 'will be delivered Tuesday' }, TODAY).status, 'scheduled');
 eq('new customer flag from text', L.applyText({ text: 'new customer Sam' }, TODAY).first_time, true);
-eq('manual rush off stays off', L.applyText({ text: 'rush Sam', rush: false, rush_manual: true }, TODAY).rush, false);
+ok('blank post has no rush flag', !('rush' in L.blankPost('paste')) && !('rush_manual' in L.blankPost('paste')));
+ok('rush wording does not create a rush flag', !L.applyText({ text: 'rush Sam' }, TODAY).rush);
 
 // Circle back timestamps and resume.
 const circled = L.setStatus({ text: 'Sam', status: 'open', circle_count: 0 }, 'circle', '2026-12-21T21:42:00Z');

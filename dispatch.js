@@ -1,7 +1,9 @@
-/* Dispatch feed and section access (phase 1).
-   Posts and roles live in app_settings (key dsp:<id> and access:role:<email>), the same
+/* Dispatch feed, customer cards, meet spots, and section access.
+   Posts, customers, meet spots, and roles live in app_settings
+   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, access:role:<email>), the same
    store Accounts already uses, so this works on the current Supabase project with no new table.
-   Nothing here writes a base location, a GPS point, or a trail of stops. */
+   Customer addresses are delivery addresses. Meet pins are saved spots.
+   Nothing here writes a base location, a GPS trail, or a history of stops. */
 
 const DSP_MISS = e => /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
 function dspEsc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -207,8 +209,6 @@ function dspCoerce(p) {
   b.id = String(p.id || '');
   b.text = String(p.text || '');
   b.status = ['open', 'progress', 'circle', 'done', 'scheduled'].indexOf(p.status) >= 0 ? p.status : 'open';
-  b.rush = !!p.rush;
-  b.rush_manual = !!p.rush_manual;
   b.first_time = !!p.first_time;
   b.first_manual = !!p.first_manual;
   b.schedule_manual = !!p.schedule_manual;
@@ -225,16 +225,48 @@ function dspCoerce(p) {
   return b;
 }
 async function dspLoad() {
-  const rows = await q(sb.from('app_settings').select('key,value').like('key', 'dsp:%').limit(1000));
+  const rows = await q(sb.from('app_settings').select('key,value').like('key', 'dsp:%').limit(5000));
   const posts = [];
   (rows || []).forEach(r => {
-    if (!String(r.key || '').startsWith('dsp:')) return;
+    if (!DspContacts.isPostKey(r.key)) return;
     let v; try { v = JSON.parse(r.value); } catch (e) { return; }
     const post = dspCoerce(v);
     if (!post.id) post.id = String(r.key).slice(4);
     posts.push(post);
   });
   return posts;
+}
+async function dspLoadPrefixed(prefix, coerce) {
+  const rows = await q(sb.from('app_settings').select('key,value').like('key', prefix + '%').limit(5000));
+  const out = [];
+  (rows || []).forEach(r => {
+    if (!String(r.key || '').startsWith(prefix)) return;
+    let v; try { v = JSON.parse(r.value); } catch (e) { return; }
+    const item = coerce(v);
+    if (!item.id) item.id = String(r.key).slice(prefix.length);
+    out.push(item);
+  });
+  return out;
+}
+async function dspLoadCustomers() { return dspLoadPrefixed('dsp:cust:', DspContacts.coerceCustomer); }
+async function dspLoadMeets() { return dspLoadPrefixed('dsp:meet:', DspContacts.coerceMeet); }
+async function dspSaveCustomer(card) {
+  const rec = DspContacts.coerceCustomer(card);
+  rec.updated_at = rec.updated_at || new Date().toISOString();
+  await q(sb.from('app_settings').upsert({ key: DspContacts.customerKey(rec.id), value: JSON.stringify(rec), updated_at: rec.updated_at }));
+  return rec;
+}
+async function dspSaveMeet(meet) {
+  const rec = DspContacts.coerceMeet(meet);
+  rec.updated_at = rec.updated_at || new Date().toISOString();
+  await q(sb.from('app_settings').upsert({ key: DspContacts.meetKey(rec.id), value: JSON.stringify(rec), updated_at: rec.updated_at }));
+  return rec;
+}
+async function dspDeleteCustomer(id) {
+  await q(sb.from('app_settings').delete().eq('key', DspContacts.customerKey(id)));
+}
+async function dspDeleteMeet(id) {
+  await q(sb.from('app_settings').delete().eq('key', DspContacts.meetKey(id)));
 }
 async function dspSave(post) {
   await q(sb.from('app_settings').upsert({ key: 'dsp:' + post.id, value: JSON.stringify(post), updated_at: new Date().toISOString() }));
@@ -256,7 +288,6 @@ const DspUI = {
       frozenIds: null,
       editingId: null,
       parkingId: null,
-      composeRush: false,
       composeFirst: false,
       composePark: '',
       parkOpen: false,
@@ -271,23 +302,33 @@ const DspUI = {
       poll: null,
       resumeTimer: null,
       stopZone: null,
+      customers: (model.customers || []).map(DspContacts.coerceCustomer),
+      meets: (model.meets || []).map(DspContacts.coerceMeet),
+      tab: 'feed',
+      custQuery: '',
+      meetQuery: '',
+      sheet: null,
+      importPreview: [],
     };
-    root.innerHTML = `<div class="dsp-head" id="dsp-head">
+    root.innerHTML = `<div id="dsp-tabs-wrap"></div>
+      <div id="dsp-feed-wrap">
+      <div class="dsp-head" id="dsp-head">
         <div class="dsp-pocket" id="dsp-pocket"></div>
         <button type="button" class="dsp-jump" id="dsp-jump">Open stops</button>
       </div>
       <p class="dsp-hint">Paste anything. Finished posts stay up top. Open posts stay down here and sort by priority. Sorting pauses while you type.</p>
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
       <div id="dsp-feed"></div>
+      </div>
+      <div id="dsp-panel" hidden></div>
       <div class="dsp-compose" id="dsp-compose">
         <textarea id="dsp-text" rows="3" placeholder="Paste or type anything" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
         <div class="dsp-compose-flags">
-          <button type="button" class="chip" id="dsp-rush">Rush</button>
           <button type="button" class="chip" id="dsp-first">First-time</button>
           <button type="button" class="chip" id="dsp-park">Park</button>
           <button type="button" class="chip" id="dsp-paste">Paste</button>
         </div>
-        <div id="dsp-parkbox" class="dsp-parkbox" hidden></div>
+        <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
         <button type="button" class="dsp-post" id="dsp-post">Post</button>
       </div>`;
     let topClock = document.getElementById('dsp-topclock');
@@ -308,7 +349,10 @@ const DspUI = {
     function stick() {
       const top = document.getElementById('top');
       const head = root.querySelector('.dsp-head');
-      if (top && head) head.style.top = top.offsetHeight + 'px';
+      const tabs = root.querySelector('#dsp-tabs-wrap');
+      const offset = top ? top.offsetHeight : 0;
+      if (tabs) tabs.style.top = offset + 'px';
+      if (top && head) head.style.top = (offset + (tabs ? tabs.offsetHeight : 0)) + 'px';
     }
     function paintNight() {
       const btn = document.getElementById('dsp-night');
@@ -325,33 +369,70 @@ const DspUI = {
         <p class="dsp-pocket-sub">Cash ${dspMoney(tally.cash)} − expenses ${dspMoney(tally.expense)}</p>`;
     }
     function paintFlags() {
-      root.querySelector('#dsp-rush').classList.toggle('on', state.composeRush);
       root.querySelector('#dsp-first').classList.toggle('on', state.composeFirst);
       root.querySelector('#dsp-park').classList.toggle('on', state.parkOpen || !!state.composePark);
     }
-    function paintParkBox() {
-      const box = root.querySelector('#dsp-parkbox');
-      box.hidden = !state.parkOpen;
-      document.body.classList.toggle('dsp-park-open', state.parkOpen);
-      if (!state.parkOpen) return;
+    function parkChipLabel(iso) {
+      if (!iso) return '';
       const today = todayIso();
-      let html = '';
-      for (let i = 1; i <= 7; i++) {
-        const iso = L.addDays(today, i);
-        const label = i === 1 ? 'Tomorrow' : L.dayLabel(iso, today);
-        html += `<button type="button" class="chip${state.composePark === iso ? ' on' : ''}" data-park="${iso}">${dspEsc(label)}</button>`;
-      }
-      html += `<input type="date" id="dsp-date" value="${state.composePark || ''}" aria-label="Park until">`;
-      html += `<button type="button" class="chip" id="dsp-park-clear">Today's queue</button>`;
-      box.innerHTML = html;
-      box.querySelectorAll('[data-park]').forEach(btn => btn.onclick = () => {
-        state.composePark = state.composePark === btn.dataset.park ? '' : btn.dataset.park;
-        paintParkBox();
+      if (iso === L.addDays(today, 1)) return 'Tomorrow';
+      return L.dayLabel(iso, today);
+    }
+    function paintParkChip() {
+      const chip = root.querySelector('#dsp-park-chip');
+      if (!chip) return;
+      if (!state.composePark) { chip.hidden = true; chip.innerHTML = ''; return; }
+      chip.hidden = false;
+      chip.innerHTML = `<button type="button" class="chip on" id="dsp-park-chip-btn" aria-label="Remove park date">${dspEsc(parkChipLabel(state.composePark))} ✕</button>`;
+      chip.querySelector('#dsp-park-chip-btn').onclick = () => {
+        state.composePark = '';
+        paintParkChip();
         paintFlags();
-      });
-      const date = box.querySelector('#dsp-date');
-      date.onchange = () => { state.composePark = date.value || ''; paintFlags(); paintParkBox(); };
-      box.querySelector('#dsp-park-clear').onclick = () => { state.composePark = ''; paintFlags(); paintParkBox(); };
+      };
+    }
+    function paintParkBox() {
+      paintParkChip();
+      document.body.classList.remove('dsp-park-open');
+    }
+    function openParkSheet(targetId) {
+      closeSheet();
+      state.parkOpen = true;
+      state.parkingId = targetId || null;
+      const post = targetId ? state.posts.find(p => p.id === targetId) : null;
+      state.sheet = { kind: 'park', postId: targetId || '' };
+      document.body.insertAdjacentHTML('beforeend', DspDir.parkSheetHtml({
+        today: todayIso(),
+        selected: post ? (post.scheduled_for || '') : (state.composePark || ''),
+      }));
+      bindParkSheet();
+      paintFlags();
+    }
+    function bindParkSheet() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      const finish = () => { state.parkOpen = false; closeSheet(); paintParkChip(); paintFlags(); };
+      wrap.addEventListener('click', e => { if (e.target === wrap) finish(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = finish;
+      if (cancel) cancel.onclick = finish;
+      wrap.querySelectorAll('[data-park]').forEach(btn => btn.onclick = () => pickParkDate(btn.dataset.park));
+      const date = wrap.querySelector('#dsp-date');
+      if (date) date.onchange = () => { if (date.value) pickParkDate(date.value); };
+      const clear = wrap.querySelector('#dsp-park-clear');
+      if (clear) clear.onclick = () => pickParkDate('');
+    }
+    async function pickParkDate(iso) {
+      const postId = state.sheet && state.sheet.postId;
+      state.parkOpen = false;
+      closeSheet();
+      if (postId) {
+        await onAct(postId, iso ? 'park-day' : 'unpark', iso || '');
+        return;
+      }
+      state.composePark = iso && iso > todayIso() ? iso : '';
+      paintParkChip();
+      paintFlags();
     }
     function pause() {
       if (state.paused) return;
@@ -377,7 +458,6 @@ const DspUI = {
       const when = parts ? L.formatMin(parts.hour * 60 + parts.minute) : '';
       const notes = band === 'active' ? L.rankNotes(post, partsNow()) : [];
       const flags = [];
-      if (post.rush) flags.push('<span class="dsp-badge rush">Rush</span>');
       if (post.first_time) flags.push('<span class="dsp-badge new">New</span>');
       if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
       let banner = '';
@@ -393,10 +473,10 @@ const DspUI = {
            </div>`
         : `<pre class="dsp-text">${dspEsc(post.text)}</pre>
            ${notes.length ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
+           ${DspDir.nudgesHtml(post, state.customers, state.meets)}
            <p class="dsp-meta">${dspEsc(post.by || '')}${post.by && when ? ' · ' : ''}${dspEsc(when)}</p>
-           ${actionsHtml(post, band)}
-           ${state.parkingId === post.id ? parkPanel(post) : ''}`;
-      return `<article class="dsp-card ${band}${post.rush ? ' rush' : ''}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
+           ${actionsHtml(post, band)}`;
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
         ${banner}
         <div class="dsp-card-top">${flags.join('')}<span class="dsp-when">${dspEsc(when)}</span></div>
         ${body}
@@ -422,7 +502,6 @@ const DspUI = {
         return `<div class="dsp-actions"><button type="button" data-act="unpark">Today's queue</button><button type="button" data-act="park">Change date</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${copy}${edit}</div>`;
       }
       return `<div class="dsp-actions">
-        <button type="button" data-act="rush" class="${post.rush ? 'on' : ''}">Rush</button>
         <button type="button" data-act="first" class="${post.first_time ? 'on' : ''}">First-time</button>
         <button type="button" data-act="progress" class="${post.status === 'progress' ? 'on' : ''}">In progress</button>
         <button type="button" data-act="park">Park</button>
@@ -453,9 +532,241 @@ const DspUI = {
       if (r.bottom > bottomLimit) window.scrollBy(0, r.bottom - bottomLimit);
       else if (r.top < topLimit) window.scrollBy(0, r.top - topLimit);
     }
+    function paintTabs() {
+      const wrap = root.querySelector('#dsp-tabs-wrap');
+      if (wrap) wrap.innerHTML = DspDir.tabsHtml(state.tab);
+      const feedWrap = root.querySelector('#dsp-feed-wrap');
+      const panel = root.querySelector('#dsp-panel');
+      const compose = root.querySelector('#dsp-compose');
+      const onFeed = state.tab === 'feed';
+      if (feedWrap) feedWrap.hidden = !onFeed;
+      if (panel) panel.hidden = onFeed;
+      if (compose) compose.hidden = !onFeed;
+      document.body.classList.toggle('dsp-dir', !onFeed);
+      if (!onFeed) paintPanel();
+      stick();
+    }
+    function paintPanel() {
+      const panel = root.querySelector('#dsp-panel');
+      if (!panel) return;
+      if (state.tab === 'customers') panel.innerHTML = DspDir.customersHtml(state);
+      else if (state.tab === 'meets') panel.innerHTML = DspDir.meetsHtml(state);
+      else if (state.tab === 'import') panel.innerHTML = DspDir.importHtml(state);
+      bindPanel();
+    }
+    function closeSheet() {
+      const old = document.getElementById('dsp-sheet');
+      if (old) old.remove();
+      state.sheet = null;
+      state.parkOpen = false;
+    }
+    function openCustomerSheet(draft) {
+      closeSheet();
+      state.sheet = { kind: 'customer', draft: DspContacts.coerceCustomer(draft) };
+      document.body.insertAdjacentHTML('beforeend', DspDir.customerSheetHtml(state.sheet.draft, state.meets));
+      bindSheet();
+    }
+    function openMeetSheet(draft) {
+      closeSheet();
+      state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft) };
+      document.body.insertAdjacentHTML('beforeend', DspDir.meetSheetHtml(state.sheet.draft));
+      bindSheet();
+    }
+    function readCustomerSheet() {
+      const draft = DspContacts.coerceCustomer(state.sheet && state.sheet.draft);
+      draft.name = (document.getElementById('sheet-name') || {}).value || '';
+      draft.aliases = DspContacts.asList((document.getElementById('sheet-aliases') || {}).value || '');
+      draft.phones = DspContacts.asList((document.getElementById('sheet-phones') || {}).value || '');
+      const addr = ((document.getElementById('sheet-address') || {}).value || '').trim();
+      draft.addresses = addr ? [DspContacts.blankAddress(addr)] : [];
+      draft.referred_by = (document.getElementById('sheet-referred') || {}).value || '';
+      draft.usual_meet = (document.getElementById('sheet-usual') || {}).value || '';
+      draft.notes = (document.getElementById('sheet-notes') || {}).value || '';
+      return DspContacts.coerceCustomer(draft);
+    }
+    function readMeetSheet() {
+      const draft = DspContacts.coerceMeet(state.sheet && state.sheet.draft);
+      draft.name = (document.getElementById('sheet-meet-name') || {}).value || '';
+      draft.aliases = DspContacts.asList((document.getElementById('sheet-meet-aliases') || {}).value || '');
+      draft.address = (document.getElementById('sheet-meet-address') || {}).value || '';
+      const lat = (document.getElementById('sheet-meet-lat') || {}).value;
+      const lng = (document.getElementById('sheet-meet-lng') || {}).value;
+      draft.lat = lat === '' ? null : Number(lat);
+      draft.lng = lng === '' ? null : Number(lng);
+      const kind = document.querySelector('#sheet-pin-kind [data-pin].on');
+      draft.pin_exact = !kind || kind.dataset.pin !== 'approx';
+      draft.notes = (document.getElementById('sheet-meet-notes') || {}).value || '';
+      return DspContacts.coerceMeet(draft);
+    }
+    async function persistCustomer(card) {
+      const rec = DspContacts.coerceCustomer(card);
+      if (!rec.id) rec.id = DspContacts.newId();
+      if (!rec.created_at) rec.created_at = new Date().toISOString();
+      rec.updated_at = new Date().toISOString();
+      rec.updated_by = state.me;
+      const idx = state.customers.findIndex(c => c.id === rec.id);
+      if (idx >= 0) state.customers[idx] = rec;
+      else state.customers.push(rec);
+      if (state.storageOk && api.saveCustomer) await api.saveCustomer(rec);
+      return rec;
+    }
+    async function persistMeet(meet) {
+      const rec = DspContacts.coerceMeet(meet);
+      if (!rec.id) rec.id = DspContacts.newId();
+      if (!rec.created_at) rec.created_at = new Date().toISOString();
+      rec.updated_at = new Date().toISOString();
+      const idx = state.meets.findIndex(m => m.id === rec.id);
+      if (idx >= 0) state.meets[idx] = rec;
+      else state.meets.push(rec);
+      if (state.storageOk && api.saveMeet) await api.saveMeet(rec);
+      return rec;
+    }
+    function bindSheet() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      const cancel = document.getElementById('sheet-cancel');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      if (cancel) cancel.onclick = () => closeSheet();
+      const save = document.getElementById('sheet-save');
+      if (save) save.onclick = async () => {
+        try {
+          if (state.sheet && state.sheet.kind === 'customer') {
+            const rec = readCustomerSheet();
+            if (!String(rec.name || '').trim()) { dspToast('Type a name.'); return; }
+            await persistCustomer(rec);
+            dspToast('Customer saved');
+          } else if (state.sheet && state.sheet.kind === 'meet') {
+            const rec = readMeetSheet();
+            if (!String(rec.name || '').trim()) { dspToast('Type a meet spot name.'); return; }
+            await persistMeet(rec);
+            dspToast('Meet spot saved');
+          }
+          closeSheet();
+          paintTabs();
+          if (state.tab === 'feed') renderFeed({ force: true });
+        } catch (e) { dspToast('Could not save that.'); }
+      };
+      const kind = document.getElementById('sheet-pin-kind');
+      if (kind) kind.querySelectorAll('[data-pin]').forEach(btn => btn.onclick = () => {
+        kind.querySelectorAll('[data-pin]').forEach(x => x.classList.toggle('on', x === btn));
+      });
+      const here = document.getElementById('sheet-meet-here');
+      if (here) here.onclick = () => {
+        if (!navigator.geolocation) { dspToast('Location is not available on this phone.'); return; }
+        navigator.geolocation.getCurrentPosition(pos => {
+          const lat = document.getElementById('sheet-meet-lat');
+          const lng = document.getElementById('sheet-meet-lng');
+          if (lat) lat.value = String(pos.coords.latitude);
+          if (lng) lng.value = String(pos.coords.longitude);
+          dspToast('Pin filled. Save to keep it on this meet spot.');
+        }, () => dspToast('Could not read a location.'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+      };
+    }
+    function bindPanel() {
+      const panel = root.querySelector('#dsp-panel');
+      if (!panel) return;
+      const custQ = panel.querySelector('#dsp-cust-q');
+      if (custQ) {
+        custQ.addEventListener('input', () => { state.custQuery = custQ.value; paintPanel(); const again = root.querySelector('#dsp-cust-q'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } });
+      }
+      const meetQ = panel.querySelector('#dsp-meet-q');
+      if (meetQ) {
+        meetQ.addEventListener('input', () => { state.meetQuery = meetQ.value; paintPanel(); const again = root.querySelector('#dsp-meet-q'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } });
+      }
+      const addC = panel.querySelector('#dsp-cust-add');
+      if (addC) addC.onclick = () => openCustomerSheet(DspContacts.blankCustomer(''));
+      const addM = panel.querySelector('#dsp-meet-add');
+      if (addM) addM.onclick = () => openMeetSheet(DspContacts.blankMeet(''));
+      const vcfAll = panel.querySelector('#dsp-cust-vcf-all');
+      if (vcfAll) vcfAll.onclick = () => DspDir.shareFile('depot-customers.vcf', DspContacts.customersToVcf(state.customers), 'text/vcard');
+      const csvAll = panel.querySelector('#dsp-cust-csv-all');
+      if (csvAll) csvAll.onclick = () => DspDir.shareFile('depot-customers.csv', DspContacts.customersToCsv(state.customers), 'text/csv');
+      panel.querySelectorAll('[data-cust]').forEach(card => {
+        card.querySelectorAll('[data-cust-act]').forEach(btn => btn.onclick = async () => {
+          const rec = state.customers.find(c => c.id === card.dataset.cust);
+          if (!rec) return;
+          if (btn.dataset.custAct === 'edit') openCustomerSheet(rec);
+          if (btn.dataset.custAct === 'vcf') await DspDir.shareFile((rec.name || 'customer').replace(/\s+/g, '-') + '.vcf', DspContacts.customerToVcf(rec), 'text/vcard');
+          if (btn.dataset.custAct === 'del') {
+            if (!confirm('Delete this customer card?')) return;
+            state.customers = state.customers.filter(c => c.id !== rec.id);
+            try { if (state.storageOk && api.removeCustomer) await api.removeCustomer(rec.id); dspToast('Deleted'); }
+            catch (e) { dspToast('Could not delete that customer.'); }
+            paintPanel();
+          }
+        });
+      });
+      panel.querySelectorAll('[data-meet]').forEach(card => {
+        card.querySelectorAll('[data-meet-act]').forEach(btn => btn.onclick = async () => {
+          const rec = state.meets.find(m => m.id === card.dataset.meet);
+          if (!rec) return;
+          if (btn.dataset.meetAct === 'edit' || btn.dataset.meetAct === 'pin') openMeetSheet(rec);
+          if (btn.dataset.meetAct === 'del') {
+            if (!confirm('Delete this meet spot?')) return;
+            state.meets = state.meets.filter(m => m.id !== rec.id);
+            try { if (state.storageOk && api.removeMeet) await api.removeMeet(rec.id); dspToast('Deleted'); }
+            catch (e) { dspToast('Could not delete that meet spot.'); }
+            paintPanel();
+          }
+        });
+      });
+      const file = panel.querySelector('#dsp-import-file');
+      if (file) file.onchange = async () => {
+        const picked = file.files && file.files[0];
+        if (!picked) return;
+        const text = await picked.text();
+        const incoming = DspContacts.parseContactFile(text, picked.name);
+        state.importPreview = DspContacts.previewImport(incoming, state.customers);
+        paintPanel();
+      };
+      panel.querySelectorAll('[data-imp]').forEach(row => {
+        row.querySelectorAll('[data-imp-act]').forEach(btn => btn.onclick = () => {
+          const item = state.importPreview[Number(row.dataset.imp)];
+          if (!item) return;
+          if (btn.dataset.impAct === 'merge' && !item.match) return;
+          item.action = btn.dataset.impAct;
+          paintPanel();
+        });
+      });
+      const apply = panel.querySelector('#dsp-import-apply');
+      if (apply) apply.onclick = async () => {
+        const result = DspContacts.applyImport(state.importPreview, state.customers);
+        const next = result.customers.map(c => {
+          if (!c.created_at) c.created_at = new Date().toISOString();
+          c.updated_at = new Date().toISOString();
+          return DspContacts.coerceCustomer(c);
+        });
+        try {
+          if (state.storageOk && api.saveCustomer) {
+            for (const card of next) await api.saveCustomer(card);
+          }
+          state.customers = next;
+          state.importPreview = [];
+          state.custQuery = '';
+          dspToast('Contacts saved');
+          state.tab = 'customers';
+          paintTabs();
+        } catch (e) { dspToast('Could not save the import.'); }
+      };
+    }
+    function bindTabs() {
+      const wrap = root.querySelector('#dsp-tabs-wrap');
+      if (!wrap || wrap._bound) return;
+      wrap._bound = true;
+      wrap.addEventListener('click', e => {
+        const btn = e.target.closest('[data-tab]');
+        if (!btn) return;
+        state.tab = btn.dataset.tab;
+        paintTabs();
+        if (state.tab === 'feed') renderFeed({ force: true });
+      });
+    }
     function renderFeed(opts) {
       opts = opts || {};
       if (state.destroyed) return;
+      if (state.tab !== 'feed' && !opts.forceFeed) { paintTabs(); return; }
       if (!opts.force && (state.paused || state.editingId)) { state.dirty = true; return; }
       const now = partsNow();
       const frozen = opts.keepFrozen ? state.frozenIds : null;
@@ -548,7 +859,7 @@ const DspUI = {
         catch (e) { state.posts = prev; renderFeed({ force: true }); dspToast('Could not delete that post.'); }
         return;
       }
-      if (act === 'park') { state.parkingId = state.parkingId === id ? null : id; renderFeed({ force: true }); return; }
+      if (act === 'park') { openParkSheet(id); return; }
       const nowIso = nowDate().toISOString();
       let next = post;
       if (act === 'park-day' || act === 'unpark') next = L.parkPost(post, act === 'unpark' ? '' : extra, todayIso(), nowIso);
@@ -567,6 +878,26 @@ const DspUI = {
       if (!btn || !feed.contains(btn)) return;
       const card = btn.closest('[data-id]');
       if (!card) return;
+      if (btn.dataset.act === 'nudge-contact') {
+        const existing = state.customers.find(c => c.id === btn.dataset.cust) || DspContacts.findCustomerInText(btn.dataset.name, state.customers);
+        openCustomerSheet(existing || DspContacts.blankCustomer(btn.dataset.name || ''));
+        return;
+      }
+      if (btn.dataset.act === 'nudge-meet') {
+        const meet = state.meets.find(m => m.id === btn.dataset.meet);
+        if (meet) openMeetSheet(meet);
+        return;
+      }
+      if (btn.dataset.act === 'nudge-branch') {
+        const meet = state.meets.find(m => m.id === btn.dataset.suggest);
+        if (meet) openMeetSheet(meet);
+        else { state.tab = 'meets'; paintTabs(); }
+        return;
+      }
+      if (btn.dataset.act === 'nudge-meet-new') {
+        openMeetSheet(DspContacts.blankMeet(''));
+        return;
+      }
       onAct(card.dataset.id, btn.dataset.act, btn.dataset.iso || '');
     });
     feed.addEventListener('change', e => {
@@ -582,9 +913,8 @@ const DspUI = {
     text.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); postNow(); }
     });
-    root.querySelector('#dsp-rush').onclick = () => { state.composeRush = !state.composeRush; paintFlags(); };
     root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); };
-    root.querySelector('#dsp-park').onclick = () => { state.parkOpen = !state.parkOpen; paintParkBox(); paintFlags(); };
+    root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
     root.querySelector('#dsp-paste').onclick = async () => {
       try {
         const clip = await navigator.clipboard.readText();
@@ -622,8 +952,6 @@ const DspUI = {
         updated_at: iso,
         by: state.me,
         by_id: state.meId,
-        rush: state.composeRush,
-        rush_manual: state.composeRush,
         first_time: state.composeFirst,
         first_manual: state.composeFirst,
         scheduled_for: state.composePark || '',
@@ -636,12 +964,11 @@ const DspUI = {
       try {
         await commit(post);
         text.value = '';
-        state.composeRush = false;
         state.composeFirst = false;
         state.composePark = '';
         state.parkOpen = false;
         paintFlags();
-        paintParkBox();
+        paintParkChip();
       } finally { state.saving = false; }
     }
 
@@ -656,13 +983,25 @@ const DspUI = {
         const old = remote.find(r => String(r.id || '') === p.id);
         return old && old.status === 'scheduled' && p.status !== 'scheduled';
       });
+      if (api.pullDirectory) {
+        try {
+          const dir = await api.pullDirectory();
+          if (dir && !state.destroyed) {
+            state.customers = (dir.customers || []).map(DspContacts.coerceCustomer);
+            state.meets = (dir.meets || []).map(DspContacts.coerceMeet);
+          }
+        } catch (e) { /* keep the cards already on screen */ }
+      }
       if (state.paused || state.editingId) {
         state.held = mapped;
         paintPocket(mapped);
         return;
       }
       state.posts = mapped;
-      renderFeed({ force: true });
+      const active = document.activeElement;
+      const typingDir = active && active.closest && active.closest('#dsp-panel, #dsp-sheet');
+      if (state.tab === 'feed') renderFeed({ force: true });
+      else if (!typingDir && !state.sheet) paintTabs();
       paintPocket();
       for (const p of surfaced) {
         try { if (state.storageOk) await api.persist(Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
@@ -741,6 +1080,8 @@ const DspUI = {
     paintNight();
     paintFlags();
     paintPocket();
+    bindTabs();
+    paintTabs();
     renderFeed({ force: true });
     tick();
     state.stopZone = startZoneWatch();
@@ -762,6 +1103,7 @@ const DspUI = {
         clearTimeout(state.resumeTimer);
         if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
+        closeSheet();
         const row = document.getElementById('dsp-topclock');
         if (row) row.remove();
       },
@@ -782,6 +1124,9 @@ function readBrowserZone() {
 function dspTeardown() {
   document.body.classList.remove('dsp-on');
   document.body.classList.remove('dsp-park-open');
+  document.body.classList.remove('dsp-dir');
+  const sheet = document.getElementById('dsp-sheet');
+  if (sheet) sheet.remove();
   if (dspHandle) { dspHandle.destroy(); dspHandle = null; }
   const row = document.getElementById('dsp-topclock');
   if (row) row.remove();
@@ -800,8 +1145,14 @@ async function viewDispatch() {
   const root = document.getElementById('app');
   root.innerHTML = '<p class="muted">Loading dispatch…</p>';
   let posts = [];
+  let customers = [];
+  let meets = [];
   let storageOk = true;
-  try { posts = await dspLoad(); }
+  try {
+    posts = await dspLoad();
+    customers = await dspLoadCustomers();
+    meets = await dspLoadMeets();
+  }
   catch (e) {
     storageOk = false;
     if (!DSP_MISS(e) && typeof fail === 'function') fail(e);
@@ -820,6 +1171,8 @@ async function viewDispatch() {
   }
   dspHandle = window._dspHandle = DspUI.mount(root, {
     posts,
+    customers,
+    meets,
     storageOk,
     night: document.body.classList.contains('night'),
     me: (typeof S !== 'undefined' && S.name) || '',
@@ -828,6 +1181,11 @@ async function viewDispatch() {
     persist: dspSave,
     remove: dspDelete,
     pull: storageOk ? dspLoad : null,
+    pullDirectory: storageOk ? async () => ({ customers: await dspLoadCustomers(), meets: await dspLoadMeets() }) : null,
+    saveCustomer: dspSaveCustomer,
+    saveMeet: dspSaveMeet,
+    removeCustomer: dspDeleteCustomer,
+    removeMeet: dspDeleteMeet,
     now: () => new Date(),
   });
 }

@@ -1,0 +1,108 @@
+/* Logic checks for Dispatch phase 2. Run: node scripts/dispatch_contacts_test.js */
+const C = require('../dispatch-contacts.js');
+
+let failed = 0;
+function ok(name, cond, detail) {
+  if (cond) { console.log('ok  ' + name); return; }
+  failed++;
+  console.log('FAIL ' + name + (detail ? ' — ' + detail : ''));
+}
+function eq(name, a, b) { ok(name, a === b, JSON.stringify(a) + ' !== ' + JSON.stringify(b)); }
+
+const customers = [
+  C.coerceCustomer({ id: 'c1', name: 'Karen Bingo', aliases: ['Karen'], phones: ['306-555-0101'], addresses: ['12 Main'], referred_by: 'Lee' }),
+  C.coerceCustomer({ id: 'c2', name: 'Trenton Domo', phones: [], addresses: [], referred_by: '' }),
+  C.coerceCustomer({ id: 'c3', name: 'Raylene Confed Inn', phones: ['3065550103'], addresses: ['88 Broad'] }),
+  C.coerceCustomer({ id: 'c4', name: 'Jodi Dollar Store', phones: ['3065550104'], addresses: ['1 South'], referred_by: 'Habeeb', usual_meet: 'm2' }),
+  C.coerceCustomer({ id: 'c5', name: 'Ed new guy Tim Hortons', phones: ['3065550105'], addresses: ['9 North'], referred_by: 'Lee' }),
+  C.coerceCustomer({ id: 'c6', name: 'Sam', aliases: ['Sammy'], phones: ['3065550199'], addresses: ['44 Pine'], referred_by: 'Lee', usual_meet: 'm1' }),
+];
+const meets = [
+  C.coerceMeet({ id: 'm1', name: "Timmy's Hampton", aliases: ["Timmy's Hampton", 'Tim Hortons Hampton'], address: '2100 Hamilton St', lat: 50.45, lng: -104.61, pin_exact: true }),
+  C.coerceMeet({ id: 'm2', name: 'Home Depot Stonebridge', aliases: ['Home Depot Stonebridge'], address: '', lat: null, lng: null }),
+  C.coerceMeet({ id: 'm3', name: 'Bingo Hall', aliases: ['Bingo'], address: '1 Bingo Rd', pin_exact: false }),
+  C.coerceMeet({ id: 'm4', name: 'Walmart East', aliases: ['Walmart East'], address: 'East mall', pin_exact: true }),
+];
+
+// Customer CRUD helpers
+const blank = C.blankCustomer('Maya');
+eq('blank customer name', blank.name, 'Maya');
+ok('blank customer has no base or trail', !('base' in blank) && !('trail' in blank) && !('stops' in blank) && !('restock' in blank));
+const saved = C.coerceCustomer({ name: 'Maya', phones: '306-555-0001, 306-555-0002', aliases: 'May; Maya B', addresses: '10 River', referred_by: 'Sam', notes: 'gate code' });
+eq('coerce joins phones', saved.phones.length, 2);
+eq('search by alias', C.searchCustomers([saved], 'maya b')[0].name, 'Maya');
+eq('search by phone digits', C.searchCustomers([saved], '5550001')[0].name, 'Maya');
+ok('missing phone detected', C.customerMissing(C.coerceCustomer({ name: 'No Phone', addresses: ['x'], referred_by: 'Lee' })).indexOf('phone') >= 0);
+ok('complete card has no missing bits', C.customerMissing(customers[0]).length === 0);
+
+// Missing-info nudges never invent a usual order.
+const noCard = C.postNudges({ text: 'Maya 2 boxes' }, customers, meets);
+ok('unknown name asks to add contact', noCard.nudges.some(n => n.label === '+ Add contact' && n.name === 'Maya'));
+const missingBits = C.postNudges({ text: 'Trenton Domo 1 box' }, customers, meets);
+ok('saved card missing phone nudges', missingBits.nudges.some(n => /\+ Phone/.test(n.label)));
+ok('nudge stays non-blocking', missingBits.nudges.every(n => n.type !== 'block'));
+const complete = C.postNudges({ text: 'Sam 2 boxes' }, customers, meets);
+ok('complete card has no contact nudge', !complete.nudges.some(n => n.type === 'contact'));
+
+// Place words inside customer names must not match meet spots.
+function meetKind(text) { return C.matchMeet(text, meets, customers).kind; }
+function meetName(text) { const hit = C.matchMeet(text, meets, customers); return hit.meet && hit.meet.name; }
+eq('Karen Bingo does not match Bingo', meetKind('Karen Bingo 2 boxes'), 'none');
+eq('Trenton Domo stays a customer', C.resolvePostCustomer('Trenton Domo', customers).name, 'Trenton Domo');
+eq('Raylene Confed Inn is not a meet', meetKind('Raylene Confed Inn'), 'none');
+eq('Jodi Dollar Store is not a chain guess', meetKind('Jodi Dollar Store 2 boxes'), 'none');
+eq('Ed new guy Tim Hortons is not a branch hint', meetKind('Ed new guy Tim Hortons'), 'none');
+eq('alias still matches after the customer name', meetName("Karen Bingo at Timmy's Hampton"), "Timmy's Hampton");
+
+// Saved aliases match. Branchless chains do not guess.
+eq("Timmy's Hampton matches", meetName("Sam at Timmy's Hampton"), "Timmy's Hampton");
+eq('bare Tim Hortons needs a branch', meetKind('Sam at Tim Hortons'), 'branch');
+eq('bare Walmart needs a branch', meetKind('Sam at Walmart'), 'branch');
+const usual = C.matchMeet('Sam at Tim Hortons', meets, customers);
+eq('usual branch is suggested', usual.suggest && usual.suggest.name, "Timmy's Hampton");
+eq('named branch can match', meetName('Sam at Tim Hortons Hampton'), "Timmy's Hampton");
+const noPin = C.matchMeet('meet at Home Depot Stonebridge', meets, customers);
+ok('meet without a pin asks for a place', noPin.kind === 'match' && noPin.needsPlace);
+ok('exact pin stays exact', C.coerceMeet(meets[0]).pin_exact === true);
+ok('approximate pin can be saved', C.coerceMeet({ name: 'Lot', pin_exact: false, lat: 50.4, lng: -104.6 }).pin_exact === false);
+const edited = C.coerceMeet(Object.assign({}, meets[0], { pin_exact: false, address: 'nearby lot', lat: 50.41, lng: -104.62 }));
+ok('pin can be replaced and marked nearby', edited.pin_exact === false && edited.address === 'nearby lot' && edited.lat === 50.41);
+
+// vCard 2.1 / 3.0 / 4.0 and multi-contact files.
+const v21 = 'BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Pat Lee\r\nN:Lee;Pat;;;\r\nTEL;CELL:306-555-1111\r\nADR;HOME:;;15 Albert;;;;\r\nEND:VCARD\r\n';
+const v30 = 'BEGIN:VCARD\nVERSION:3.0\nFN:Riley Cho\nN:Cho;Riley;;;\nTEL;TYPE=CELL:3065552222\nNICKNAME:Ry\nNOTE:Referred by: Sam\nEND:VCARD\n';
+const v40 = 'BEGIN:VCARD\nVERSION:4.0\nFN:Quinn Ade\nTEL;TYPE=cell:3065553333\nADR:;;20 Broad;;;;\nEND:VCARD\n';
+eq('vcard 2.1 name', C.parseVcf(v21)[0].name, 'Pat Lee');
+eq('vcard 2.1 phone', C.parseVcf(v21)[0].phones[0], '306-555-1111');
+eq('vcard 3.0 nickname', C.parseVcf(v30)[0].aliases[0], 'Ry');
+eq('vcard 3.0 referrer from note', C.parseVcf(v30)[0].referred_by, 'Sam');
+eq('vcard 4.0 address', C.parseVcf(v40)[0].addresses[0].text, '20 Broad');
+eq('multi vcard count', C.parseVcf(v21 + v30 + v40).length, 3);
+const exported = C.customerToVcf(customers[5]);
+ok('export is vcard 3', /VERSION:3.0/.test(exported) && /FN:Sam/.test(exported) && /TEL/.test(exported));
+ok('bulk export has every card', C.customersToVcf(customers).split('BEGIN:VCARD').length - 1 === customers.length);
+
+// CSV import/export and duplicate merge preview.
+const csv = C.customersToCsv(customers);
+ok('csv has header', /^name,aliases,phones/.test(csv));
+eq('csv round trip name', C.parseCsv(csv)[0].name, 'Karen Bingo');
+const incoming = C.parseContactFile('name,phone,address\nSam,3065550199,44 Pine\nNew Person,3065554444,5 South\n', 'book.csv');
+const preview = C.previewImport(incoming, customers);
+eq('csv duplicate merges', preview[0].action, 'merge');
+ok('csv duplicate sees same phone', preview[0].reasons.indexOf('same phone') >= 0);
+eq('new csv row creates', preview[1].action, 'create');
+const applied = C.applyImport(preview, customers);
+ok('merge keeps one Sam', applied.customers.filter(c => c.name === 'Sam').length === 1);
+ok('create adds the new person', applied.customers.some(c => c.name === 'New Person'));
+const skipPreview = preview.map(row => Object.assign({}, row, { action: row.action === 'merge' ? 'skip' : row.action }));
+ok('skip leaves the directory unchanged', C.applyImport(skipPreview, customers).customers.filter(c => c.name === 'Sam').length === 1);
+
+// Storage keys stay on the Phase 1 settings table and posts stay distinct.
+ok('post key is not a customer key', C.isPostKey('dsp:abc123'));
+ok('customer key is not a post', !C.isPostKey('dsp:cust:c1'));
+ok('meet key is not a post', !C.isPostKey('dsp:meet:m1'));
+eq('customer key prefix', C.customerKey('c1'), 'dsp:cust:c1');
+eq('meet key prefix', C.meetKey('m1'), 'dsp:meet:m1');
+
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('all passed');

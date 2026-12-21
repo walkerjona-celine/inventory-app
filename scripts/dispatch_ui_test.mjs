@@ -2,9 +2,12 @@
 import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 8765;
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: '/workspace', stdio: 'ignore' });
+const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: ROOT, stdio: 'ignore' });
 let failed = 0;
 const fail = (name, detail) => { failed++; console.log('FAIL ' + name + (detail ? ' — ' + detail : '')); };
 const ok = name => console.log('ok  ' + name);
@@ -71,6 +74,20 @@ await page.waitForFunction(() => [...document.querySelectorAll('button.big')].so
 
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-clock');
+const composeBefore = await page.$eval('.dsp-compose', el => el.getBoundingClientRect().height);
+await page.click('#dsp-park');
+await page.waitForSelector('#dsp-sheet #sheet-close');
+const parkSheet = await page.evaluate(() => ({
+  compose: document.querySelector('.dsp-compose').getBoundingClientRect().height,
+  close: !!document.getElementById('sheet-close'),
+  boxInCompose: !!document.querySelector('#dsp-compose #dsp-parkbox'),
+  view: window.innerHeight,
+}));
+if (parkSheet.boxInCompose || !parkSheet.close || parkSheet.compose > composeBefore + 8 || parkSheet.compose > parkSheet.view * 0.55) fail('park sheet keeps the composer compact', JSON.stringify({ composeBefore, parkSheet }));
+else ok('park opens a sheet and the composer stays compact');
+await page.click('#sheet-close');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+ok('park sheet closes from the top button');
 await delay(1100);
 const clock = await page.$eval('#dsp-clock', el => el.textContent.replace(/\s+/g, ' ').trim());
 const expected = await page.evaluate(() => DspLogic.clockLabel(DspLogic.zoneParts(new Date(), 'America/Regina')));
@@ -106,11 +123,11 @@ await page.waitForFunction(() => document.getElementById('dsp-clock') && documen
 async function post(text, opts = {}) {
   if (opts.park) {
     await page.click('#dsp-park');
-    await page.waitForSelector('#dsp-parkbox button');
-    const buttons = await page.$$('#dsp-parkbox button');
+    await page.waitForSelector('#dsp-sheet #dsp-parkbox button');
+    const buttons = await page.$$('#dsp-sheet #dsp-parkbox button[data-park]');
     await buttons[0].click();
+    await page.waitForSelector('#dsp-park-chip-btn');
   }
-  if (opts.rush) await page.click('#dsp-rush');
   await page.$eval('#dsp-text', (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, text);
   await page.click('#dsp-post');
   await delay(50);
@@ -121,11 +138,18 @@ async function bands() {
 
 await post('plain one');
 await post('new customer two');
-await post('rush stop', { rush: true });
+await post('asap Sam');
 let rows = await bands();
 const active = rows.filter(r => r.band === 'active').map(r => r.text);
-if (active.join('|') !== 'rush stop|new customer two|plain one') fail('priority order', active.join('|'));
-else ok('open posts sort rush, then new customer, then plain');
+if (active.join('|') !== 'asap Sam|new customer two|plain one') fail('priority order', active.join('|'));
+else ok('open posts sort by time, then new customer, then plain');
+const rushGone = await page.evaluate(() => ({
+  composer: !!document.getElementById('dsp-rush'),
+  buttons: [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Rush'),
+  badges: [...document.querySelectorAll('.dsp-badge')].some(b => /rush/i.test(b.textContent)),
+}));
+if (rushGone.composer || rushGone.buttons || rushGone.badges) fail('rush control still present', JSON.stringify(rushGone));
+else ok('rush button, toggle, and badge are gone');
 
 const before = await page.$eval('#dsp-feed', el => el.dataset.ids);
 await page.focus('#dsp-text');
@@ -133,7 +157,7 @@ await page.keyboard.type('still typing');
 await page.evaluate(() => {
   const st = window._dspHandle.getState();
   const plain = st.posts.find(p => p.text === 'plain one');
-  plain.rush = true;
+  plain.first_time = true;
   window._dspHandle.softRender();
 });
 const during = await page.$eval('#dsp-feed', el => el.dataset.ids);
@@ -146,7 +170,7 @@ await page.$eval('#dsp-text', el => el.blur());
 await delay(700);
 const after = await bands();
 const activeAfter = after.filter(r => r.band === 'active').map(r => r.text);
-if (activeAfter[0] !== 'plain one' && activeAfter[0] !== 'rush stop') fail('sort resumes after typing', activeAfter.join('|'));
+if (activeAfter[0] !== 'asap Sam') fail('sort resumes after typing', activeAfter.join('|'));
 else ok('sort resumes after typing');
 
 await page.$eval('#dsp-text', el => { el.value = ''; });

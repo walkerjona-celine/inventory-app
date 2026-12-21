@@ -299,10 +299,6 @@
   function looksFirstTime(text) {
     return /\b(first[\s-]*time|1st[\s-]*time|new\s+(?:customer|cust|client|account|acct)|first\s+(?:customer|order|stop))\b/i.test(String(text || ''));
   }
-  function looksRush(text) {
-    return /\b(rush|asap|a\.s\.a\.p\.?|urgent|priority)\b/i.test(String(text || ''));
-  }
-
   function toMinutes(h, min, ap, nowMin) {
     if (!isFinite(h) || !isFinite(min) || min < 0 || min > 59) return null;
     if (ap) {
@@ -348,7 +344,6 @@
     const nowMin = p.hour * 60 + p.minute;
     let s = 0;
     const commit = commitmentOf(post && post.text, p);
-    if (post && post.rush) s += 20000;
     if (commit && commit.asap) s += 15000;
     if (post && post.first_time) s += 9000;
     if (post && post.status === 'progress') s += 800;
@@ -364,7 +359,6 @@
   function rankNotes(post, now) {
     const p = asParts(now);
     const notes = [];
-    if (post.rush) notes.push('Rush');
     if (post.first_time) notes.push('New customer');
     const c = commitmentOf(post.text, p);
     if (c && c.asap) notes.push('ASAP');
@@ -385,8 +379,6 @@
       by: '',
       by_id: '',
       status: 'open',
-      rush: false,
-      rush_manual: false,
       first_time: false,
       first_manual: false,
       scheduled_for: '',
@@ -400,7 +392,6 @@
   }
   function applyText(post, todayIso) {
     const p = Object.assign(blankPost(''), post, { text: String((post && post.text) || '') });
-    if (!p.rush_manual) p.rush = looksRush(p.text);
     if (!p.first_manual) p.first_time = looksFirstTime(p.text);
     if (p.done_via === 'tap' || p.done_via === 'reopened') return p;
     const sched = p.schedule_manual
@@ -451,9 +442,6 @@
     } else if (action === 'resume') {
       p.status = 'open';
       p.done_via = p.done_via === 'tap' ? '' : p.done_via;
-    } else if (action === 'rush') {
-      p.rush = !p.rush;
-      p.rush_manual = true;
     } else if (action === 'first') {
       p.first_time = !p.first_time;
       p.first_manual = true;
@@ -649,7 +637,7 @@
   const api = {
     SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS,
     pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, formatMin, dayLabel,
-    parseSchedule, looksCompleted, looksFirstTime, looksRush, commitmentOf, priorityScore, rankNotes,
+    parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
     blankPost, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     parseMoney, pocketToday, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
