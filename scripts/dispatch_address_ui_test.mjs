@@ -50,8 +50,16 @@ await page.evaluateOnNewDocument(() => {
       let body = photon ? { features: [] } : [];
       if (/2410/.test(q) && /22nd/i.test(q)) {
         body = photon
-          ? { features: [{ properties: { name: '2410 22nd St W', housenumber: '2410', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.7012, 52.1328] } }] }
-          : [{ display_name: '2410, 22nd Street West, Saskatoon, Saskatchewan, Canada', lat: '52.1328', lon: '-106.7012', address: { house_number: '2410', road: '22nd Street West', city: 'Saskatoon', state: 'Saskatchewan', country_code: 'ca' } }];
+          ? { features: [
+              { properties: { name: '22nd St W', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.7012, 52.1328] } },
+              { properties: { name: '22nd Street', housenumber: '2410', street: '22nd Street', city: 'Minneapolis', state: 'Minnesota', country: 'United States', countrycode: 'US' }, geometry: { coordinates: [-93.27, 44.96] } },
+              { properties: { name: 'Queen Street', housenumber: '2410', street: 'Queen Street', city: 'Toronto', state: 'Ontario', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-79.38, 43.65] } },
+              { properties: { name: 'Stephen Avenue', housenumber: '2410', street: 'Stephen Avenue', city: 'Calgary', state: 'Alberta', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-114.07, 51.04] } },
+              { properties: { name: 'Martensville', city: 'Martensville', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.6667, 52.2897] } },
+              { properties: { name: 'Warman', town: 'Warman', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.5842, 52.3219] } },
+              { properties: { name: 'Regina', city: 'Regina', state: 'SK', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-104.6189, 50.4452] } },
+            ] }
+          : [{ display_name: '22nd Street West, Saskatoon, Saskatchewan, Canada', lat: '52.1328', lon: '-106.7012', address: { road: '22nd Street West', city: 'Saskatoon', state: 'Saskatchewan', country_code: 'ca' } }];
       } else if (/Martensville/i.test(q)) {
         body = photon
           ? { features: [{ properties: { name: 'Martensville', city: 'Martensville', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.6667, 52.2897] } }] }
@@ -100,19 +108,63 @@ else ok('autocomplete waits until 3 or more characters');
 
 await page.type('#sheet-address', '10 22nd St W');
 await page.waitForSelector('#sheet-address + .dsp-addr-suggest .dsp-place-hit, .dsp-addr-row .dsp-place-hit', { timeout: 4000 });
-const streetSuggest = await page.$eval('.dsp-addr-row .dsp-place-hit', el => el.innerText);
+const streetSuggest = await page.$eval('.dsp-addr-row .dsp-addr-suggest', el => el.innerText);
 if (!/2410 22nd St W/.test(streetSuggest) || !/Saskatoon, SK/.test(streetSuggest)) fail('saskatoon street suggestion', streetSuggest);
-else ok('typing 2410 22nd St W shows the west-quadrant street and Saskatoon, SK');
+else ok('typing 2410 22nd St W keeps the house number on a street-level OSM hit and shows Saskatoon, SK');
+if (/Minneapolis|Toronto|Calgary|Ontario|Alberta|Minnesota/.test(streetSuggest)) fail('out of province suggestion', streetSuggest);
+else ok('mocked US, Ontario, and Alberta Photon hits never appear in the dropdown');
+if (!/Martensville, SK/.test(streetSuggest) || !/Warman, SK/.test(streetSuggest) || !/Regina, SK/.test(streetSuggest)) fail('sk towns suggestion', streetSuggest);
+else ok('surrounding SK towns appear with their real town name and SK');
+
 await page.$eval('.dsp-addr-row .dsp-place-hit', el => {
-  el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+  el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+});
+const afterDown = await page.evaluate(() => ({
+  address: document.getElementById('sheet-address').value,
+  pin: document.getElementById('sheet-pin').value,
+  open: document.querySelectorAll('.dsp-addr-row .dsp-place-hit').length,
+}));
+if (afterDown.address !== '2410 22nd St W' || afterDown.pin || afterDown.open < 1) fail('pointerdown selected suggestion', JSON.stringify(afterDown));
+else ok('pointerdown on a suggestion does not fill the Street address or pin');
+
+const dragTarget = await page.$('.dsp-addr-row .dsp-place-hit');
+const dragBox = await dragTarget.boundingBox();
+await page.evaluate(({ x, y }) => {
+  const hit = document.querySelector('.dsp-addr-row .dsp-place-hit');
+  const list = document.querySelector('.dsp-addr-row .dsp-addr-suggest');
+  const fire = (type, cx, cy) => {
+    hit.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, pointerId: 1, pointerType: 'touch' }));
+  };
+  fire('pointerdown', x, y);
+  fire('pointermove', x, y + 28);
+  list.dispatchEvent(new Event('scroll'));
+  fire('pointerup', x, y + 28);
+  hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y + 28 }));
+}, { x: dragBox.x + 12, y: dragBox.y + 12 });
+await delay(80);
+const afterDrag = await page.evaluate(() => ({
+  address: document.getElementById('sheet-address').value,
+  pin: document.getElementById('sheet-pin').value,
+  open: document.querySelectorAll('.dsp-addr-row .dsp-place-hit').length,
+}));
+if (afterDrag.address !== '2410 22nd St W' || afterDrag.pin || afterDrag.open < 1) fail('drag selected suggestion', JSON.stringify(afterDrag));
+else ok('pointer drag or scroll over a suggestion does not select it or close the dropdown');
+
+await page.$eval('.dsp-addr-row .dsp-place-hit', el => {
+  const box = el.getBoundingClientRect();
+  const x = box.left + 12;
+  const y = box.top + 12;
+  el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch' }));
+  el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: x + 2, clientY: y + 1, pointerId: 1, pointerType: 'touch' }));
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x + 2, clientY: y + 1 }));
 });
 const streetFilled = await page.evaluate(() => ({
   address: document.getElementById('sheet-address').value,
   pin: document.getElementById('sheet-pin').value,
   open: document.querySelectorAll('.dsp-addr-row .dsp-place-hit').length,
 }));
-if (!/2410 22nd St W/.test(streetFilled.address) || !/Saskatoon, SK/.test(streetFilled.address) || !/52\.1328/.test(streetFilled.pin) || !/-106\.7012/.test(streetFilled.pin) || streetFilled.open) fail('pointerdown street fill', JSON.stringify(streetFilled));
-else ok('pointerdown on a Street address suggestion fills the formatted address and pin');
+if (!/2410 22nd St W/.test(streetFilled.address) || !/Saskatoon, SK/.test(streetFilled.address) || !/52\.1328/.test(streetFilled.pin) || !/-106\.7012/.test(streetFilled.pin) || streetFilled.open) fail('clean tap street fill', JSON.stringify(streetFilled));
+else ok('a clean tap on a Street address suggestion fills the formatted address and pin');
 
 await page.click('#sheet-address-add');
 const rows = await page.$$('#sheet-addresses .dsp-addr-row');
@@ -141,6 +193,8 @@ if (urls.some(url => /Saskatoon(%20|\+| )SK/i.test(decodeURIComponent(url)))) fa
 else ok('live lookups search the typed query without injecting Saskatoon SK');
 if (!urls.some(url => /Martensville/.test(decodeURIComponent(url)) && /countrycodes=ca|photon\.komoot\.io/.test(url))) fail('martensville request', urls.join(' | '));
 else ok('Martensville lookup goes to Photon or Nominatim with the typed town');
+if (!urls.some(url => /photon\.komoot\.io/.test(url) && /bbox=-110\.01,48\.99,-101\.36,60\.01/.test(url) && /limit=10/.test(url))) fail('photon saskatchewan bbox', urls.join(' | '));
+else ok('Photon lookups send the Saskatchewan bbox and limit 10');
 
 await page.click('#sheet-cancel');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));

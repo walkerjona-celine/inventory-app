@@ -1303,17 +1303,113 @@ const DspUI = {
     }
     function hideAddressSuggest(lookup) {
       if (!lookup) return;
+      const input = lookup.querySelector('input');
+      if (input) {
+        input._addrSeq = (input._addrSeq || 0) + 1;
+        clearTimeout(input._addrTimer);
+      }
       const list = lookup.querySelector('.dsp-addr-suggest');
       const status = lookup.querySelector('.dsp-addr-status');
-      if (list) { list.hidden = true; list.innerHTML = ''; }
+      if (list) { list.hidden = true; list.innerHTML = ''; list._results = []; }
       if (status) { status.hidden = true; status.textContent = ''; }
+      lookup._touching = false;
+      lookup._ptr = null;
+    }
+    function lookupScrollPos(lookup) {
+      const list = lookup && lookup.querySelector('.dsp-addr-suggest');
+      const sheet = lookup && lookup.closest('.dsp-sheet');
+      return (list ? list.scrollTop : 0) + (sheet ? sheet.scrollTop : 0) + (window.scrollY || window.pageYOffset || 0);
+    }
+    function pointerPoint(e) {
+      if (!e) return { x: 0, y: 0 };
+      if (e.touches && e.touches[0]) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      if (e.changedTouches && e.changedTouches[0]) return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+      return { x: e.clientX || 0, y: e.clientY || 0 };
+    }
+    function markLookupTouch(lookup, e) {
+      if (!lookup) return;
+      const pt = pointerPoint(e);
+      lookup._touching = true;
+      lookup._ptr = {
+        x: pt.x,
+        y: pt.y,
+        scroll: lookupScrollPos(lookup),
+        moved: false,
+      };
+    }
+    function trackLookupMove(lookup, e) {
+      if (!lookup || !lookup._ptr) return;
+      const pt = pointerPoint(e);
+      const dx = pt.x - lookup._ptr.x;
+      const dy = pt.y - lookup._ptr.y;
+      if (Math.hypot(dx, dy) >= 10) lookup._ptr.moved = true;
+      if (Math.abs(lookupScrollPos(lookup) - lookup._ptr.scroll) > 0) lookup._ptr.moved = true;
+    }
+    function endLookupTouch(lookup) {
+      if (!lookup) return;
+      clearTimeout(lookup._touchTimer);
+      lookup._touchTimer = setTimeout(() => { lookup._touching = false; }, 420);
+    }
+    function genuineSuggestTap(lookup) {
+      const ptr = lookup && lookup._ptr;
+      if (!ptr) return true;
+      if (ptr.moved) return false;
+      if (Math.abs(lookupScrollPos(lookup) - ptr.scroll) > 0) return false;
+      return true;
+    }
+    function bindAddressOutsideClose() {
+      if (document._dspAddrOutsideBound) return;
+      document._dspAddrOutsideBound = true;
+      document.addEventListener('pointerdown', e => {
+        document.querySelectorAll('.dsp-addr-lookup').forEach(lookup => {
+          if (lookup.contains(e.target)) return;
+          hideAddressSuggest(lookup);
+        });
+      }, true);
+    }
+    function bindSuggestList(list, input, lookup) {
+      if (!list || list._pickBound) return;
+      list._pickBound = true;
+      const start = e => { markLookupTouch(lookup, e); };
+      const move = e => { trackLookupMove(lookup, e); };
+      const end = () => { endLookupTouch(lookup); };
+      list.addEventListener('pointerdown', start);
+      list.addEventListener('touchstart', start, { passive: true });
+      list.addEventListener('pointermove', move);
+      list.addEventListener('touchmove', move, { passive: true });
+      list.addEventListener('pointerup', end);
+      list.addEventListener('pointercancel', end);
+      list.addEventListener('touchend', end);
+      list.addEventListener('touchcancel', end);
+      list.addEventListener('scroll', () => {
+        if (lookup._ptr) lookup._ptr.moved = true;
+        lookup._touching = true;
+        endLookupTouch(lookup);
+      });
+      list.addEventListener('click', e => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-place-hit]') : null;
+        if (!btn || !list.contains(btn)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!genuineSuggestTap(lookup)) return;
+        if (lookup._picking) return;
+        const results = list._results || [];
+        const hit = results[Number(btn.dataset.placeHit)];
+        if (!hit) return;
+        lookup._picking = true;
+        applyAddressHit(input, lookup, hit);
+        setTimeout(() => { lookup._picking = false; }, 250);
+      });
     }
     function bindAddressAutocomplete(wrap) {
       if (!wrap) return;
+      bindAddressOutsideClose();
       wrap.querySelectorAll('.dsp-addr-lookup input').forEach(input => {
         if (input._addrBound) return;
         input._addrBound = true;
         const lookup = input.closest('.dsp-addr-lookup');
+        const list = lookup && lookup.querySelector('.dsp-addr-suggest');
+        bindSuggestList(list, input, lookup);
         input.addEventListener('input', () => {
           input._addrSeq = (input._addrSeq || 0) + 1;
           const seq = input._addrSeq;
@@ -1328,15 +1424,25 @@ const DspUI = {
         input.addEventListener('keydown', e => {
           if (e.key === 'Escape') hideAddressSuggest(lookup);
         });
-        input.addEventListener('blur', () => {
-          setTimeout(() => {
-            if (!lookup) return;
-            if (lookup.contains(document.activeElement)) return;
-            if (lookup._picking) return;
-            hideAddressSuggest(lookup);
-          }, 180);
-        });
       });
+      const sheet = wrap.classList && wrap.classList.contains('dsp-sheet') ? wrap : wrap.closest('.dsp-sheet');
+      if (sheet && !sheet._addrScrollBound) {
+        sheet._addrScrollBound = true;
+        sheet.addEventListener('scroll', () => {
+          sheet._addrScrolling = true;
+          clearTimeout(sheet._addrScrollTimer);
+          sheet._addrScrollTimer = setTimeout(() => { sheet._addrScrolling = false; }, 420);
+          sheet.querySelectorAll('.dsp-addr-lookup').forEach(lookup => {
+            if (lookup._ptr) lookup._ptr.moved = true;
+            lookup._touching = true;
+            endLookupTouch(lookup);
+          });
+        }, { passive: true });
+        sheet.addEventListener('touchstart', () => {
+          const open = sheet.querySelector('.dsp-addr-suggest:not([hidden])');
+          if (open) sheet._addrTouching = true;
+        }, { passive: true });
+      }
     }
     async function runAddressSuggest(input, lookup, seq) {
       if (!input || !lookup || !window.DspMap || !DspMap.searchPlaces) return;
@@ -1363,18 +1469,8 @@ const DspUI = {
       if (!list) return;
       list.hidden = false;
       list.innerHTML = DspDir.placeResultsHtml(results);
-      list.querySelectorAll('[data-place-hit]').forEach(btn => {
-        const pick = e => {
-          if (e) { e.preventDefault(); e.stopPropagation(); }
-          if (lookup._picking) return;
-          lookup._picking = true;
-          applyAddressHit(input, lookup, results[Number(btn.dataset.placeHit)]);
-          setTimeout(() => { lookup._picking = false; }, 250);
-        };
-        btn.addEventListener('pointerdown', pick);
-        btn.addEventListener('mousedown', e => { e.preventDefault(); });
-        btn.addEventListener('click', pick);
-      });
+      list._results = results;
+      bindSuggestList(list, input, lookup);
     }
     function applyAddressHit(input, lookup, hit) {
       if (!input || !hit) return;
