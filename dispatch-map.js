@@ -320,6 +320,24 @@
     const p = parts || {};
     return String(p.city || p.town || p.village || p.hamlet || p.municipality || p.county || '').trim();
   }
+  function looksLikeStreetName(text) {
+    const s = String(text || '').trim();
+    if (!s) return false;
+    return /\b(st|street|ave|avenue|rd|road|drive|dr|blvd|boulevard|cres|crescent|way|hwy|highway|trail|place|pl|court|ct|terr|terrace|lane|ln|bay|gate|close)\b/i.test(s);
+  }
+  function tidyStreetField(street) {
+    const s = String(street || '').trim();
+    if (!s) return '';
+    return s.split(',')[0].trim();
+  }
+  function completePlaceParts(parts, name) {
+    const p = Object.assign({}, parts || {});
+    p.street = tidyStreetField(p.street);
+    const n = String(name || '').trim();
+    if (!p.street && n && looksLikeStreetName(n)) p.street = n;
+    if (!placeLocality(p) && n && !p.housenumber && !p.street && !looksLikeStreetName(n)) p.city = n;
+    return p;
+  }
   function cleanPlaceAddress(parts) {
     const street = [parts.housenumber, parts.street].filter(Boolean).join(' ').trim();
     const city = placeLocality(parts);
@@ -489,7 +507,8 @@
       const coords = feat && feat.geometry && feat.geometry.coordinates || [];
       const pin = finitePin(coords[1], coords[0]);
       if (!pin) return;
-      const parts = {
+      const name = String(props.name || props.street || '').trim();
+      const parts = completePlaceParts({
         housenumber: props.housenumber,
         street: props.street,
         city: props.city,
@@ -500,8 +519,7 @@
         county: props.county,
         state: props.state,
         fallback: props.name,
-      };
-      const name = String(props.name || props.street || '').trim();
+      }, name);
       const address = cleanPlaceAddress(parts);
       if (!name && !address) return;
       out.push(placeHit({
@@ -533,7 +551,7 @@
       if (!pin) return;
       const addr = row.address || {};
       const name = String(row.name || addr.amenity || addr.shop || addr.building || '').trim();
-      const parts = {
+      const parts = completePlaceParts({
         housenumber: addr.house_number,
         street: addr.road || addr.pedestrian,
         city: addr.city,
@@ -544,7 +562,7 @@
         county: addr.county,
         state: addr.state,
         fallback: row.display_name,
-      };
+      }, name);
       const address = cleanPlaceAddress(parts);
       if (!name && !address) return;
       out.push(placeHit({
