@@ -203,7 +203,7 @@ await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.waitForSelector('#dsp-feed');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sam Lee 2 boxes/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  el.querySelector('button[data-act="delivered"]').click();
+  el.querySelector('button[data-act="close"]').click();
 });
 await delay(80);
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());

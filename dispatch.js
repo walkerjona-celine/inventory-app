@@ -210,7 +210,11 @@ function dspCoerce(p) {
   Object.keys(b).forEach(k => { if (p[k] !== undefined && p[k] !== null) b[k] = p[k]; });
   b.id = String(p.id || '');
   b.text = String(p.text || '');
-  b.status = ['open', 'progress', 'circle', 'done', 'scheduled'].indexOf(p.status) >= 0 ? p.status : 'open';
+  let status = p.status;
+  if (status === 'progress' || status === 'in_progress') status = 'open';
+  if (status === 'delivered') status = 'done';
+  b.status = ['open', 'circle', 'done', 'scheduled'].indexOf(status) >= 0 ? status : 'open';
+  b.outcome = DspLogic.isCloseOutcome(p.outcome) ? p.outcome : '';
   b.first_time = !!p.first_time;
   b.first_manual = !!p.first_manual;
   b.schedule_manual = !!p.schedule_manual;
@@ -727,10 +731,9 @@ const DspUI = {
     function statusPills(post, band) {
       const flags = [];
       if (post.first_time) flags.push('<span class="dsp-badge new">New</span>');
-      if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
       if (band === 'circle') flags.push('<span class="dsp-badge circle">No answer</span>');
       if (band === 'scheduled') flags.push(`<span class="dsp-badge future">Future · ${dspEsc(parkChipLabel(post.scheduled_for) || L.dayLabel(post.scheduled_for, todayIso()))}</span>`);
-      if (band === 'done') flags.push('<span class="dsp-badge done">Delivered</span>');
+      if (band === 'done') flags.push(`<span class="dsp-badge done">${dspEsc(L.doneOutcomeLabel(post))}</span>`);
       if (L.isNote(post)) flags.push('<span class="dsp-badge note">Note</span>');
       if (post.claimed_by && window.DspSync) flags.push(`<span class="dsp-badge claim">${dspEsc(DspSync.claimLabel(post.claimed_by))}</span>`);
       const alert = state.alerts[post.id];
@@ -756,7 +759,7 @@ const DspUI = {
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
         ${body}
       </article>`;
     }
@@ -778,7 +781,9 @@ const DspUI = {
       if (band === 'done') {
         return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-quiet" data-act="reopen">Undo</button>${more}</div>`;
       }
-      return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-done" data-act="delivered">Delivered</button>${more}</div>`;
+      const outcome = L.smartCloseOutcome(post.text);
+      const picks = (L.CLOSE_OUTCOMES || []).map(item => `<option value="${dspEsc(item)}">${dspEsc(item)}</option>`).join('');
+      return `<div class="dsp-actions dsp-actions-slim"><div class="dsp-split"><button type="button" class="go-done" data-act="close" data-outcome="${dspEsc(outcome)}">${dspEsc(outcome)}</button><select class="dsp-close-pick" aria-label="Close-out"><option value="" selected>▾</option>${picks}</select></div>${more}</div>`;
     }
     function parkPanel(post) {
       const today = todayIso();
@@ -1152,7 +1157,7 @@ const DspUI = {
             return;
           }
           closeSheet();
-          onAct(postId, act, btn.dataset.iso || '');
+          onAct(postId, act, btn.dataset.outcome || btn.dataset.iso || '');
         };
       });
     }
@@ -1882,7 +1887,7 @@ const DspUI = {
       let next = post;
       if (act === 'claim') next = window.DspSync ? DspSync.applyClaim(post, state.me, state.meId, nowIso) : post;
       else if (act === 'park-day' || act === 'unpark') next = L.parkPost(post, act === 'unpark' ? '' : extra, todayIso(), nowIso);
-      else next = L.setStatus(post, act, nowIso);
+      else next = L.setStatus(post, act, nowIso, extra);
       state.paused = false;
       state.frozenIds = null;
       state.parkingId = null;
@@ -1907,12 +1912,18 @@ const DspUI = {
         openPostSheet(card.dataset.id);
         return;
       }
-      onAct(card.dataset.id, btn.dataset.act, btn.dataset.iso || '');
+      onAct(card.dataset.id, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || '');
     });
     feed.addEventListener('change', e => {
-      if (!e.target.classList || !e.target.classList.contains('dsp-park-date')) return;
       const card = e.target.closest('[data-id]');
       if (!card) return;
+      if (e.target.classList && e.target.classList.contains('dsp-close-pick')) {
+        const outcome = e.target.value || '';
+        e.target.value = '';
+        if (outcome) onAct(card.dataset.id, 'close', outcome);
+        return;
+      }
+      if (!e.target.classList || !e.target.classList.contains('dsp-park-date')) return;
       onAct(card.dataset.id, 'park-day', e.target.value || '');
     });
 
