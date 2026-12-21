@@ -146,6 +146,23 @@ ok('500-contact preview and apply stay snappy', bulkMs < 1500, String(bulkMs) + 
 const bulkSorted = C.sortImportPreview(bulkPreview).map(item => item.row.incoming.name);
 eq('500 preview display starts at Person 1', bulkSorted[0], 'Person 1');
 ok('500 preview display uses natural order', bulkSorted.indexOf('Person 2') < bulkSorted.indexOf('Person 10') && bulkSorted[bulkSorted.length - 1] === 'Person 500');
+const bulkAgain = C.applyImport(bulkPreview, bulkApplied.customers);
+eq('re-running applyImport creates no second 500 batch', bulkAgain.created.length, 0);
+eq('re-running applyImport keeps 500 unique customers', bulkAgain.customers.length, 500);
+ok('re-running applyImport keeps unique customer keys', new Set(bulkAgain.customers.map(c => C.customerKey(c.id))).size === 500);
+const replayPreview = C.previewImport(incoming, customers);
+const replayFirst = C.applyImport(replayPreview, customers);
+const replaySecond = C.applyImport(replayPreview, replayFirst.customers);
+ok('re-running applyImport does not duplicate the new csv person', replaySecond.customers.filter(c => c.name === 'New Person').length === 1);
+eq('re-running applyImport creates no extra csv rows', replaySecond.created.length, 0);
+const addrPreview = C.previewImport([
+  { name: 'Pat Ng', phones: [], addresses: ['18 River'] },
+], [C.coerceCustomer({ id: 'c-addr', name: 'Pat Ng', phones: [], addresses: ['18 River'] })]);
+addrPreview[0].action = 'create';
+const addrApplied = C.applyImport(addrPreview, [C.coerceCustomer({ id: 'c-addr', name: 'Pat Ng', phones: [], addresses: ['18 River'] })]);
+ok('applyImport merges a matching name and address instead of creating a second card', addrApplied.created.length === 0 && addrApplied.customers.filter(c => c.name === 'Pat Ng').length === 1);
+const committedPreview = replayPreview.map(row => Object.assign({}, row, { committed: true }));
+eq('committed preview rows cannot be applied again', C.applyImport(committedPreview, replayFirst.customers).created.length, 0);
 
 // Storage keys stay on the Phase 1 settings table and posts stay distinct.
 ok('post key is not a customer key', C.isPostKey('dsp:abc123'));

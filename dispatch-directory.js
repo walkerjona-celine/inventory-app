@@ -255,8 +255,10 @@
 
   function importHtml(state) {
     const preview = state.importPreview || [];
+    const importing = !!state.importing;
     const counts = C.importPreviewCounts ? C.importPreviewCounts(preview) : { total: preview.length, created: preview.length, merged: 0, skipped: 0, ready: preview.length };
     const ordered = C.sortImportPreview ? C.sortImportPreview(preview) : preview.map((row, index) => ({ row: row, index: index }));
+    const lock = importing ? ' disabled' : '';
     const rows = ordered.map(item => {
       const row = item.row;
       const i = item.index;
@@ -267,25 +269,28 @@
         <p class="muted">${why}</p>
         <p>${esc((row.incoming.phones || []).map(C.phoneNumber).join(', ') || 'No phone')}</p>
         <div class="chips">
-          <button type="button" class="chip${row.action === 'create' ? ' on' : ''}" data-imp-act="create">Create</button>
-          <button type="button" class="chip${row.action === 'merge' ? ' on' : ''}" data-imp-act="merge" ${row.match ? '' : 'disabled'}>Merge</button>
-          <button type="button" class="chip${row.action === 'skip' ? ' on' : ''}" data-imp-act="skip">Skip</button>
+          <button type="button" class="chip${row.action === 'create' ? ' on' : ''}" data-imp-act="create"${lock}>Create</button>
+          <button type="button" class="chip${row.action === 'merge' ? ' on' : ''}" data-imp-act="merge" ${row.match && !importing ? '' : 'disabled'}>Merge</button>
+          <button type="button" class="chip${row.action === 'skip' ? ' on' : ''}" data-imp-act="skip"${lock}>Skip</button>
         </div>
       </article>`;
     }).join('');
+    const applyDisabled = importing || !counts.ready;
+    const applyLabel = importing ? 'Importing…' : ('Import all (' + counts.ready + ')');
     const bar = preview.length ? `<div class="dsp-import-bar" id="dsp-import-bar">
         <p class="dsp-import-summary" id="dsp-import-summary">${counts.total} contact${counts.total === 1 ? '' : 's'} · ${counts.created} new · ${counts.merged} merged · ${counts.skipped} skipped</p>
+        ${importing ? '<p class="dsp-import-status" id="dsp-import-status">Saving contacts…</p>' : ''}
         <div class="dsp-import-acts">
-          <button type="button" class="big" id="dsp-import-apply"${counts.ready ? '' : ' disabled'}>Import all (${counts.ready})</button>
-          <button type="button" class="big alt" id="dsp-import-clear">Clear</button>
+          <button type="button" class="big" id="dsp-import-apply"${applyDisabled ? ' disabled' : ''}>${applyLabel}</button>
+          <button type="button" class="big alt" id="dsp-import-clear"${importing ? ' disabled' : ''}>Clear</button>
         </div>
       </div>` : '';
     return `<div class="dsp-dir" id="dsp-import">
-      <button type="button" class="big alt" id="dsp-import-back">← Back to Customers</button>
+      <button type="button" class="big alt" id="dsp-import-back"${importing ? ' disabled' : ''}>← Back to Customers</button>
       <p class="dsp-hint">Import a .vcf or .csv from the phone. Duplicates are previewed so you can merge or skip.</p>
       <label for="dsp-import-file">Choose file</label>
-      <input type="file" id="dsp-import-file" accept=".vcf,.csv,text/vcard,text/x-vcard,text/csv">
-      ${preview.length ? `${bar}${rows}` : '<p class="card">No file loaded yet.</p>'}
+      <input type="file" id="dsp-import-file" accept=".vcf,.csv,text/vcard,text/x-vcard,text/csv"${importing ? ' disabled' : ''}>
+      ${preview.length ? `${bar}${rows}` : (importing ? '<p class="card" id="dsp-import-status">Saving contacts…</p>' : '<p class="card">No file loaded yet.</p>')}
     </div>`;
   }
 
