@@ -575,6 +575,29 @@
     }).join('')}</div>`;
   }
 
+  function pickMeetSheetHtml(state) {
+    const query = (state && state.meetPickQuery) || '';
+    const rows = C.searchMeets((state && state.meets) || [], query);
+    const list = rows.map(meet => {
+      const place = meet.address || ((meet.aliases || []).length ? ('Also ' + meet.aliases.join(', ')) : '');
+      return `<article class="card dsp-pick-row dsp-meet-pick-row" data-meet-id="${esc(meet.id)}">
+        <button type="button" class="dsp-pick-main dsp-meet-pick" data-meet-id="${esc(meet.id)}" data-insert="${esc(C.meetSpotInsertText(meet)).replace(/\n/g, '&#10;')}">
+          <strong>${esc(meet.name || 'Meet spot')}</strong>
+          ${place ? `<span class="muted">${esc(place)}</span>` : '<span class="muted">Saved Meet Spot</span>'}
+        </button>
+      </article>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Meet Spot">
+        ${sheetTop('Meet Spot')}
+        <label for="dsp-meet-pick-q">Search meet spots</label>
+        <input type="text" id="dsp-meet-pick-q" value="${esc(query)}" placeholder="Name, alias, address" autocomplete="off">
+        <div id="dsp-meet-pick-list">${list || '<p class="card">No meet spots match that search.</p>'}</div>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+
   function pickCustomerSheetHtml(state) {
     const query = (state && state.pickQuery) || '';
     const rows = C.searchCustomers((state && state.customers) || [], query);
@@ -826,7 +849,7 @@
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
-    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, contactSheetHtml, shareFile,
+    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
     postTextHtml, addressRowsPreview, addrLinkHtml,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;

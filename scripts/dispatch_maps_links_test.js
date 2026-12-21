@@ -78,6 +78,10 @@ ok('feed saved home address uses the saved pin', /destination=52\.14,-106\.66/.t
 
 const meetPost = D.postTextHtml({ text: 'Riley Cho\nCheese Toast\n3 cf\n306-555-0199' }, customers, meets);
 ok('feed meet spot alias uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetPost) && /destination=52\.129867,-106\.708511/.test(meetPost));
+const meetAfterProduct = D.postTextHtml({ text: 'Riley Cho\n3 cf\nCheese Toast\n$40' }, customers, meets);
+ok('feed Meet Spot after the product line still uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetAfterProduct) && /destination=52\.129867,-106\.708511/.test(meetAfterProduct));
+const meetAfterPrice = D.postTextHtml({ text: 'Riley Cho\n3 cf\n$40\nCheese Toast' }, customers, meets);
+ok('feed Meet Spot after a $ price line still uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetAfterPrice) && /destination=52\.129867,-106\.708511/.test(meetAfterPrice));
 ok('feed phone line stays plain', meetPost.indexOf('306-555-0199') >= 0 && !/dsp-addr-link[^>]*>306-555-0199/.test(meetPost));
 ok('feed does not turn the customer name into a maps link', !/dsp-addr-link[^>]*>Riley Cho/.test(meetPost));
 

@@ -275,6 +275,9 @@ const overlap = await page.evaluate(() => {
   const jumpBox = jump && !jump.hidden ? box(jump) : null;
   return {
     jumpHidden: !jump || jump.hidden,
+    jumpText: jump ? jump.textContent.trim() : '',
+    jumpLabel: jump ? (jump.getAttribute('aria-label') || '') : '',
+    jumpTitle: jump ? (jump.getAttribute('title') || '') : '',
     jump: jumpBox,
     more: box(more),
     paid: box(paid),
@@ -283,8 +286,9 @@ const overlap = await page.evaluate(() => {
     lastText: last && (last.querySelector('.dsp-text') || {}).textContent,
   };
 });
-if (!overlap.more || overlap.moreHit || overlap.paidHit) fail('Open overlaps last post buttons', JSON.stringify(overlap));
-else ok('last post ••• and Paid stay clear of the Open control when scrolled to the bottom');
+if (!overlap.more || overlap.moreHit || overlap.paidHit) fail('Active jump overlaps last post buttons', JSON.stringify(overlap));
+else if (overlap.jumpText !== '↓ Active' || overlap.jumpLabel !== '↓ Active' || overlap.jumpTitle !== '↓ Active') fail('Active jump label', JSON.stringify(overlap));
+else ok('last post ••• and Paid stay clear of the Active jump control when scrolled to the bottom');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Open overlap 10/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
