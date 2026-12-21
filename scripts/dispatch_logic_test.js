@@ -140,6 +140,14 @@ eq('pocket cash in', pocket.cash, 200);
 eq('pocket expenses', pocket.expense, 20);
 eq('pocket net', pocket.pocket, 180);
 eq('pocket etransfer', pocket.etransfer, 50);
+const notePocket = L.pocketToday(pocketPosts.concat([
+  { text: 'Delivered $80 cash', status: 'done', kind: 'note', is_note: true, created_at: '2026-12-21T18:50:00Z' },
+  { text: 'Received $25 e-transfer', status: 'open', kind: 'note', is_note: true, created_at: '2026-12-21T18:55:00Z' },
+]), TODAY);
+eq('note cash stays out of pocket', notePocket.cash, 200);
+eq('note e-transfer stays out of pocket', notePocket.etransfer, 50);
+ok('note posts are detected', L.isNote({ kind: 'note', text: 'memo' }) && L.isNote({ is_note: true, text: 'memo' }));
+eq('note text with delivered stays a note', L.applyText({ text: 'Delivered sample', kind: 'note', is_note: true }, TODAY).status, 'open');
 
 // Roles. Lee and Habeeb default to Full / Admin. Anyone else defaults to Dispatch only.
 eq('Lee default full', L.effectiveAccess(null, 'lee@inventory.local', known).role, 'full');

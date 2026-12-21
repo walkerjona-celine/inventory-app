@@ -144,8 +144,11 @@
     return '';
   }
 
+  function isNotePost(post) {
+    return !!(post && (post.is_note || post.kind === 'note'));
+  }
   function isOpenStop(post) {
-    if (!post) return false;
+    if (!post || isNotePost(post)) return false;
     return post.status === 'open' || post.status === 'progress' || post.status === 'circle';
   }
   function detectAlerts(prevPosts, nextPosts, opts) {
@@ -275,7 +278,7 @@
     UNCLAIMED_PIN, CLAIM_COLORS, MAP_STYLES,
     readCache, writeCache, cacheHasData,
     readQueue, writeQueue, enqueue, compactQueue, queueCount, statusLabel,
-    detectAlerts, isOpenStop, claimLabel, claimColor, applyClaim, claimedDrivers,
+    detectAlerts, isNotePost, isOpenStop, claimLabel, claimColor, applyClaim, claimedDrivers,
     savedMapStyle, defaultMapStyle, resolveMapStyle, saveMapStyle, mapStyle,
     alertsMuted, setAlertsMuted, googleClientId, saveGoogleClientId, playChime,
   };

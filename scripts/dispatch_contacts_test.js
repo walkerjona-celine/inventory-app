@@ -147,7 +147,66 @@ eq('composer insert replaces the current word', inserted.text, 'meet Saskatoon I
 const named = C.suggestComposer('Sam', [C.coerceCustomer({ id: 'c9', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: ['44 Pine'] })], [], 3);
 ok('customer chip previews the saved address', named.some(s => /Sam Lee/.test(s.label) && /44 Pine/.test(s.label)));
 const withAddr = C.applyComposerInsert('Sam', 3, named[0].insert);
-eq('composer insert drops name and address on the next line', withAddr.text, 'Sam Lee\n44 Pine');
+eq('composer insert drops name and address on the next line', withAddr.text, 'Sam Lee\n44 Pine\n');
+
+// Multi-address cards, labeled vCard/CSV round-trip, and usual_meet_id stay Depot-only.
+const multi = C.coerceCustomer({
+  id: 'c-multi',
+  first_name: 'Pat',
+  last_name: 'Ng',
+  phones: [{ number: '3065557777', type: 'Mobile' }],
+  addresses: [
+    { label: 'Home', text: '18 River', lat: 52.11, lng: -106.61 },
+    { label: 'Work', text: '90 Broad' },
+    '12 Main',
+  ],
+  usual_meet_id: 'cheesetoast-restaurant',
+});
+eq('legacy string address stays Home', multi.addresses[2].label, 'Home');
+eq('work label kept', multi.addresses[1].label, 'Work');
+eq('usual_meet_id stored', multi.usual_meet_id, 'cheesetoast-restaurant');
+eq('usual_meet stays in sync', multi.usual_meet, 'cheesetoast-restaurant');
+const vcfMulti = C.customerToVcf(multi);
+ok('vcf exports Home address', /ADR;TYPE=HOME:;;18 River;;;;/.test(vcfMulti));
+ok('vcf exports Work address', /ADR;TYPE=WORK:;;90 Broad;;;;/.test(vcfMulti));
+ok('vcf omits usual_meet_id', !/usual_meet/i.test(vcfMulti) && !/cheesetoast-restaurant/.test(vcfMulti));
+const vcfBack = C.parseVcf(vcfMulti)[0];
+eq('vcf round trip home', vcfBack.addresses[0].text, '18 River');
+eq('vcf round trip work label', vcfBack.addresses[1].label, 'Work');
+eq('vcf round trip work text', vcfBack.addresses[1].text, '90 Broad');
+const googleMulti = C.customersToGoogleCsv([multi]);
+ok('google csv omits usual_meet_id', !/usual_meet/i.test(googleMulti) && !/cheesetoast-restaurant/.test(googleMulti));
+ok('google csv has address type columns', /Address 1 - Type/.test(googleMulti) && /Address 2 - Formatted/.test(googleMulti));
+const googleBack = C.parseCsv(googleMulti)[0];
+eq('google csv round trip second address', googleBack.addresses[1].text, '90 Broad');
+eq('google csv round trip second label', googleBack.addresses[1].label, 'Work');
+const depotCsv = C.customersToCsv([multi]);
+ok('sheets csv omits usual_meet_id', !/usual_meet/i.test(depotCsv) && !/cheesetoast-restaurant/.test(depotCsv));
+const depotBack = C.parseCsv(depotCsv)[0];
+eq('sheets csv round trip work address', depotBack.addresses[1].text, '90 Broad');
+const merged = C.mergeCustomers(multi, C.coerceCustomer({ name: 'Pat Ng', phones: ['3065557777'], addresses: ['18 River'] }));
+eq('import merge preserves usual_meet_id', merged.usual_meet_id, 'cheesetoast-restaurant');
+ok('import merge does not duplicate the home address', merged.addresses.filter(a => a.text === '18 River').length === 1);
+const previewMerge = C.previewImport(C.parseVcf(vcfMulti), [multi]);
+eq('vcf reimport merges', previewMerge[0].action, 'merge');
+eq('vcf merge keeps usual_meet_id', previewMerge[0].merged.usual_meet_id, 'cheesetoast-restaurant');
+
+ok('seed includes Cheesetoast Restaurant', seeded.meets.some(m => m.id === 'cheesetoast-restaurant' && m.name === 'Cheesetoast Restaurant' && m.lat === 52.129867 && m.lng === -106.708511));
+eq('Cheese Toast alias matches', seedName('meet at Cheese Toast'), 'Cheesetoast Restaurant');
+eq('Cher\'s Toast alias matches', seedName("Cher's Toast"), 'Cheesetoast Restaurant');
+const already = C.seedMeetSpots([{ id: 'cheesetoast-restaurant', name: 'Cheesetoast Restaurant', address: '2410 22nd St W, Saskatoon, SK' }], null);
+ok('seed does not duplicate Cheesetoast by id', already.added.filter(m => m.id === 'cheesetoast-restaurant').length === 0);
+
+const oneAddr = C.coerceCustomer({ id: 'c-one', name: 'Maya', addresses: ['10 River'] });
+eq('single address insert is name plus address', C.defaultCustomerInsert(oneAddr, seedMeets), 'Maya\n10 River\n');
+const noAddr = C.coerceCustomer({ id: 'c-none', name: 'Riley' });
+eq('no address insert is name only', C.defaultCustomerInsert(noAddr, seedMeets), 'Riley\n');
+ok('multi location needs a choice', C.customerNeedsChoice(multi, seedMeets));
+const choices = C.customerInsertChoices(multi, seedMeets).map(c => c.label);
+ok('choice pills include Home Work Meet and Name only', choices.indexOf('Home') >= 0 && choices.indexOf('Work') >= 0 && choices.some(l => /Meet: Cheesetoast Restaurant/.test(l)) && choices.indexOf('Name only') >= 0);
+const multiSug = C.suggestComposer('Pat', [multi], seedMeets, 3);
+ok('autocomplete offers Home for a multi-location customer', multiSug.some(s => /Pat Ng · Home/.test(s.label) && s.insert === 'Pat Ng\n18 River\n'));
+ok('autocomplete offers Meet Cheesetoast', multiSug.some(s => /Meet: Cheesetoast Restaurant/.test(s.label)));
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

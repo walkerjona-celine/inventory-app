@@ -13,11 +13,19 @@
   }
 
   function addressLine(card) {
-    const first = (card.addresses || [])[0];
-    if (!first) return '';
-    if (first.text) return first.text;
-    if (first.lat != null && first.lng != null) return first.lat + ', ' + first.lng;
-    return '';
+    const rows = (card.addresses || []).map(addr => {
+      const place = C.addressPlaceLine ? C.addressPlaceLine(addr) : ((addr && addr.text) || '');
+      if (!place) return '';
+      return ((addr && addr.label) || 'Home') + ' · ' + place;
+    }).filter(Boolean);
+    return rows.join(' · ');
+  }
+  function addressRowsPreview(card) {
+    return (card.addresses || []).map(addr => {
+      const place = C.addressPlaceLine ? C.addressPlaceLine(addr) : ((addr && addr.text) || '');
+      if (!place) return '';
+      return `<p>${esc((addr.label || 'Home') + ' · ' + place)}</p>`;
+    }).join('');
   }
   function meetPlaceLine(meet) {
     if (meet.address) return meet.address;
@@ -41,10 +49,10 @@
       ${card.company ? `<p class="muted">${esc(card.company)}</p>` : ''}
       <p>${phoneLine(card) || '<span class="muted">No phone yet</span>'}</p>
       ${card.email ? `<p><a class="dsp-tel" href="mailto:${esc(card.email)}">${esc(card.email)}</a></p>` : ''}
-      <p>${esc(addressLine(card) || 'No delivery address yet')}</p>
+      ${addressRowsPreview(card) || '<p>No delivery address yet</p>'}
       ${pin ? `<p class="muted">Pin ${esc(pin.lat)}, ${esc(pin.lng)}</p>` : ''}
       ${card.referred_by ? `<p class="muted">Referred by ${esc(card.referred_by)}</p>` : ''}
-      ${usual || card.usual_meet ? `<p class="muted">Usual meet ${esc(usual ? usual.name : card.usual_meet)}</p>` : ''}
+      ${usual || card.usual_meet_id || card.usual_meet ? `<p class="muted">Usual Meet Spot ${esc(usual ? usual.name : (card.usual_meet_id || card.usual_meet))}</p>` : ''}
       ${card.notes ? `<p class="dsp-note">${esc(card.notes)}</p>` : ''}
       ${miss.length ? `<p class="dsp-miss">Missing ${esc(miss.join(', '))}</p>` : ''}
       <div class="dsp-dir-actions">
@@ -257,15 +265,60 @@
     return `<div class="dsp-phone-row" data-phone-row="${i}">
       <input type="text" class="sheet-phone-num" inputmode="tel" value="${esc(row.number)}" placeholder="Phone number" autocomplete="off">
       <select class="sheet-phone-type" aria-label="Phone type">${opts}</select>
+      <button type="button" class="chip dsp-row-remove sheet-phone-remove" aria-label="Remove phone">✕</button>
+    </div>`;
+  }
+  function addressRowsHtml(addresses) {
+    const rows = (addresses && addresses.length ? addresses : [{ text: '', label: 'Home', lat: null, lng: null }]);
+    return `<div id="sheet-addresses">${rows.map((a, i) => addressRowHtml(a, i)).join('')}</div>
+      <button type="button" class="chip" id="sheet-address-add">+ Add Address</button>`;
+  }
+  function placeSearchHtml(scope) {
+    return `<div class="dsp-place-search" data-place-scope="${esc(scope || 'meet')}">
+      <label>Find place online</label>
+      <p class="muted dsp-place-help">Search Saskatoon place or address (e.g. Buffet World)</p>
+      <div class="dsp-place-row">
+        <input type="text" class="dsp-place-q" placeholder="Search Saskatoon place or address (e.g. Buffet World)" autocomplete="off" aria-label="Search Saskatoon place or address (e.g. Buffet World)">
+        <button type="button" class="chip dsp-place-go">Search</button>
+      </div>
+      <p class="muted dsp-place-status" hidden></p>
+      <div class="dsp-place-results"></div>
+    </div>`;
+  }
+  function placeResultsHtml(results) {
+    return (results || []).map((hit, i) =>
+      `<button type="button" class="dsp-place-hit" data-place-hit="${i}">
+        <strong>${esc(hit.name || 'Place')}</strong>
+        <span class="muted">${esc(hit.address || '')}</span>
+      </button>`
+    ).join('');
+  }
+  function addressRowHtml(addr, i) {
+    const row = C.coerceAddress(addr) || C.blankAddress('', 'Home');
+    const opts = (C.ADDRESS_TYPES || ['Home', 'Work', 'Other']).map(t => `<option value="${t}"${row.label === t ? ' selected' : ''}>${t}</option>`).join('');
+    const pin = row.lat != null && row.lng != null ? (row.lat + ', ' + row.lng) : '';
+    const addrId = i === 0 ? ' id="sheet-address"' : '';
+    const pinId = i === 0 ? ' id="sheet-pin"' : '';
+    const hereId = i === 0 ? ' id="sheet-cust-here"' : '';
+    return `<div class="dsp-addr-row" data-addr-row="${i}">
+      <select class="sheet-addr-label" aria-label="Address label">${opts}</select>
+      <input type="text" class="sheet-addr-text"${addrId} value="${esc(row.text || '')}" placeholder="Street address" autocomplete="off">
+      ${placeSearchHtml('address')}
+      <div class="dsp-pin-row">
+        <input type="text" class="sheet-addr-pin"${pinId} value="${esc(pin)}" placeholder="Paste pin: lat, lng or maps link" autocomplete="off">
+        <div class="dsp-addr-acts">
+          <button type="button" class="chip sheet-addr-here"${hereId}>Use current location</button>
+          <button type="button" class="chip dsp-row-remove sheet-addr-remove" aria-label="Remove address">✕</button>
+        </div>
+      </div>
     </div>`;
   }
 
   function customerSheetHtml(draft, meets) {
-    const meetOpts = ['<option value="">Usual meet spot</option>'].concat((meets || []).map(m =>
-      `<option value="${esc(m.id)}"${draft.usual_meet === m.id ? ' selected' : ''}>${esc(m.name)}</option>`
+    const meetId = C.usualMeetIdOf ? C.usualMeetIdOf(draft) : (draft.usual_meet_id || draft.usual_meet || '');
+    const meetOpts = ['<option value="">Usual Meet Spot</option>'].concat((meets || []).map(m =>
+      `<option value="${esc(m.id)}"${meetId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`
     )).join('');
-    const addr = ((draft.addresses || [])[0] || {});
-    const pin = addr.lat != null && addr.lng != null ? (addr.lat + ', ' + addr.lng) : '';
     return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Customer card">
         ${sheetTop(draft.id ? 'Edit customer' : 'Add contact')}
@@ -275,16 +328,13 @@
         <label>Phone</label>
         ${phoneRowsHtml(draft.phones)}
         ${field('sheet-email', 'Email', draft.email, 'inputmode="email"')}
-        ${field('sheet-address', 'Address', addr.text || '')}
-        <div class="dsp-pin-row">
-          ${field('sheet-pin', 'Paste pin', pin, 'placeholder="lat, lng or maps link"')}
-          <button type="button" class="chip" id="sheet-cust-here">Use current location</button>
-        </div>
+        <label>Address</label>
+        ${addressRowsHtml(draft.addresses)}
         <label for="sheet-notes">Notes</label>
         <textarea id="sheet-notes" rows="3">${esc(draft.notes || '')}</textarea>
         <div class="dsp-sheet-extra">
           ${field('sheet-referred', 'Referred by', draft.referred_by)}
-          <label for="sheet-usual">Usual meet spot</label>
+          <label for="sheet-usual">Usual Meet Spot</label>
           <select id="sheet-usual">${meetOpts}</select>
         </div>
         <button type="button" class="big" id="sheet-save">Save</button>
@@ -300,6 +350,7 @@
       <div class="dsp-sheet" role="dialog" aria-label="Meet spot">
         ${sheetTop(draft.id ? 'Edit meet spot' : 'Add meet spot')}
         ${field('sheet-meet-name', 'Display name', draft.name)}
+        ${placeSearchHtml('meet')}
         ${field('sheet-meet-aliases', 'Aliases', (draft.aliases || []).join(', '))}
         ${field('sheet-meet-address', 'Street address', draft.address)}
         ${field('sheet-meet-lat', 'Latitude', draft.lat == null ? '' : draft.lat, 'inputmode="decimal"')}
@@ -428,6 +479,16 @@
     const mine = !!o.mine;
     const rows = [];
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
+    if (post && (post.is_note || post.kind === 'note')) {
+      rows.push(`<button type="button" class="chip dsp-sheet-act danger" data-act="del">Delete</button>`);
+      return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Post actions">
+        ${sheetTop('Post actions')}
+        <div class="dsp-post-sheet" data-id="${esc(post.id)}">${rows.join('')}</div>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+    }
     if (band !== 'done') {
       rows.push(`<button type="button" class="chip dsp-sheet-act${post.status === 'progress' ? ' on' : ''}" data-act="progress">In progress</button>`);
       if (band === 'circle') rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="resume">Resume</button>`);
@@ -461,6 +522,80 @@
     ).join('')}</div>`;
   }
 
+  function pickCustomerSheetHtml(state) {
+    const query = (state && state.pickQuery) || '';
+    const rows = C.searchCustomers((state && state.customers) || [], query);
+    const list = rows.map(card => {
+      const preview = C.customerPreviewLine(card, (state && state.meets) || []);
+      const needs = C.customerNeedsChoice(card, (state && state.meets) || []);
+      const pills = needs
+        ? `<div class="dsp-pick-pills">${C.customerInsertChoices(card, (state && state.meets) || []).map(choice =>
+          `<button type="button" class="chip dsp-pick-choice" data-pick-id="${esc(card.id)}" data-insert="${esc(choice.insert).replace(/\n/g, '&#10;')}">${esc(choice.label)}</button>`
+        ).join('')}</div>`
+        : '';
+      return `<article class="card dsp-pick-row" data-pick-id="${esc(card.id)}" data-needs-choice="${needs ? '1' : '0'}">
+        <button type="button" class="dsp-pick-main" data-pick-id="${esc(card.id)}">
+          <strong>${esc(card.name || 'Customer')}</strong>
+          ${preview ? `<span class="muted">${esc(preview)}</span>` : '<span class="muted">Name only</span>'}
+        </button>
+        ${pills}
+      </article>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Pick Customer">
+        ${sheetTop('Pick Customer')}
+        <label for="dsp-pick-q">Search customers</label>
+        <input type="text" id="dsp-pick-q" value="${esc(query)}" placeholder="Name, address, meet spot" autocomplete="off">
+        <div id="dsp-pick-list">${list || '<p class="card">No customers match that search.</p>'}</div>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+
+  function contactMapsButtons(addr) {
+    const stop = {
+      lat: addr && addr.lat,
+      lng: addr && addr.lng,
+      address: (addr && addr.text) || '',
+    };
+    return navButtons(stop);
+  }
+  function contactSheetHtml(card, meets) {
+    const c = C.coerceCustomer(card);
+    const usual = C.usualMeetFor(c, meets);
+    const phones = (c.phones || []).map(p => {
+      const num = C.phoneNumber(p);
+      const tel = M.telHref(num);
+      const sms = M.smsHref(num);
+      return `<div class="dsp-contact-phone">
+        <p>${esc(num)} <span class="muted">${esc(p.type || 'Mobile')}</span></p>
+        <div class="dsp-road">
+          ${tel ? `<a class="chip" href="${esc(tel)}">Call</a>` : ''}
+          ${sms ? `<a class="chip" href="${esc(sms)}">Text</a>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+    const addrs = (c.addresses || []).map(addr => {
+      const place = C.addressPlaceLine(addr);
+      return `<div class="dsp-contact-addr">
+        <p>${esc((addr.label || 'Home') + (place ? ' · ' + place : ''))}</p>
+        <div class="dsp-road">${contactMapsButtons(addr)}</div>
+      </div>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Customer contact">
+        ${sheetTop(c.name || 'Customer')}
+        ${c.company ? `<p class="muted">${esc(c.company)}</p>` : ''}
+        ${phones || '<p class="muted">No phone yet</p>'}
+        ${addrs || '<p class="muted">No delivery address yet</p>'}
+        ${usual ? `<p>Usual Meet Spot · ${esc(usual.name)}${usual.address ? ' · ' + esc(usual.address) : ''}</p>` : ''}
+        ${c.notes ? `<p class="dsp-note">${esc(c.notes)}</p>` : ''}
+        <button type="button" class="big" id="dsp-contact-edit">Edit / Add Address</button>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+
   async function shareFile(filename, text, mime) {
     const blob = new Blob([text], { type: mime });
     const file = typeof File === 'function' ? new File([blob], filename, { type: mime }) : null;
@@ -485,6 +620,6 @@
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
-    suggestHtml, phoneRowHtml, shareFile,
+    suggestHtml, phoneRowHtml, addressRowHtml, placeSearchHtml, placeResultsHtml, pickCustomerSheetHtml, contactSheetHtml, shareFile,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

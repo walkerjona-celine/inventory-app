@@ -140,24 +140,53 @@
     const ios = /iPhone|iPad|iPod/i.test(String(ua || (typeof navigator !== 'undefined' ? navigator.userAgent : '')));
     return 'sms:' + n + (ios ? '&' : '?') + 'body=' + encodeURIComponent(body);
   }
+  function isNotePost(post) {
+    return !!(post && (post.is_note || post.kind === 'note'));
+  }
   function isOpenStop(post) {
-    if (!post) return false;
+    if (!post || isNotePost(post)) return false;
     return post.status === 'open' || post.status === 'progress' || post.status === 'circle';
   }
   function isFutureStop(post) {
-    return !!(post && post.status === 'scheduled');
+    return !!(post && post.status === 'scheduled' && !isNotePost(post));
   }
-  function customerPin(card) {
+  function customerPin(card, addressText) {
     if (!C || !card) return null;
     const c = C.coerceCustomer(card);
-    const hit = (c.addresses || []).find(a => a && a.lat != null && a.lng != null);
+    const want = C.normText(addressText || '');
+    const list = c.addresses || [];
+    const hit = want
+      ? list.find(a => a && a.lat != null && a.lng != null && C.normText(a.text) === want)
+      : list.find(a => a && a.lat != null && a.lng != null);
     return hit ? finitePin(hit.lat, hit.lng) : null;
   }
-  function customerAddress(card) {
+  function customerAddress(card, addressText) {
     if (!C || !card) return '';
     const c = C.coerceCustomer(card);
+    const want = C.normText(addressText || '');
+    if (want) {
+      const hit = (c.addresses || []).find(a => a && C.normText(a.text) === want);
+      if (hit && hit.text) return hit.text;
+    }
     const first = (c.addresses || [])[0];
     return first && first.text ? first.text : '';
+  }
+  function pinForAddressText(addressText, customers, meets) {
+    if (!C || !addressText) return null;
+    const want = C.normText(addressText);
+    if (!want) return null;
+    let pin = null;
+    (customers || []).forEach(card => {
+      if (pin) return;
+      pin = customerPin(card, addressText);
+    });
+    if (pin) return pin;
+    (meets || []).forEach(raw => {
+      if (pin) return;
+      const meet = C.coerceMeet(raw);
+      if (C.normText(meet.address) === want && C.meetHasPin(meet)) pin = finitePin(meet.lat, meet.lng);
+    });
+    return pin;
   }
   function customerPhone(card) {
     if (!C || !card) return '';
@@ -172,8 +201,19 @@
     const pasted = parsePin(text);
     const cust = resolved && resolved.customer;
     const meet = meetHit && meetHit.kind === 'match' ? meetHit.meet : null;
-    const pin = pasted || customerPin(cust) || (meet && C.meetHasPin(meet) ? finitePin(meet.lat, meet.lng) : null);
-    const address = (cust && customerAddress(cust)) || (meet && meet.address) || '';
+    const explicit = C && C.explicitAddressInPost ? C.explicitAddressInPost(text) : '';
+    let pin = pasted;
+    let address = '';
+    if (explicit) {
+      address = explicit;
+      if (!pin) pin = pinForAddressText(explicit, customers, meets);
+    } else if (meet) {
+      address = meet.address || '';
+      if (!pin && C.meetHasPin(meet)) pin = finitePin(meet.lat, meet.lng);
+    } else {
+      address = customerAddress(cust);
+      if (!pin) pin = customerPin(cust);
+    }
     const phone = (cust && customerPhone(cust)) || phonesInText(text)[0] || '';
     return {
       id: post && post.id,
@@ -220,12 +260,111 @@
     return C.coerceMeet(m);
   }
 
+  const PLACE_LAT = 52.1332;
+  const PLACE_LON = -106.6700;
+  const PLACE_VIEWBOX = '-106.85,52.25,-106.48,52.03';
+  function photonSearchUrl(query) {
+    return 'https://photon.komoot.io/api/?q=' + encodeURIComponent(query) + '&lat=' + PLACE_LAT + '&lon=' + PLACE_LON + '&limit=6';
+  }
+  function nominatimSearchUrl(query) {
+    const q = /\bsaskatoon\b/i.test(query) ? query : (query + ' Saskatoon SK');
+    return 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=ca&viewbox='
+      + PLACE_VIEWBOX + '&bounded=0&limit=6&q=' + encodeURIComponent(q);
+  }
+  function shortRegion(state) {
+    const s = String(state || '').trim();
+    if (!s || /saskatchewan/i.test(s) || s === 'SK') return 'SK';
+    return s;
+  }
+  function cleanPlaceAddress(parts) {
+    const street = [parts.housenumber, parts.street].filter(Boolean).join(' ').trim();
+    const city = parts.city || parts.town || parts.village || 'Saskatoon';
+    const region = shortRegion(parts.state);
+    const line = [street, city, region].filter(Boolean).join(', ');
+    return line || String(parts.fallback || '').trim();
+  }
+  function parsePhotonPlaces(data) {
+    const feats = data && data.features || [];
+    const out = [];
+    feats.forEach(feat => {
+      const props = feat && feat.properties || {};
+      const coords = feat && feat.geometry && feat.geometry.coordinates || [];
+      const pin = finitePin(coords[1], coords[0]);
+      if (!pin) return;
+      const name = String(props.name || props.street || '').trim();
+      const address = cleanPlaceAddress({
+        housenumber: props.housenumber,
+        street: props.street,
+        city: props.city,
+        town: props.town,
+        state: props.state,
+        fallback: props.name,
+      });
+      if (!name && !address) return;
+      out.push({ name: name || address, address: address || name, lat: pin.lat, lng: pin.lng, source: 'photon' });
+    });
+    return out;
+  }
+  function parseNominatimPlaces(rows) {
+    const out = [];
+    (Array.isArray(rows) ? rows : []).forEach(row => {
+      const pin = finitePin(row && row.lat, row && row.lon);
+      if (!pin) return;
+      const addr = row.address || {};
+      const name = String(row.name || addr.amenity || addr.shop || addr.building || '').trim();
+      const address = cleanPlaceAddress({
+        housenumber: addr.house_number,
+        street: addr.road || addr.pedestrian,
+        city: addr.city || addr.town || addr.village,
+        state: addr.state,
+        fallback: row.display_name,
+      });
+      if (!name && !address) return;
+      out.push({ name: name || address, address: address || name, lat: pin.lat, lng: pin.lng, source: 'nominatim' });
+    });
+    return out;
+  }
+  async function readJsonResponse(res) {
+    if (!res || !res.ok) return null;
+    try { return await res.json(); } catch (e) { return null; }
+  }
+  async function searchPlaces(query, fetchFn) {
+    const q = String(query || '').trim();
+    if (!q) return { results: [], status: 'empty', source: '' };
+    const run = fetchFn || (typeof fetch === 'function' ? fetch : null);
+    if (!run) return { results: [], status: 'offline', source: '' };
+    let photonFailed = false;
+    try {
+      const photon = await run(photonSearchUrl(q), { headers: { Accept: 'application/json' } });
+      const data = await readJsonResponse(photon);
+      const results = parsePhotonPlaces(data).slice(0, 5);
+      if (results.length) return { results: results, status: 'ok', source: 'photon' };
+    } catch (e) { photonFailed = true; }
+    try {
+      const nom = await run(nominatimSearchUrl(q), { headers: { Accept: 'application/json' } });
+      const data = await readJsonResponse(nom);
+      const results = parseNominatimPlaces(data).slice(0, 5);
+      if (results.length) return { results: results, status: 'ok', source: 'nominatim' };
+      return { results: [], status: 'none', source: 'nominatim' };
+    } catch (e) {
+      return { results: [], status: photonFailed ? 'offline' : 'offline', source: '' };
+    }
+  }
+  function placeSearchStatus(status) {
+    if (status === 'empty') return 'Type a place or address to search.';
+    if (status === 'offline') return 'Place search needs a network connection. You can still type the address or paste a pin.';
+    if (status === 'none') return 'No matching place found. Try a street address or a nearby landmark.';
+    return '';
+  }
+
   const api = {
     URBAN_KMH, ETA_TEMPLATES,
     parsePin, mapsLinkIn, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
     googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
-    isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
+    isNotePost, isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,
+    PLACE_LAT, PLACE_LON, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,
+    searchPlaces, placeSearchStatus, cleanPlaceAddress,
   };
   root.DspMap = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -69,5 +69,70 @@ eq('save pin to meet spot', savedMeet.lng, -106.7);
 
 ok('blank helpers never mention a trail field', !('trail' in M) && !('history' in M));
 
-if (failed) { console.log(failed + ' failed'); process.exit(1); }
-console.log('all passed');
+const cheeseMeets = C.seedMeetSpots([], null).meets;
+const cheeseCust = [
+  C.coerceCustomer({ id: 'c-home', first_name: 'Sam', last_name: 'Lee', addresses: [{ label: 'Home', text: '44 Pine', lat: 52.13, lng: -106.67 }] }),
+];
+const cheeseStop = M.resolveStop({ id: 'cheese', text: 'Sam Lee at Cheese Toast', status: 'open' }, cheeseCust, cheeseMeets);
+eq('meet spot pin wins over home', cheeseStop.lat, 52.129867);
+eq('meet spot lng wins over home', cheeseStop.lng, -106.708511);
+ok('meet spot address is preferred', /22nd St W/.test(cheeseStop.address || ''));
+const explicitStop = M.resolveStop({ id: 'explicit', text: 'Sam Lee\n99 Other Street', status: 'open' }, cheeseCust, cheeseMeets);
+eq('explicit post address wins', explicitStop.address, '99 Other Street');
+ok('explicit different address does not keep the home pin', explicitStop.lat !== 52.13);
+ok('note posts stay off the map', !M.openStops([{ id: 'n1', text: 'sample memo', status: 'open', kind: 'note', is_note: true }], cheeseCust, cheeseMeets).length);
+
+ok('photon search url is biased to Saskatoon', /photon\.komoot\.io/.test(M.photonSearchUrl('Buffet World')) && /lat=52\.1332/.test(M.photonSearchUrl('Buffet World')) && /lon=-106\.67/.test(M.photonSearchUrl('Buffet World')));
+ok('nominatim search url stays in Canada around Saskatoon', /nominatim\.openstreetmap\.org/.test(M.nominatimSearchUrl('Buffet World')) && /countrycodes=ca/.test(M.nominatimSearchUrl('Buffet World')) && /Saskatoon/.test(decodeURIComponent(M.nominatimSearchUrl('Buffet World'))));
+
+const photonMock = {
+  features: [{
+    properties: { name: 'Buffet World', housenumber: '1601', street: '22nd St W', city: 'Saskatoon', state: 'Saskatchewan' },
+    geometry: { coordinates: [-106.7085, 52.1311] },
+  }],
+};
+const parsedPhoton = M.parsePhotonPlaces(photonMock);
+eq('photon parser keeps the place name', parsedPhoton[0].name, 'Buffet World');
+ok('photon parser builds a Saskatoon street address', /22nd St W/.test(parsedPhoton[0].address) && /Saskatoon, SK/.test(parsedPhoton[0].address));
+eq('photon parser reads lat', parsedPhoton[0].lat, 52.1311);
+eq('photon parser reads lng', parsedPhoton[0].lng, -106.7085);
+
+const nominatimMock = [{
+  name: 'Buffet World',
+  display_name: 'Buffet World, 1601, 22nd Street West, Saskatoon, Saskatchewan, Canada',
+  lat: '52.1311',
+  lon: '-106.7085',
+  address: { house_number: '1601', road: '22nd Street West', city: 'Saskatoon', state: 'Saskatchewan' },
+}];
+const parsedNom = M.parseNominatimPlaces(nominatimMock);
+eq('nominatim parser keeps the place name', parsedNom[0].name, 'Buffet World');
+eq('nominatim parser lat', parsedNom[0].lat, 52.1311);
+
+async function mockFetch(url) {
+  if (/photon\.komoot\.io/.test(url)) {
+    return { ok: true, json: async () => photonMock };
+  }
+  if (/nominatim\.openstreetmap\.org/.test(url)) {
+    return { ok: true, json: async () => nominatimMock };
+  }
+  return { ok: false, json: async () => ({}) };
+}
+(async () => {
+  const found = await M.searchPlaces('Buffet World', mockFetch);
+  eq('mocked place search finds Buffet World', found.results[0] && found.results[0].name, 'Buffet World');
+  ok('mocked place search fills address and pin', /Saskatoon/.test(found.results[0].address) && found.results[0].lat === 52.1311 && found.results[0].lng === -106.7085);
+  const photonDown = await M.searchPlaces('Buffet World', async url => {
+    if (/photon\.komoot\.io/.test(url)) throw new Error('offline');
+    return mockFetch(url);
+  });
+  eq('nominatim fallback still finds Buffet World', photonDown.source, 'nominatim');
+  const none = await M.searchPlaces('zzzz-not-a-place', async () => ({ ok: true, json: async () => ([]) }));
+  eq('no match status', none.status, 'none');
+  ok('no match message is friendly', /No matching place/.test(M.placeSearchStatus('none')));
+  const offline = await M.searchPlaces('Buffet World', async () => { throw new Error('offline'); });
+  eq('offline status', offline.status, 'offline');
+  ok('offline message mentions paste pin', /paste a pin/.test(M.placeSearchStatus('offline')));
+
+  if (failed) { console.log(failed + ' failed'); process.exit(1); }
+  console.log('all passed');
+})();

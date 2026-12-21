@@ -102,6 +102,33 @@ else ok('customer sheet has Use current location beside Paste pin');
 await page.click('#sheet-save');
 await page.waitForFunction(() => [...document.querySelectorAll('.dsp-cust h2')].some(el => el.textContent === 'Sam'));
 ok('customer card can be added');
+await page.click('.dsp-cust [data-cust-act="edit"]');
+await page.waitForSelector('#sheet-address-add');
+await page.click('#sheet-address-add');
+const addrRows = await page.$$('#sheet-addresses .dsp-addr-row');
+if (addrRows.length < 2) fail('add address row', String(addrRows.length));
+else ok('+ Add Address adds a second labeled address row');
+await page.$$eval('#sheet-addresses .dsp-addr-row', rows => {
+  const work = rows[1];
+  work.querySelector('.sheet-addr-label').value = 'Work';
+  work.querySelector('.sheet-addr-text').value = '90 Broad';
+});
+await page.click('#sheet-save');
+await page.waitForFunction(() => /90 Broad/.test(document.body.innerText) && /Work/.test(document.body.innerText));
+ok('customer card saves a second labeled address');
+const vcfRound = await page.evaluate(() => {
+  const sam = window._dspHandle.getState().customers.find(c => c.name === 'Sam');
+  const vcf = DspContacts.customerToVcf(sam);
+  const google = DspContacts.customersToGoogleCsv([sam]);
+  return {
+    vcfHome: /ADR;TYPE=HOME:;;44 Pine;;;;/.test(vcf),
+    vcfWork: /ADR;TYPE=WORK:;;90 Broad;;;;/.test(vcf),
+    googleWork: /90 Broad/.test(google),
+    usualGone: !/usual_meet/i.test(vcf) && !/usual_meet/i.test(google),
+  };
+});
+if (!vcfRound.vcfHome || !vcfRound.vcfWork || !vcfRound.googleWork || !vcfRound.usualGone) fail('multi address export', JSON.stringify(vcfRound));
+else ok('vcf and Google csv export labeled addresses and omit usual_meet_id');
 
 await page.$eval('#dsp-cust-q', el => { el.value = '555-0199'; el.dispatchEvent(new Event('input', { bubbles: true })); });
 await delay(50);
@@ -138,6 +165,9 @@ ok('meet spot can be added without a pin');
 const seededInn = await page.evaluate(() => [...document.querySelectorAll('.dsp-meet h2')].some(el => el.textContent === 'Saskatoon Inn'));
 if (!seededInn) fail('Saskatoon Meet Spots were not seeded');
 else ok('Saskatoon Meet Spots are pre-populated');
+const seededCheese = await page.evaluate(() => [...document.querySelectorAll('.dsp-meet h2')].some(el => el.textContent === 'Cheesetoast Restaurant'));
+if (!seededCheese) fail('Cheesetoast Restaurant was not seeded');
+else ok('Cheesetoast Restaurant is in the default Meet Spots');
 
 await page.evaluate(() => {
   const card = [...document.querySelectorAll('.dsp-meet')].find(el => /Timmy/.test(el.textContent));
