@@ -194,8 +194,8 @@ body.dsp-on header#top { flex-wrap: wrap; }
 .dsp-edit { width: 100%; min-height: 120px; font-size: 18px; }
 .dsp-compose { position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; background: #fff; border-top: 2px solid #1f3a5f; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
 .dsp-compose textarea { width: 100%; min-height: 76px; font-size: 18px; }
-.dsp-compose-flags { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.dsp-compose-flags .chip { min-height: 48px; }
+.dsp-compose-flags { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.2fr) minmax(0, 0.75fr); gap: 6px; margin: 8px 0; }
+.dsp-compose-flags .chip { min-height: 48px; padding: 8px 6px; font-size: 15px; font-weight: 800; text-align: center; white-space: nowrap; }
 .dsp-parkbox { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .dsp-parkbox .chip { min-height: 48px; }
 .dsp-parkbox input[type=date] { width: 100%; min-height: 52px; font-size: 18px; }
@@ -244,8 +244,8 @@ body.night .danger { background: #000; color: #ff8a80; border-color: #ff8a80; }
 
 /* Dispatch customers, meet spots, nudges, and sheets (v20261221c) */
 #dsp-tabs-wrap { position: sticky; z-index: 5; background: #f4f6f8; padding: 4px 0 6px; }
-.dsp-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
-.dsp-tabs .chip { flex: 1 1 42%; min-height: 52px; font-weight: 800; }
+.dsp-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 4px; }
+.dsp-tabs .chip { min-height: 48px; padding: 8px 4px; font-size: 14px; font-weight: 800; text-align: center; white-space: nowrap; }
 .dsp-nudges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .dsp-nudge { min-height: 48px; padding: 8px 14px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fff8e8; color: #1f3a5f; font-size: 16px; font-weight: 800; }
 .dsp-nudge.quiet { background: #fff; }

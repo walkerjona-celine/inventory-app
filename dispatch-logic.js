@@ -359,7 +359,7 @@
   function rankNotes(post, now) {
     const p = asParts(now);
     const notes = [];
-    if (post.first_time) notes.push('New customer');
+    if (post.first_time) notes.push('New Customer');
     const c = commitmentOf(post.text, p);
     if (c && c.asap) notes.push('ASAP');
     else if (c && c.min != null) {

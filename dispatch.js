@@ -324,8 +324,8 @@ const DspUI = {
       <div class="dsp-compose" id="dsp-compose">
         <textarea id="dsp-text" rows="3" placeholder="Paste or type anything" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
         <div class="dsp-compose-flags">
-          <button type="button" class="chip" id="dsp-first">First-time</button>
-          <button type="button" class="chip" id="dsp-park">Park</button>
+          <button type="button" class="chip" id="dsp-first">New Customer</button>
+          <button type="button" class="chip" id="dsp-park">Future Post</button>
           <button type="button" class="chip" id="dsp-paste">Paste</button>
         </div>
         <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
@@ -383,7 +383,7 @@ const DspUI = {
       if (!chip) return;
       if (!state.composePark) { chip.hidden = true; chip.innerHTML = ''; return; }
       chip.hidden = false;
-      chip.innerHTML = `<button type="button" class="chip on" id="dsp-park-chip-btn" aria-label="Remove park date">${dspEsc(parkChipLabel(state.composePark))} ✕</button>`;
+      chip.innerHTML = `<button type="button" class="chip on" id="dsp-park-chip-btn" aria-label="Remove Future Post date">Future Post · ${dspEsc(parkChipLabel(state.composePark))} ✕</button>`;
       chip.querySelector('#dsp-park-chip-btn').onclick = () => {
         state.composePark = '';
         paintParkChip();
@@ -458,11 +458,11 @@ const DspUI = {
       const when = parts ? L.formatMin(parts.hour * 60 + parts.minute) : '';
       const notes = band === 'active' ? L.rankNotes(post, partsNow()) : [];
       const flags = [];
-      if (post.first_time) flags.push('<span class="dsp-badge new">New</span>');
+      if (post.first_time) flags.push('<span class="dsp-badge new">New Customer</span>');
       if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
       let banner = '';
       if (band === 'circle') banner = `<p class="dsp-banner-line">${dspEsc(circleLine(post))}</p>`;
-      if (band === 'scheduled') banner = `<p class="dsp-banner-line">Parked for ${dspEsc(L.dayLabel(post.scheduled_for, todayIso()))}</p>`;
+      if (band === 'scheduled') banner = `<p class="dsp-banner-line">Future Post · ${dspEsc(L.dayLabel(post.scheduled_for, todayIso()))}</p>`;
       const editing = state.editingId === post.id;
       const body = editing
         ? `<textarea class="dsp-edit" rows="5" aria-label="Edit post"></textarea>
@@ -499,12 +499,12 @@ const DspUI = {
         return `<div class="dsp-actions"><button type="button" class="go-resume" data-act="resume">Resume</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${copy}${edit}</div>`;
       }
       if (band === 'scheduled') {
-        return `<div class="dsp-actions"><button type="button" data-act="unpark">Today's queue</button><button type="button" data-act="park">Change date</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${copy}${edit}</div>`;
+        return `<div class="dsp-actions"><button type="button" data-act="unpark">Today's queue</button><button type="button" data-act="park">Change Future Post</button><button type="button" class="go-done" data-act="delivered">Delivered</button>${copy}${edit}</div>`;
       }
       return `<div class="dsp-actions">
-        <button type="button" data-act="first" class="${post.first_time ? 'on' : ''}">First-time</button>
+        <button type="button" data-act="first" class="${post.first_time ? 'on' : ''}">New Customer</button>
         <button type="button" data-act="progress" class="${post.status === 'progress' ? 'on' : ''}">In progress</button>
-        <button type="button" data-act="park">Park</button>
+        <button type="button" data-act="park">Future Post</button>
         <button type="button" class="go-circle" data-act="circle">No answer</button>
         <button type="button" class="go-done" data-act="delivered">Delivered</button>
         ${copy}${edit}
@@ -518,7 +518,7 @@ const DspUI = {
         const label = i === 1 ? 'Tomorrow' : L.dayLabel(iso, today);
         html += `<button type="button" class="chip${post.scheduled_for === iso ? ' on' : ''}" data-act="park-day" data-iso="${iso}">${dspEsc(label)}</button>`;
       }
-      html += `<input type="date" class="dsp-park-date" value="${post.scheduled_for || ''}" aria-label="Park until">`;
+      html += `<input type="date" class="dsp-park-date" value="${post.scheduled_for || ''}" aria-label="Future Post date">`;
       html += '<button type="button" class="chip" data-act="unpark">Today\'s queue</button></div>';
       return html;
     }
@@ -774,7 +774,7 @@ const DspUI = {
       const y = window.scrollY;
       const sections = [
         ['done', 'Done', 'dsp-done', ''],
-        ['scheduled', 'Scheduled', 'dsp-scheduled', ''],
+        ['scheduled', 'Future Post', 'dsp-scheduled', ''],
         ['circle', 'No answer', 'dsp-circle', ''],
         ['active', 'Open', 'dsp-active', '<p class="muted dsp-empty">Nothing open right now.</p>'],
       ];

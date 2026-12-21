@@ -35,7 +35,7 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
-await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
 await page.evaluateOnNewDocument(() => {
   const state = { mode: 'saskatoon' };
   window.__gps = state;
@@ -74,6 +74,19 @@ await page.waitForFunction(() => [...document.querySelectorAll('button.big')].so
 
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-clock');
+const composerFit = await page.evaluate(() => {
+  const labels = [...document.querySelectorAll('#dsp-compose-flags .chip, .dsp-compose-flags .chip')].map(el => el.textContent.trim());
+  const chips = [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent.trim(), top: Math.round(r.top), height: Math.round(r.height), width: Math.round(r.width), scroll: el.scrollWidth, client: el.clientWidth };
+  });
+  const post = document.querySelector('.dsp-post').getBoundingClientRect();
+  return { labels, chips, postH: Math.round(post.height), wrap: chips.length ? Math.max(...chips.map(c => c.top)) - Math.min(...chips.map(c => c.top)) : 99 };
+});
+if (composerFit.labels.join('|') !== 'New Customer|Future Post|Paste') fail('composer labels', composerFit.labels.join('|'));
+else ok('composer says New Customer and Future Post');
+if (composerFit.wrap > 4 || composerFit.chips.some(c => c.height < 48 || c.scroll > c.client + 1) || composerFit.postH < 48) fail('composer fit at 375px', JSON.stringify(composerFit));
+else ok('composer controls stay on one row at 375px');
 const composeBefore = await page.$eval('.dsp-compose', el => el.getBoundingClientRect().height);
 await page.click('#dsp-park');
 await page.waitForSelector('#dsp-sheet #sheet-close');
@@ -220,8 +233,8 @@ const parked = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /tomorrow/i.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   return el ? { band: el.dataset.band, banner: (el.querySelector('.dsp-banner-line') || {}).textContent || '' } : null;
 });
-if (!parked || parked.band !== 'scheduled' || !/Tomorrow/.test(parked.banner)) fail('tomorrow parks out of the queue', JSON.stringify(parked));
-else ok('tomorrow parks into Scheduled');
+if (!parked || parked.band !== 'scheduled' || !/Tomorrow/.test(parked.banner) || !/Future Post/.test(parked.banner)) fail('tomorrow parks out of the queue', JSON.stringify(parked));
+else ok('tomorrow becomes a Future Post');
 
 await post('asdf qqq ???');
 const garbage = await page.evaluate(() => {

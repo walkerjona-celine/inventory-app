@@ -36,7 +36,7 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
-await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
 await page.click('button[data-h="#/dispatch"]');

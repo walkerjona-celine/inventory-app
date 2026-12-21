@@ -178,10 +178,10 @@
       pills += `<button type="button" class="chip${selected === iso ? ' on' : ''}" data-park="${iso}">${esc(label)}</button>`;
     }
     return `<div class="dsp-sheet-wrap" id="dsp-sheet">
-      <div class="dsp-sheet" role="dialog" aria-label="Park until">
-        ${sheetTop('Park until')}
+      <div class="dsp-sheet" role="dialog" aria-label="Schedule Future Post">
+        ${sheetTop('Schedule Future Post')}
         <div class="dsp-parkbox" id="dsp-parkbox">${pills}
-          <input type="date" id="dsp-date" value="${esc(selected)}" aria-label="Park until">
+          <input type="date" id="dsp-date" value="${esc(selected)}" aria-label="Future Post date">
           <button type="button" class="chip" id="dsp-park-clear">Today's queue</button>
         </div>
         <button type="button" class="big alt" id="sheet-cancel">Cancel</button>
