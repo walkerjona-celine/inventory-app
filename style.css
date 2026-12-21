@@ -307,7 +307,7 @@ body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color:
 .dsp-addr-row { margin: 0 0 10px; padding: 8px 0; border-bottom: 1px solid #e3e7eb; }
 .dsp-addr-row .sheet-addr-label, .dsp-addr-row .sheet-addr-text { margin-bottom: 8px; }
 .dsp-row-remove { min-width: 44px; min-height: 44px; padding: 6px; }
-.dsp-cust-link { color: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 2px; }
+.dsp-cust-link { color: inherit; font-weight: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .dsp-badge.note { background: #e8edf3; color: #3d4c5c; }
 .dsp-card.note { background: #f7f8fa; }
 .dsp-pick-row { margin: 8px 0; }
