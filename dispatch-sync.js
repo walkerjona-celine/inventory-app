@@ -97,7 +97,7 @@
     return (c.posts && c.posts.length) || (c.customers && c.customers.length) || (c.meets && c.meets.length);
   }
   function blankDraft() {
-    return { text: '', first: false, park: '', note: false };
+    return { text: '', first: false, park: '', note: false, at: '' };
   }
   function readDraft() {
     const rec = readJson(DRAFT_KEY, null);
@@ -107,6 +107,7 @@
       first: !!rec.first,
       park: String(rec.park || ''),
       note: !!rec.note,
+      at: String(rec.at || ''),
     };
   }
   function writeDraft(rec) {
@@ -115,6 +116,7 @@
       first: !!(rec && rec.first),
       park: String((rec && rec.park) || ''),
       note: !!(rec && rec.note),
+      at: String((rec && rec.at) || ''),
     };
     const ls = store();
     if (!ls) return next;

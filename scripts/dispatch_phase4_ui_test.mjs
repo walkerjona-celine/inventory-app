@@ -420,24 +420,25 @@ const bubbles = await page.evaluate(() => {
     feedBottom: Math.round(box.bottom),
   };
 });
-if (bubbles.text !== 'Karen\n2 co\n$60' || bubbles.add || bubbles.face !== 'Paid|▾|•••') fail('telegram bubbles', JSON.stringify(bubbles));
+if (bubbles.text !== 'Karen\n2 co\n$60' || bubbles.add || bubbles.face !== 'Status ▾|•••') fail('telegram bubbles', JSON.stringify(bubbles));
 else ok('Feed bubbles keep multi-line text with Paid, ▾, and More on the card face');
 const splitFace = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Karen/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   const row = el && el.querySelector('.dsp-actions-slim');
-  const pick = el && el.querySelector('button.dsp-close-pick');
+  const pick = el && el.querySelector('button.dsp-status');
   if (pick) pick.click();
   const menu = document.getElementById('dsp-close-menu');
   const options = menu ? [...menu.querySelectorAll('.dsp-close-opt')].map(o => o.dataset.outcome).join('|') : '';
+  const paid = menu && menu.querySelector('.dsp-close-opt.primary');
   if (pick) pick.click();
   return {
-    pick: !!(pick && options.split('|').filter(Boolean).length === 8 && pick.textContent.trim() === '▾'),
+    pick: !!(pick && options.split('|').filter(Boolean).length === 8 && pick.textContent.trim() === 'Status ▾' && paid && paid.dataset.outcome === 'Paid'),
     options,
-    oneLine: !!(row && Math.abs(row.querySelector('.go-done').getBoundingClientRect().top - row.querySelector('.dsp-more').getBoundingClientRect().top) < 4),
+    oneLine: !!(row && Math.abs(row.querySelector('.dsp-status').getBoundingClientRect().top - row.querySelector('.dsp-more').getBoundingClientRect().top) < 4),
   };
 });
-if (!splitFace.pick || splitFace.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || !splitFace.oneLine) fail('split close-out row', JSON.stringify(splitFace));
-else ok('Open cards keep a one-line Paid split button with the Sales close-outs and Done');
+if (!splitFace.pick || splitFace.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || !splitFace.oneLine) fail('status close-out row', JSON.stringify(splitFace));
+else ok('Open cards keep a one-line Status button with Paid first and the other close-outs');
 if (bubbles.visible < 4) fail('four 3-line posts visible', JSON.stringify(bubbles));
 else ok('at least 4 typical 3-line posts fit in the 375x812 Feed');
 await page.evaluate(() => {

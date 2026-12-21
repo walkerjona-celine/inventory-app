@@ -636,6 +636,7 @@
       kind: '',
       is_note: false,
       outcome: '',
+      time_manual: false,
     };
   }
   function isNote(post) {
@@ -701,7 +702,7 @@
     if (closeOutcome) {
       p.status = 'done';
       p.done_via = 'tap';
-      p.completed_at = p.updated_at;
+      p.completed_at = (p.time_manual && p.created_at) ? p.created_at : p.updated_at;
       p.outcome = closeOutcome;
     } else if (action === 'reopen') {
       p.status = 'open';
@@ -837,6 +838,88 @@
     });
     return res;
   }
+  function postDay(post, timeZone) {
+    const stamp = (post && (post.completed_at || post.created_at)) || '';
+    if (!stamp) return '';
+    const parts = zoneParts(stamp, timeZone || 'America/Regina');
+    return (parts && parts.iso) || '';
+  }
+  function closedDaySet(closedDays) {
+    const days = [];
+    const add = value => {
+      const day = String(value || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && days.indexOf(day) < 0) days.push(day);
+    };
+    if (!closedDays) return days;
+    if (typeof closedDays.has === 'function' && typeof closedDays.forEach === 'function' && !Array.isArray(closedDays)) {
+      closedDays.forEach(add);
+      return days;
+    }
+    (Array.isArray(closedDays) ? closedDays : [closedDays]).forEach(row => {
+      if (row && typeof row === 'object') add(row.business_date || row.date || row.iso);
+      else add(row);
+    });
+    return days;
+  }
+  // Done posts from an earlier local day, or from a day whose Night End is saved, stay locked.
+  function undoLocked(post, todayIso, timeZone, closedDays) {
+    if (!post || isNote(post) || !isDoneStatus(post.status)) return false;
+    const day = postDay(post, timeZone);
+    if (!day || !todayIso) return false;
+    if (day < todayIso) return true;
+    return closedDaySet(closedDays).indexOf(day) >= 0;
+  }
+  function localStampValue(iso, timeZone) {
+    if (!iso) return '';
+    const p = zoneParts(iso, timeZone || 'America/Regina');
+    if (!p || !p.iso || p.hour == null || p.minute == null) return '';
+    return p.iso + 'T' + pad(p.hour) + ':' + pad(p.minute);
+  }
+  // datetime-local value interpreted in the dispatch zone, returned as UTC ISO.
+  function zonedIso(value, timeZone) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value || ''));
+    if (!m) return '';
+    const zone = validZone(timeZone) ? timeZone : 'America/Regina';
+    const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+    let off = zoneOffsetHours(new Date(guess), zone);
+    let utc = guess - Math.round(off * 3600000);
+    const off2 = zoneOffsetHours(new Date(utc), zone);
+    if (Math.abs(off2 - off) > 0.001) utc = guess - Math.round(off2 * 3600000);
+    const out = new Date(utc);
+    return isFinite(out.getTime()) ? out.toISOString() : '';
+  }
+  function midpointIso(aMs, bMs) {
+    let a = aMs;
+    let b = bMs;
+    if (b < a) { const swap = a; a = b; b = swap; }
+    const mid = Math.round((a + b) / 2);
+    if (mid > a && mid < b) return new Date(mid).toISOString();
+    if (a + 1 < b) return new Date(a + 1).toISOString();
+    return new Date(a).toISOString();
+  }
+  // Timestamp that sorts the new post directly above or below the target in created_at order.
+  function insertCreatedAt(posts, targetId, place) {
+    const target = (posts || []).find(p => p && p.id === targetId);
+    if (!target) return '';
+    const t = Date.parse(target.created_at || '');
+    if (!isFinite(t)) return '';
+    let prevMs = null;
+    let nextMs = null;
+    (posts || []).forEach(p => {
+      if (!p || p.id === targetId) return;
+      const ms = Date.parse(p.created_at || '');
+      if (!isFinite(ms) || ms === t) return;
+      if (ms < t && (prevMs == null || ms > prevMs)) prevMs = ms;
+      if (ms > t && (nextMs == null || ms < nextMs)) nextMs = ms;
+    });
+    const minute = 60000;
+    if (place === 'below') {
+      if (nextMs == null) return new Date(t + minute).toISOString();
+      return midpointIso(t, nextMs);
+    }
+    if (prevMs == null) return new Date(t - minute).toISOString();
+    return midpointIso(prevMs, t);
+  }
   function walletDay(post, zone) {
     const stamp = (post && (post.completed_at || post.created_at)) || 0;
     return zoneParts(stamp, zone).iso;
@@ -954,6 +1037,7 @@
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
     isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
+    postDay, undoLocked, localStampValue, zonedIso, insertCreatedAt,
     parseMoney, pocketToday, walletToday, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
   };

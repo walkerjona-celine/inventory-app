@@ -68,6 +68,10 @@ window.supabase = {
   }
 };
 function run(st) {
+  if (st.table === 'retail_night_ends') {
+    const rows = (window.__store.nightEnds || []).map(row => typeof row === 'string' ? { business_date: row } : row);
+    return { data: rows, error: null };
+  }
   if (st.table === 'people') {
     return { data: [
       { user_id: 'u-lee', display_name: 'Lee' },

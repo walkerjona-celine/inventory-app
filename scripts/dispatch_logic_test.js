@@ -323,5 +323,49 @@ const parkedTomorrow = { id: 'z', status: 'scheduled', scheduled_for: '2026-07-1
 eq('stays parked on the Regina date', L.surfaceDue(parkedTomorrow, L.zoneParts(late, 'America/Regina').iso).status, 'scheduled');
 eq('opens on the Winnipeg date', L.surfaceDue(parkedTomorrow, L.zoneParts(late, 'America/Winnipeg').iso).status, 'open');
 
+const ZONE = 'America/Regina';
+const doneToday = { text: 'Customer A\n$40', status: 'done', outcome: 'Paid', created_at: '2026-12-21T18:00:00.000Z', completed_at: '2026-12-21T18:30:00.000Z' };
+const doneYesterday = { text: 'Customer B\n$20', status: 'done', outcome: 'Paid', created_at: '2026-12-20T18:00:00.000Z', completed_at: '2026-12-20T19:00:00.000Z' };
+const doneBeforeRollover = { text: 'Store C\n$10', status: 'done', outcome: 'Paid', created_at: '2026-12-21T05:30:00.000Z', completed_at: '2026-12-21T05:30:00.000Z' };
+ok('today Done can be undone', !L.undoLocked(doneToday, TODAY, ZONE, []));
+ok('previous-day Done is locked', L.undoLocked(doneYesterday, TODAY, ZONE, []));
+ok('Done before the local date rolls is locked', L.undoLocked(doneBeforeRollover, TODAY, ZONE, []));
+ok('open posts are not locked', !L.undoLocked({ text: 'Customer A', status: 'open', created_at: '2026-12-20T18:00:00.000Z' }, TODAY, ZONE, []));
+ok('saved Night End locks that day', L.undoLocked(doneToday, TODAY, ZONE, [TODAY]));
+ok('Night End records can be objects', L.undoLocked(doneToday, TODAY, ZONE, [{ business_date: TODAY }]));
+eq('local stamp in the dispatch zone', L.localStampValue('2026-12-21T18:05:00.000Z', ZONE), '2026-12-21T12:05');
+eq('set time converts back to UTC', L.zonedIso('2026-12-21T12:05', ZONE), '2026-12-21T18:05:00.000Z');
+
+const line = [
+  { id: 'a', text: 'Customer A', status: 'open', created_at: '2026-12-21T16:00:00.000Z' },
+  { id: 'b', text: 'Customer B', status: 'open', created_at: '2026-12-21T16:10:00.000Z' },
+  { id: 'c', text: 'Store C', status: 'open', created_at: '2026-12-21T16:20:00.000Z' },
+];
+const aboveB = L.insertCreatedAt(line, 'b', 'above');
+const belowB = L.insertCreatedAt(line, 'b', 'below');
+const aboveA = L.insertCreatedAt(line, 'a', 'above');
+const belowC = L.insertCreatedAt(line, 'c', 'below');
+ok('insert above sits between the earlier neighbor and the target', Date.parse(aboveB) > Date.parse(line[0].created_at) && Date.parse(aboveB) < Date.parse(line[1].created_at));
+ok('insert below sits between the target and the later neighbor', Date.parse(belowB) > Date.parse(line[1].created_at) && Date.parse(belowB) < Date.parse(line[2].created_at));
+eq('insert above the first post is one minute earlier', Date.parse(aboveA), Date.parse(line[0].created_at) - 60000);
+eq('insert below the last post is one minute later', Date.parse(belowC), Date.parse(line[2].created_at) + 60000);
+const inserted = { id: 'n', text: 'Driver', status: 'open', created_at: aboveB };
+eq('inserted post sorts into the timeline', L.orderPosts(line.concat([inserted]), afternoon).map(p => p.id).join(','), 'a,n,b,c');
+
+const backdated = L.setStatus({
+  text: 'Customer A\n$40', status: 'open', outcome: '', time_manual: true, created_at: '2026-12-20T18:00:00.000Z',
+}, 'close', '2026-12-21T18:00:00.000Z', 'Paid');
+eq('backdated completion keeps the chosen time', backdated.completed_at, '2026-12-20T18:00:00.000Z');
+eq('backdated Paid counts on that day', L.walletToday([backdated], '2026-12-20', ZONE).cash, 40);
+eq('backdated Paid stays out of the later day', L.walletToday([backdated], TODAY, ZONE).cash, 0);
+const sameDay = L.setStatus({
+  text: 'Customer B\n$15', status: 'open', outcome: '', time_manual: true, created_at: '2026-12-21T17:00:00.000Z',
+}, 'close', '2026-12-21T20:00:00.000Z', 'Paid');
+eq('same-day backdate still counts today', L.walletToday([sameDay], TODAY, ZONE).cash, 15);
+const untouched = L.setStatus({
+  text: 'Store C\n$8', status: 'open', created_at: '2026-12-20T18:00:00.000Z',
+}, 'close', '2026-12-21T18:00:00.000Z', 'Paid');
+eq('completion without a set time uses now', untouched.completed_at, '2026-12-21T18:00:00.000Z');
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
