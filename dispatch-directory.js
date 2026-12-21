@@ -536,6 +536,7 @@
       </div>
     </div>`;
     }
+    if (o.stopTools) rows.push(o.stopTools);
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
     if (band !== 'done') {
       if (band === 'circle') rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="resume">Resume</button>`);
@@ -549,7 +550,6 @@
       rows.push(`<button type="button" class="chip dsp-sheet-act${post.claimed_by ? ' on' : ''}" data-act="claim">${mine ? 'Unclaim' : 'Claim'}</button>`);
       rows.push(`<button type="button" class="chip dsp-sheet-act${post.first_time ? ' on' : ''}" data-act="first">New Customer</button>`);
     }
-    if (o.stopTools) rows.push(o.stopTools);
     if (o.savePin) rows.push(o.savePin);
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="copy">Copy</button>`);
     rows.push(`<button type="button" class="chip dsp-sheet-act danger" data-act="del">Delete</button>`);
@@ -562,9 +562,10 @@
     </div>`;
   }
 
-  function suggestHtml(items) {
+  function suggestHtml(items, id) {
     if (!items || !items.length) return '';
-    return `<div class="dsp-suggest" id="dsp-suggest">${items.map((item, i) => {
+    const sid = id || 'dsp-suggest';
+    return `<div class="dsp-suggest" id="${esc(sid)}">${items.map((item, i) => {
       if (item.kind === 'product') {
         const code = item.abbrev || item.label || item.insert;
         const name = item.label && item.label !== code ? `<span class="muted">${esc(item.label)}</span>` : '';

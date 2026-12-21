@@ -86,5 +86,25 @@ ok('unpinned street address is biased to Saskatoon SK', /destination=101%20Cente
 ok('city already on the line is kept exact', /destination=101%20Centennial%20Dr%2C%20Martensville%2C%20SK/.test(D.postTextHtml({ text: 'Drop\n101 Centennial Dr, Martensville, SK' }, customers, meets)));
 ok('street that matches a meet address uses the meet pin', /destination=52\.129867,-106\.708511/.test(D.postTextHtml({ text: 'Pat\n2410 22nd St W' }, customers, meets)));
 
+const roadStop = { lat: 52.13, lng: -106.67, address: '18 River', phone: '3065550199' };
+const sheetHtml = D.postActionsSheetHtml(
+  { id: 'p-road', text: 'Riley Cho\n18 River\n306-555-0199' },
+  { band: 'active', stopTools: D.stopToolsHtml(roadStop), savePin: '' }
+);
+const sheetLabels = [...sheetHtml.matchAll(/<(?:a|button)[^>]*class="[^"]*chip[^"]*"[^>]*>([^<]+)<\/(?:a|button)>/g)].map(m => m[1]);
+const mapsAt = sheetLabels.indexOf('Google Maps');
+const editAt = sheetLabels.indexOf('Edit');
+ok('Post actions lists Maps, Call, Text, and ETAs before Edit', mapsAt >= 0 && editAt > mapsAt && sheetLabels.indexOf('Apple Maps') < editAt && sheetLabels.indexOf('Call') < editAt && sheetLabels.indexOf('Text') < editAt && sheetLabels.indexOf('5 mins away') < editAt && sheetLabels.indexOf('10 mins away') < editAt && sheetLabels.indexOf('Here') < editAt, sheetLabels.join('|'));
+ok('Post actions keeps Edit, No Answer, Future Post, Claim, and New Customer after the road tools', ['Edit', 'No Answer', 'Future Post', 'Claim', 'New Customer'].every((label, i, all) => sheetLabels.indexOf(label) > sheetLabels.indexOf('Here') && (i === 0 || sheetLabels.indexOf(label) > sheetLabels.indexOf(all[i - 1]))), sheetLabels.join('|'));
+ok('Post actions keeps Copy and Delete after New Customer', sheetLabels.indexOf('Copy') > sheetLabels.indexOf('New Customer') && sheetLabels.indexOf('Delete') > sheetLabels.indexOf('Copy'), sheetLabels.join('|'));
+ok('Post actions keeps Google Maps, Apple Maps, tel, and sms links', /google\.com\/maps/.test(sheetHtml) && /maps\.apple\.com/.test(sheetHtml) && /href="tel:/.test(sheetHtml) && /href="sms:/.test(sheetHtml));
+const noPhoneHtml = D.postActionsSheetHtml(
+  { id: 'p-nophone', text: 'Riley Cho\n18 River' },
+  { band: 'active', stopTools: D.stopToolsHtml({ lat: 52.13, lng: -106.67, address: '18 River' }), savePin: '' }
+);
+ok('Post actions hides Call, Text, and ETAs when the post has no phone', /Google Maps/.test(noPhoneHtml) && !/>Call</.test(noPhoneHtml) && !/>Text</.test(noPhoneHtml) && !/5 mins away/.test(noPhoneHtml));
+const noteHtml = D.postActionsSheetHtml({ id: 'p-note', kind: 'note', is_note: true, text: 'Yard note' }, { band: 'active' });
+ok('note Post actions stay Edit then Delete', />Edit</.test(noteHtml) && />Delete</.test(noteHtml) && !/Google Maps/.test(noteHtml) && noteHtml.indexOf('>Edit<') < noteHtml.indexOf('>Delete<'));
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all maps link checks passed');

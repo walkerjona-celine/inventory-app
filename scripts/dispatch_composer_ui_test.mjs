@@ -132,6 +132,49 @@ const thirdLine = await suggestState(page);
 if (!thirdLine.labels.some(t => /\bC/.test(t)) || thirdLine.kinds.some(k => k !== 'product')) fail('third product line', JSON.stringify(thirdLine));
 else ok('a third consecutive product line still suggests abbreviations');
 
+await setComposer(page, 'Pat\nafter 5:30');
+await page.focus('#dsp-text');
+await page.keyboard.press('Enter');
+await page.keyboard.type('2 c');
+await delay(40);
+const afterTime = await suggestState(page);
+if (!afterTime.labels.some(t => /\bCF\b/.test(t)) || afterTime.kinds.some(k => k !== 'product')) fail('time line then 2 c', JSON.stringify(afterTime));
+else ok('typing after 5:30 on line 2 then 2 c on line 3 shows product suggestions');
+
+await setComposer(page, 'Pat\n18 River\n2 cx');
+await page.focus('#dsp-text');
+await page.keyboard.press('Backspace');
+await delay(40);
+const afterTypoBack = await suggestState(page);
+if (afterTypoBack.value !== 'Pat\n18 River\n2 c' || !afterTypoBack.labels.some(t => /\bCF\b/.test(t))) fail('backspace typo', JSON.stringify(afterTypoBack));
+else ok('backspacing 2 cx to 2 c brings product suggestions back');
+
+await setComposer(page, 'Pat\n18 River\n2 c');
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => el.dataset.insert === 'CF');
+  if (chip) chip.click();
+});
+await delay(40);
+await page.focus('#dsp-text');
+await page.keyboard.press('Backspace');
+await delay(40);
+const afterPickBack = await suggestState(page);
+if (!/2 C$/.test(afterPickBack.value) || !afterPickBack.labels.some(t => /\bCF\b/.test(t))) fail('backspace after pick', JSON.stringify(afterPickBack));
+else ok('backspacing after a product pick brings suggestions back');
+
+await setComposer(page, 'Pat\nafter 5:30\n2 c\n$40');
+await page.$eval('#dsp-text', el => {
+  const pos = 'Pat\nafter 5:30\n2 c'.length;
+  el.focus();
+  el.setSelectionRange(pos, pos);
+  el.dispatchEvent(new Event('select', { bubbles: true }));
+  document.dispatchEvent(new Event('selectionchange'));
+});
+await delay(40);
+const caretBack = await suggestState(page);
+if (!caretBack.labels.some(t => /\bCF\b/.test(t))) fail('caret back to product line', JSON.stringify(caretBack));
+else ok('moving the cursor back to a product line reopens suggestions');
+
 await setComposer(page, 'Pat\n18 River\n2 CF\n1 NL\n3 CO\n$40');
 const price = await suggestState(page);
 if (price.labels.length) fail('$40 still suggested', JSON.stringify(price));
@@ -205,6 +248,75 @@ const afterPost = await page.evaluate(() => ({
 }));
 if (afterPost.value || afterPost.stored || !afterPost.posted) fail('post did not clear draft', JSON.stringify(afterPost));
 else ok('posting clears the composer draft and localStorage');
+
+for (let i = 1; i <= 10; i++) {
+  await setComposer(page, 'Open overlap ' + i + '\n2 CF\n$40');
+  await page.click('#dsp-post');
+  await delay(50);
+}
+await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  feed.scrollTop = feed.scrollHeight;
+  feed.dispatchEvent(new Event('scroll'));
+});
+await delay(40);
+const overlap = await page.evaluate(() => {
+  const jump = document.getElementById('dsp-jump');
+  const cards = [...document.querySelectorAll('#dsp-feed article')];
+  const last = cards[cards.length - 1];
+  const more = last && last.querySelector('.dsp-more');
+  const paid = last && last.querySelector('.go-done');
+  const box = el => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  };
+  const hits = (a, b) => !!(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+  const jumpBox = jump && !jump.hidden ? box(jump) : null;
+  return {
+    jumpHidden: !jump || jump.hidden,
+    jump: jumpBox,
+    more: box(more),
+    paid: box(paid),
+    moreHit: hits(jumpBox, box(more)),
+    paidHit: hits(jumpBox, box(paid)),
+    lastText: last && (last.querySelector('.dsp-text') || {}).textContent,
+  };
+});
+if (!overlap.more || overlap.moreHit || overlap.paidHit) fail('Open overlaps last post buttons', JSON.stringify(overlap));
+else ok('last post ••• and Paid stay clear of the Open control when scrolled to the bottom');
+
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Open overlap 10/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet [data-act="edit"]');
+await page.click('#dsp-sheet [data-act="edit"]');
+await page.waitForSelector('textarea.dsp-edit');
+await page.$eval('textarea.dsp-edit', el => {
+  el.value = 'Pat\n2 c';
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await delay(40);
+const editSug = await page.evaluate(() => ({
+  labels: [...document.querySelectorAll('#dsp-edit-suggest .chip')].map(el => el.textContent.trim()),
+  kinds: [...document.querySelectorAll('#dsp-edit-suggest .chip')].map(el => el.dataset.kind),
+  value: (document.querySelector('textarea.dsp-edit') || {}).value,
+}));
+if (!editSug.labels.some(t => /\bCF\b/.test(t)) || editSug.kinds.some(k => k !== 'product')) fail('edit product suggestions', JSON.stringify(editSug));
+else ok('editing an existing post shows product abbreviation suggestions');
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-edit-suggest .chip')].find(el => el.dataset.insert === 'CF');
+  if (chip) chip.click();
+});
+await delay(40);
+const editInsert = await page.$eval('textarea.dsp-edit', el => el.value);
+if (editInsert !== 'Pat\n2 CF') fail('edit product insert', editInsert);
+else ok('tapping an Edit post product suggestion inserts the abbreviation');
+await page.click('button[data-act="cancel"]');
+await delay(40);
 
 await setComposer(page, 'temporary draft');
 await setComposer(page, '');

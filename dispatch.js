@@ -373,7 +373,8 @@ const DspUI = {
       mapStyle: window.DspSync ? DspSync.resolveMapStyle(document.body.classList.contains('night')) : 'classic',
       mapStyleManual: !!(window.DspSync && DspSync.savedMapStyle()),
       composeOpen: false,
-      suggestHold: false,
+      suggestHold: null,
+      editSuggestHold: null,
       alerts: {},
       localTouch: {},
       syncing: false,
@@ -477,26 +478,59 @@ const DspUI = {
       paintParkChip();
       growComposer();
     }
-    function paintSuggest() {
-      const wrap = root.querySelector('#dsp-suggest-wrap');
-      if (!wrap) return;
-      if (state.suggestHold) { wrap.innerHTML = ''; return; }
-      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart, liveProducts());
-      wrap.innerHTML = DspDir.suggestHtml(items);
+    function snapshotHold(el) {
+      return el ? { text: String(el.value || ''), caret: el.selectionStart } : { text: '', caret: 0 };
+    }
+    function suggestHeld(hold, el) {
+      return !!(hold && el && hold.text === String(el.value || '') && hold.caret === el.selectionStart);
+    }
+    function bindSuggestChips(wrap, el, holdKey, afterInsert) {
       wrap.querySelectorAll('[data-insert]').forEach(btn => {
+        btn.onmousedown = e => { e.preventDefault(); };
         btn.onclick = e => {
           e.preventDefault();
-          const next = DspContacts.applyComposerInsert(text.value, text.selectionStart, btn.dataset.insert, btn.dataset.kind);
-          text.value = next.text;
-          text.focus();
-          text.setSelectionRange(next.caret, next.caret);
-          state.suggestHold = true;
-          paintSuggest();
-          pause();
-          growComposer();
-          saveDraft();
+          e.stopPropagation();
+          const next = DspContacts.applyComposerInsert(el.value, el.selectionStart, btn.dataset.insert, btn.dataset.kind);
+          el.value = next.text;
+          el.focus();
+          el.setSelectionRange(next.caret, next.caret);
+          state[holdKey] = snapshotHold(el);
+          if (afterInsert) afterInsert();
         };
       });
+    }
+    function paintSuggest() {
+      const wrap = root.querySelector('#dsp-suggest-wrap');
+      if (!wrap || !text) return;
+      if (suggestHeld(state.suggestHold, text)) { wrap.innerHTML = ''; return; }
+      state.suggestHold = null;
+      const items = DspContacts.suggestComposer(text.value, state.customers, state.meets, text.selectionStart, liveProducts());
+      wrap.innerHTML = DspDir.suggestHtml(items);
+      bindSuggestChips(wrap, text, 'suggestHold', () => {
+        paintSuggest();
+        pause();
+        growComposer();
+        saveDraft();
+      });
+    }
+    function paintEditSuggest() {
+      const ta = feed.querySelector('textarea.dsp-edit');
+      const wrap = feed.querySelector('#dsp-edit-suggest-wrap');
+      if (!wrap) return;
+      if (!ta) { wrap.innerHTML = ''; return; }
+      if (suggestHeld(state.editSuggestHold, ta)) { wrap.innerHTML = ''; return; }
+      state.editSuggestHold = null;
+      const items = DspContacts.suggestComposer(ta.value, state.customers, state.meets, ta.selectionStart, liveProducts());
+      wrap.innerHTML = DspDir.suggestHtml(items, 'dsp-edit-suggest');
+      bindSuggestChips(wrap, ta, 'editSuggestHold', () => {
+        paintEditSuggest();
+        pause();
+      });
+    }
+    function refreshLiveSuggest() {
+      const active = document.activeElement;
+      if (active === text) paintSuggest();
+      else if (active && active.classList && active.classList.contains('dsp-edit')) paintEditSuggest();
     }
     function paintPocket(posts) {
       const tally = L.pocketToday(posts || state.posts, todayIso(), state.timeZone);
@@ -543,6 +577,7 @@ const DspUI = {
       text.rows = 4;
       text.style.height = 'auto';
       text.style.height = Math.min(Math.max(text.scrollHeight, 112), 160) + 'px';
+      paintJump();
     }
     function shrinkComposer() {
       state.composeOpen = false;
@@ -553,6 +588,22 @@ const DspUI = {
       }
       const compose = root.querySelector('#dsp-compose');
       if (compose) compose.classList.remove('dsp-compose-writing');
+      paintJump();
+    }
+    function rectsOverlap(a, b) {
+      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    }
+    function jumpHitsFeedButtons(jump) {
+      if (!jump || jump.hidden) return false;
+      const jumpBox = jump.getBoundingClientRect();
+      const feedBox = feed.getBoundingClientRect();
+      const buttons = feed.querySelectorAll('.dsp-actions button');
+      for (let i = 0; i < buttons.length; i++) {
+        const box = buttons[i].getBoundingClientRect();
+        if (box.bottom <= feedBox.top + 1 || box.top >= feedBox.bottom - 1) continue;
+        if (rectsOverlap(jumpBox, box)) return true;
+      }
+      return false;
     }
     function paintJump() {
       const jump = root.querySelector('#dsp-jump');
@@ -563,6 +614,12 @@ const DspUI = {
       const box = scroller.getBoundingClientRect();
       const target = open.getBoundingClientRect();
       jump.hidden = target.top <= box.bottom - 24 && target.bottom >= box.top + 8;
+      if (!jump.hidden) {
+        const head = root.querySelector('.dsp-head');
+        jump.style.top = ((head ? head.offsetHeight : 44) + 8) + 'px';
+        jump.style.bottom = 'auto';
+        if (jumpHitsFeedButtons(jump)) jump.hidden = true;
+      }
     }
     function touchLocal(id, updatedAt) {
       if (!id) return;
@@ -801,7 +858,8 @@ const DspUI = {
       const editing = state.editingId === post.id;
       const who = [post.by || '', when].filter(Boolean).join(' · ');
       const body = editing
-        ? `<textarea class="dsp-edit" rows="4" aria-label="Edit post"></textarea>
+        ? `<textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
+           <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
            <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
@@ -1991,10 +2049,25 @@ const DspUI = {
         const post = state.posts.find(p => p.id === state.editingId);
         if (ta && post) {
           ta.value = post.text;
-          ta.addEventListener('focus', pause);
-          ta.addEventListener('input', pause);
+          ta.addEventListener('focus', () => { pause(); paintEditSuggest(); });
+          ta.addEventListener('input', () => {
+            state.editSuggestHold = null;
+            pause();
+            paintEditSuggest();
+          });
+          ta.addEventListener('keyup', () => paintEditSuggest());
+          ta.addEventListener('click', () => paintEditSuggest());
+          ta.addEventListener('select', () => paintEditSuggest());
+          ta.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+              state.editSuggestHold = snapshotHold(ta);
+              const wrap = feed.querySelector('#dsp-edit-suggest-wrap');
+              if (wrap) wrap.innerHTML = '';
+            }
+          });
           ta.addEventListener('blur', resumeSoon);
           if (opts.focusEdit) ta.focus();
+          paintEditSuggest();
         }
       }
       feed.scrollTop = y;
@@ -2039,14 +2112,16 @@ const DspUI = {
         pause();
         state.editingId = id;
         state.parkingId = null;
+        state.editSuggestHold = null;
         renderFeed({ force: true, keepFrozen: true, focusEdit: true });
         return;
       }
-      if (act === 'cancel') { state.editingId = null; state.paused = false; state.frozenIds = null; renderFeed({ force: true }); return; }
+      if (act === 'cancel') { state.editingId = null; state.editSuggestHold = null; state.paused = false; state.frozenIds = null; renderFeed({ force: true }); return; }
       if (act === 'save') {
         const ta = feed.querySelector('textarea.dsp-edit');
         const now = nowDate().toISOString();
         let next = Object.assign({}, post, { text: ta ? ta.value : post.text, updated_at: now });
+        state.editSuggestHold = null;
         if (next.done_via === 'reopened') next.done_via = '';
         next = L.applyText(next, todayIso());
         if (L.isNote(post)) { next.is_note = true; next.kind = 'note'; next = L.applyText(next, todayIso()); }
@@ -2097,6 +2172,7 @@ const DspUI = {
       }
       const btn = e.target.closest('button');
       if (!btn || !feed.contains(btn)) return;
+      if (btn.closest('.dsp-suggest') || !btn.dataset.act) return;
       const card = btn.closest('[data-id]');
       if (!card) return;
       if (btn.dataset.act === 'more') {
@@ -2119,15 +2195,18 @@ const DspUI = {
     document.addEventListener('click', onClosePickDocClick);
     document.addEventListener('keydown', onClosePickKey);
 
-    text.addEventListener('focus', () => { pause(); growComposer(); });
+    text.addEventListener('focus', () => { pause(); growComposer(); paintSuggest(); });
     text.addEventListener('input', () => {
-      state.suggestHold = false;
+      state.suggestHold = null;
       pause();
       paintSuggest();
       growComposer();
       if (!String(text.value || '').trim()) clearSavedDraft();
       else saveDraft();
     });
+    text.addEventListener('keyup', () => paintSuggest());
+    text.addEventListener('click', () => paintSuggest());
+    text.addEventListener('select', () => paintSuggest());
     text.addEventListener('blur', () => {
       resumeSoon();
       setTimeout(() => {
@@ -2142,17 +2221,31 @@ const DspUI = {
     text.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); postNow(); }
       if (e.key === 'Escape') {
-        state.suggestHold = true;
+        state.suggestHold = snapshotHold(text);
         clearSuggest();
       }
     });
     function onSuggestDocClick(e) {
       if (state.destroyed) return;
-      if (e.target && e.target.closest && e.target.closest('#dsp-compose')) return;
-      state.suggestHold = true;
-      clearSuggest();
+      const inCompose = e.target && e.target.closest && e.target.closest('#dsp-compose');
+      const inEdit = e.target && e.target.closest && e.target.closest('textarea.dsp-edit, #dsp-edit-suggest-wrap, .dsp-edit-suggest-wrap');
+      if (!inCompose) {
+        state.suggestHold = snapshotHold(text);
+        clearSuggest();
+      }
+      if (!inEdit) {
+        const ta = feed.querySelector('textarea.dsp-edit');
+        const wrap = feed.querySelector('#dsp-edit-suggest-wrap');
+        if (ta) state.editSuggestHold = snapshotHold(ta);
+        if (wrap) wrap.innerHTML = '';
+      }
+    }
+    function onSuggestSelect() {
+      if (state.destroyed) return;
+      refreshLiveSuggest();
     }
     document.addEventListener('click', onSuggestDocClick);
+    document.addEventListener('selectionchange', onSuggestSelect);
     root.querySelector('#dsp-plus').onclick = () => { state.composeOpen = !state.composeOpen; paintFlags(); };
     root.querySelector('#dsp-first').onclick = () => { state.composeFirst = !state.composeFirst; paintFlags(); saveDraft(); };
     root.querySelector('#dsp-pick').onclick = () => { openPickCustomerSheet(); };
@@ -2461,6 +2554,7 @@ const DspUI = {
         window.removeEventListener('offline', onOffline);
         document.removeEventListener('click', onClosePickDocClick);
         document.removeEventListener('click', onSuggestDocClick);
+        document.removeEventListener('selectionchange', onSuggestSelect);
         document.removeEventListener('keydown', onClosePickKey);
         closeClosePick({ keepPaused: true });
         closeSheet();
