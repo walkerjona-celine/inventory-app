@@ -149,7 +149,7 @@ table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .invtot .invgrand { font-size: 22px; }
 .invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
 
-/* Dispatch feed and access (v20261221l) */
+/* Dispatch feed and access (v20261221n) */
 body.dsp-on header#top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
 body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
@@ -192,6 +192,11 @@ body.dsp-on header #who { display: none; }
 .dsp-actions-slim button { flex: 1 1 auto; min-height: 38px; padding: 6px 10px; border-radius: 10px; font-size: 15px; }
 .dsp-actions-slim .go-done { flex: 1 1 auto; flex-basis: auto; }
 .dsp-actions-slim .dsp-more { flex: 0 0 44px; min-width: 44px; font-size: 18px; letter-spacing: 1px; }
+.dsp-split { display: flex; flex: 1 1 auto; min-width: 0; align-items: stretch; }
+.dsp-split .go-done { flex: 1 1 auto; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsp-actions-slim .dsp-close-pick, .dsp-close-pick { flex: 0 0 36px; width: 36px; min-width: 36px; min-height: 38px; margin: 0; padding: 0; border: 2px solid #146c2e; border-left: 1px solid rgba(255,255,255,.45); border-radius: 0 10px 10px 0; background: #146c2e; color: #fff; font-size: 16px; font-weight: 800; text-align: center; appearance: none; -webkit-appearance: none; }
+.dsp-close-menu { position: fixed; z-index: 1800; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: #fff; color: #1b1b1b; border: 1px solid #d5dee8; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.dsp-close-opt { display: block; width: 100%; min-height: 44px; margin: 0; padding: 8px 12px; border-radius: 10px; border: 2px solid #146c2e; background: #fff; color: #146c2e; font-size: 16px; font-weight: 800; text-align: left; }
 .dsp-actions button.on { background: #1f3a5f; color: #fff; }
 .dsp-actions .go-done { flex-basis: 100%; background: #146c2e; color: #fff; border-color: #146c2e; }
 .dsp-actions .go-circle { flex-basis: 100%; background: #fff4d6; color: #6a4300; border-color: #c47d00; }
@@ -257,6 +262,9 @@ body.night .dsp-actions button, body.night .dsp-plus, body.night .dsp-more { bac
 body.night .dsp-jump { background: #4F8AC9; color: #FFFFFF; }
 body.night .dsp-actions button.on, body.night .dsp-actions .go-resume { background: #4F8AC9; color: #FFFFFF; border-color: #4F8AC9; }
 body.night .dsp-actions .go-done, body.night .dsp-actions .go-save { background: #1A2F27; color: #7FD6B2; border-color: #7FD6B2; }
+body.night .dsp-close-pick { background: #1A2F27; color: #7FD6B2; border-color: #7FD6B2; border-left-color: #7FD6B2; }
+body.night .dsp-close-menu { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .dsp-close-opt { background: #1A2F27; color: #7FD6B2; border-color: #7FD6B2; }
 body.night .dsp-actions .go-circle { background: #223142; color: #9CC4EC; border-color: #2F3640; }
 body.night .dsp-compose { background: #1A1E24; border-top-color: #2F3640; }
 body.night .dsp-post { background: #4F8AC9; color: #FFFFFF; }
@@ -268,7 +276,7 @@ body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80;
 body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
 body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261221l) */
+/* Dispatch customers, meet spots, nudges, and sheets (v20261221n) */
 #dsp-tabs-wrap { position: relative; z-index: 5; background: #f4f6f8; padding: 4px 0; flex: 0 0 auto; }
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
@@ -303,7 +311,7 @@ body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Phase 3 map, composer suggestions, typed phones (v20261221l) */
+/* Phase 3 map, composer suggestions, typed phones (v20261221n) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
 .dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-phone-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 48px; gap: 8px; margin: 0 0 8px; }

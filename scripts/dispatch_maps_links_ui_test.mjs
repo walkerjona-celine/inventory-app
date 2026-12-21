@@ -186,7 +186,7 @@ await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
 await page.evaluate(() => {
   const card = [...document.querySelectorAll('#dsp-feed article')].find(node => /101 Centennial Dr/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  const btn = card && card.querySelector('button[data-act="delivered"]');
+  const btn = card && card.querySelector('button[data-act="close"]');
   if (btn) btn.click();
 });
 await delay(80);

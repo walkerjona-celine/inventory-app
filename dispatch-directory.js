@@ -510,8 +510,8 @@
     const band = o.band || 'active';
     const mine = !!o.mine;
     const rows = [];
-    rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
     if (post && (post.is_note || post.kind === 'note')) {
+      rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
       rows.push(`<button type="button" class="chip dsp-sheet-act danger" data-act="del">Delete</button>`);
       return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
       <div class="dsp-sheet" role="dialog" aria-label="Post actions">
@@ -521,10 +521,10 @@
       </div>
     </div>`;
     }
+    rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
     if (band !== 'done') {
-      rows.push(`<button type="button" class="chip dsp-sheet-act${post.status === 'progress' ? ' on' : ''}" data-act="progress">In progress</button>`);
       if (band === 'circle') rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="resume">Resume</button>`);
-      else rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="circle">No answer</button>`);
+      else rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="circle">No Answer</button>`);
       if (band === 'scheduled') {
         rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="unpark">Today's queue</button>`);
         rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="park">Change Future Post</button>`);

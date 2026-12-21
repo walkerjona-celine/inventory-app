@@ -187,7 +187,7 @@ if (!heldVisible) fail('post stayed visible after a paused poll');
 else ok('a post stays on screen after typing through a poll');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'hold vanish check');
-  if (el) el.querySelector('button[data-act="delivered"]').click();
+  if (el) el.querySelector('button[data-act="close"]').click();
 });
 await delay(50);
 await page.$eval('#dsp-text', el => { el.value = ''; });
@@ -236,14 +236,27 @@ await page.evaluate(() => {
   el.querySelector('button[data-act="more"]').click();
 });
 await page.waitForSelector('#dsp-sheet [data-act="circle"]');
+const circleAct = await page.$eval('#dsp-sheet [data-act="circle"]', el => el.textContent.trim());
+if (circleAct !== 'No Answer') fail('more sheet No Answer action', circleAct);
+else ok('more sheet action reads No Answer');
 await page.click('#dsp-sheet [data-act="circle"]');
 await delay(50);
 const circled = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
   return el ? { band: el.dataset.band, text: el.innerText } : null;
 });
-if (!circled || circled.band !== 'circle' || !/No answer/.test(circled.text)) fail('no answer sets the stop aside', JSON.stringify(circled));
-else ok('no answer marks the stop and timestamps it');
+if (!circled || circled.band !== 'circle' || !/No Answer/.test(circled.text) || /No answer/.test(circled.text)) fail('No Answer sets the stop aside', JSON.stringify(circled));
+else ok('No Answer marks the stop and timestamps it');
+const circleLabels = await page.evaluate(() => {
+  const heading = document.getElementById('dsp-circle');
+  const badge = document.querySelector('#dsp-feed article[data-band="circle"] .dsp-badge.circle');
+  return {
+    heading: heading ? heading.childNodes[0].textContent.trim() : '',
+    badge: badge ? badge.textContent.trim() : '',
+  };
+});
+if (circleLabels.heading !== 'No Answer' || circleLabels.badge !== 'No Answer') fail('No Answer heading and badge', JSON.stringify(circleLabels));
+else ok('feed heading and badge render No Answer');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
   el.querySelector('button[data-act="more"]').click();
@@ -260,7 +273,7 @@ else ok('resume returns the stop');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');
-  el.querySelector('button[data-act="delivered"]').click();
+  el.querySelector('button[data-act="close"]').click();
 });
 await delay(50);
 const delivered = await page.evaluate(() => {

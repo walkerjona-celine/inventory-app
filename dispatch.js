@@ -210,7 +210,11 @@ function dspCoerce(p) {
   Object.keys(b).forEach(k => { if (p[k] !== undefined && p[k] !== null) b[k] = p[k]; });
   b.id = String(p.id || '');
   b.text = String(p.text || '');
-  b.status = ['open', 'progress', 'circle', 'done', 'scheduled'].indexOf(p.status) >= 0 ? p.status : 'open';
+  let status = p.status;
+  if (status === 'progress' || status === 'in_progress') status = 'open';
+  if (status === 'delivered') status = 'done';
+  b.status = ['open', 'circle', 'done', 'scheduled'].indexOf(status) >= 0 ? status : 'open';
+  b.outcome = DspLogic.isCloseOutcome(p.outcome) ? p.outcome : '';
   b.first_time = !!p.first_time;
   b.first_manual = !!p.first_manual;
   b.schedule_manual = !!p.schedule_manual;
@@ -378,6 +382,7 @@ const DspUI = {
       datePickerOpen: false,
       dateGuardUntil: 0,
       dateFocusAt: 0,
+      closePickId: null,
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
@@ -632,8 +637,11 @@ const DspUI = {
       if (state.dateGuardUntil && Date.now() < state.dateGuardUntil) return true;
       return !!(active && (active.id === 'dsp-date' || (active.matches && active.matches('input[type="date"]'))));
     }
+    function closePickActive() {
+      return !!(state.closePickId || document.getElementById('dsp-close-menu'));
+    }
     function sheetLocked() {
-      return !!(state.sheet || state.parkOpen || datePickerActive());
+      return !!(state.sheet || state.parkOpen || datePickerActive() || closePickActive());
     }
     function bindSheetCard(wrap) {
       const card = wrap && wrap.querySelector('.dsp-sheet');
@@ -728,10 +736,9 @@ const DspUI = {
     function statusPills(post, band) {
       const flags = [];
       if (post.first_time) flags.push('<span class="dsp-badge new">New</span>');
-      if (post.status === 'progress') flags.push('<span class="dsp-badge prog">In progress</span>');
-      if (band === 'circle') flags.push('<span class="dsp-badge circle">No answer</span>');
+      if (band === 'circle') flags.push('<span class="dsp-badge circle">No Answer</span>');
       if (band === 'scheduled') flags.push(`<span class="dsp-badge future">Future · ${dspEsc(parkChipLabel(post.scheduled_for) || L.dayLabel(post.scheduled_for, todayIso()))}</span>`);
-      if (band === 'done') flags.push('<span class="dsp-badge done">Delivered</span>');
+      if (band === 'done') flags.push(`<span class="dsp-badge done">${dspEsc(L.doneOutcomeLabel(post))}</span>`);
       if (L.isNote(post)) flags.push('<span class="dsp-badge note">Note</span>');
       if (post.claimed_by && window.DspSync) flags.push(`<span class="dsp-badge claim">${dspEsc(DspSync.claimLabel(post.claimed_by))}</span>`);
       const alert = state.alerts[post.id];
@@ -757,16 +764,16 @@ const DspUI = {
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${post.status === 'progress' ? ' progress' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
         ${body}
       </article>`;
     }
     function circleLine(post) {
       const n = Number(post.circle_count || 0);
       const tries = n <= 1 ? '1 try' : n + ' tries';
-      if (!post.circle_at) return 'No answer · ' + tries;
+      if (!post.circle_at) return 'No Answer · ' + tries;
       const p = L.zoneParts(post.circle_at, state.timeZone);
-      return 'No answer · ' + L.formatMin(p.hour * 60 + p.minute) + ' · ' + tries;
+      return 'No Answer · ' + L.formatMin(p.hour * 60 + p.minute) + ' · ' + tries;
     }
     function postTextHtml(post) {
       return DspDir.postTextHtml(post, state.customers, state.meets);
@@ -779,7 +786,8 @@ const DspUI = {
       if (band === 'done') {
         return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-quiet" data-act="reopen">Undo</button>${more}</div>`;
       }
-      return `<div class="dsp-actions dsp-actions-slim"><button type="button" class="go-done" data-act="delivered">Delivered</button>${more}</div>`;
+      const outcome = L.smartCloseOutcome(post.text);
+      return `<div class="dsp-actions dsp-actions-slim"><div class="dsp-split"><button type="button" class="go-done" data-act="close" data-outcome="${dspEsc(outcome)}">${dspEsc(outcome)}</button><button type="button" class="dsp-close-pick" data-act="close-pick" aria-label="Close-out" aria-haspopup="listbox" aria-expanded="false">▾</button></div>${more}</div>`;
     }
     function parkPanel(post) {
       const today = todayIso();
@@ -1101,7 +1109,82 @@ const DspUI = {
       startLiveEtas();
       if (state.tab === 'map') paintMapPanel();
     }
+    function closeClosePick(opts) {
+      opts = opts || {};
+      const menu = document.getElementById('dsp-close-menu');
+      if (menu) menu.remove();
+      const openBtn = feed.querySelector('.dsp-close-pick[aria-expanded="true"]');
+      if (openBtn) openBtn.setAttribute('aria-expanded', 'false');
+      const wasOpen = !!state.closePickId;
+      state.closePickId = null;
+      if (!wasOpen || opts.keepPaused) return;
+      if (state.sheet || state.editingId) return;
+      const active = document.activeElement;
+      const typing = active && (active.id === 'dsp-text' || (active.closest && active.closest('#dsp-feed textarea, #dsp-feed input, #dsp-compose textarea, #dsp-compose input, #dsp-sheet')));
+      if (typing) return;
+      state.paused = false;
+      state.frozenIds = null;
+      if (state.held) { state.posts = keepPending(state.held); state.held = null; }
+      if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
+    }
+    function placeCloseMenu(menu, btn) {
+      const rect = btn.getBoundingClientRect();
+      const menuW = Math.min(280, window.innerWidth - 16);
+      menu.style.width = menuW + 'px';
+      const menuH = menu.offsetHeight;
+      let left = rect.right - menuW;
+      if (left < 8) left = 8;
+      if (left + menuW > window.innerWidth - 8) left = Math.max(8, window.innerWidth - menuW - 8);
+      let top = rect.bottom + 4;
+      if (top + menuH > window.innerHeight - 8) top = Math.max(8, rect.top - menuH - 4);
+      menu.style.left = left + 'px';
+      menu.style.top = top + 'px';
+    }
+    function toggleClosePick(postId) {
+      if (state.closePickId === postId) {
+        closeClosePick();
+        return;
+      }
+      if (state.sheet) closeSheet();
+      closeClosePick({ keepPaused: true });
+      const card = feed.querySelector('[data-id="' + String(postId).replace(/"/g, '') + '"]');
+      const btn = card && card.querySelector('.dsp-close-pick');
+      if (!btn) return;
+      pause();
+      state.closePickId = postId;
+      btn.setAttribute('aria-expanded', 'true');
+      const menu = document.createElement('div');
+      menu.id = 'dsp-close-menu';
+      menu.className = 'dsp-close-menu';
+      menu.setAttribute('role', 'listbox');
+      menu.setAttribute('aria-label', 'Close-out');
+      menu.innerHTML = (L.CLOSE_OUTCOMES || []).map(item => `<button type="button" class="dsp-close-opt" role="option" data-outcome="${dspEsc(item)}">${dspEsc(item)}</button>`).join('');
+      document.body.appendChild(menu);
+      placeCloseMenu(menu, btn);
+      menu.addEventListener('click', e => {
+        const opt = e.target.closest('.dsp-close-opt');
+        if (!opt) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const outcome = opt.dataset.outcome || '';
+        const id = state.closePickId;
+        closeClosePick({ keepPaused: true });
+        if (id && outcome) onAct(id, 'close', outcome);
+      });
+    }
+    function onClosePickDocClick(e) {
+      if (!state.closePickId) return;
+      if (e.target.closest && (e.target.closest('#dsp-close-menu') || e.target.closest('.dsp-close-pick'))) return;
+      closeClosePick();
+    }
+    function onClosePickKey(e) {
+      if (e.key === 'Escape' && state.closePickId) {
+        e.preventDefault();
+        closeClosePick();
+      }
+    }
     function closeSheet() {
+      closeClosePick({ keepPaused: true });
       const old = document.getElementById('dsp-sheet');
       if (old) old.remove();
       state.sheet = null;
@@ -1153,7 +1236,7 @@ const DspUI = {
             return;
           }
           closeSheet();
-          onAct(postId, act, btn.dataset.iso || '');
+          onAct(postId, act, btn.dataset.outcome || btn.dataset.iso || '');
         };
       });
     }
@@ -1792,7 +1875,7 @@ const DspUI = {
       const sections = [
         ['done', 'Done', 'dsp-done', ''],
         ['scheduled', 'Future Post', 'dsp-scheduled', ''],
-        ['circle', 'No answer', 'dsp-circle', ''],
+        ['circle', 'No Answer', 'dsp-circle', ''],
         ['active', 'Open', 'dsp-active', '<p class="muted dsp-empty">Nothing open right now.</p>'],
       ];
       feed.innerHTML = sections.map(([band, title, id, empty]) => {
@@ -1894,7 +1977,7 @@ const DspUI = {
       let next = post;
       if (act === 'claim') next = window.DspSync ? DspSync.applyClaim(post, state.me, state.meId, nowIso) : post;
       else if (act === 'park-day' || act === 'unpark') next = L.parkPost(post, act === 'unpark' ? '' : extra, todayIso(), nowIso);
-      else next = L.setStatus(post, act, nowIso);
+      else next = L.setStatus(post, act, nowIso, extra);
       state.paused = false;
       state.frozenIds = null;
       state.parkingId = null;
@@ -1916,17 +1999,24 @@ const DspUI = {
       const card = btn.closest('[data-id]');
       if (!card) return;
       if (btn.dataset.act === 'more') {
+        closeClosePick({ keepPaused: true });
         openPostSheet(card.dataset.id);
         return;
       }
-      onAct(card.dataset.id, btn.dataset.act, btn.dataset.iso || '');
+      if (btn.dataset.act === 'close-pick') {
+        toggleClosePick(card.dataset.id);
+        return;
+      }
+      onAct(card.dataset.id, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || '');
     });
     feed.addEventListener('change', e => {
-      if (!e.target.classList || !e.target.classList.contains('dsp-park-date')) return;
       const card = e.target.closest('[data-id]');
       if (!card) return;
+      if (!e.target.classList || !e.target.classList.contains('dsp-park-date')) return;
       onAct(card.dataset.id, 'park-day', e.target.value || '');
     });
+    document.addEventListener('click', onClosePickDocClick);
+    document.addEventListener('keydown', onClosePickKey);
 
     text.addEventListener('focus', () => { pause(); growComposer(); });
     text.addEventListener('input', () => { pause(); paintSuggest(); growComposer(); });
@@ -2239,6 +2329,9 @@ const DspUI = {
         document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
+        document.removeEventListener('click', onClosePickDocClick);
+        document.removeEventListener('keydown', onClosePickKey);
+        closeClosePick({ keepPaused: true });
         closeSheet();
         dropLeaflet();
         stopLiveEtas();
