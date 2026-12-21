@@ -405,20 +405,24 @@ const bubbles = await page.evaluate(() => {
     feedBottom: Math.round(box.bottom),
   };
 });
-if (bubbles.text !== 'Karen\n2 co\n$60' || bubbles.add || bubbles.face !== 'Paid|•••') fail('telegram bubbles', JSON.stringify(bubbles));
-else ok('Feed bubbles keep multi-line text and only Paid plus More on the card face');
+if (bubbles.text !== 'Karen\n2 co\n$60' || bubbles.add || bubbles.face !== 'Paid|▾|•••') fail('telegram bubbles', JSON.stringify(bubbles));
+else ok('Feed bubbles keep multi-line text with Paid, ▾, and More on the card face');
 const splitFace = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Karen/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   const row = el && el.querySelector('.dsp-actions-slim');
-  const pick = el && el.querySelector('select.dsp-close-pick');
+  const pick = el && el.querySelector('button.dsp-close-pick');
+  if (pick) pick.click();
+  const menu = document.getElementById('dsp-close-menu');
+  const options = menu ? [...menu.querySelectorAll('.dsp-close-opt')].map(o => o.dataset.outcome).join('|') : '';
+  if (pick) pick.click();
   return {
-    pick: !!(pick && pick.options.length === 8 && pick.value === ''),
-    options: pick ? [...pick.options].map(o => o.value).filter(Boolean).join('|') : '',
+    pick: !!(pick && options.split('|').filter(Boolean).length === 8 && pick.textContent.trim() === '▾'),
+    options,
     oneLine: !!(row && Math.abs(row.querySelector('.go-done').getBoundingClientRect().top - row.querySelector('.dsp-more').getBoundingClientRect().top) < 4),
   };
 });
-if (!splitFace.pick || splitFace.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered' || !splitFace.oneLine) fail('split close-out row', JSON.stringify(splitFace));
-else ok('Open cards keep a one-line Paid split button with the 7 Sales close-outs');
+if (!splitFace.pick || splitFace.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || !splitFace.oneLine) fail('split close-out row', JSON.stringify(splitFace));
+else ok('Open cards keep a one-line Paid split button with the Sales close-outs and Done');
 if (bubbles.visible < 4) fail('four 3-line posts visible', JSON.stringify(bubbles));
 else ok('at least 4 typical 3-line posts fit in the 375x812 Feed');
 await page.evaluate(() => {
@@ -427,7 +431,7 @@ await page.evaluate(() => {
 });
 await page.waitForSelector('#dsp-sheet');
 const sheetActs = await page.$eval('#dsp-sheet', el => el.innerText);
-if (!/Edit/.test(sheetActs) || /In progress/.test(sheetActs) || !/No answer/.test(sheetActs) || !/Future Post/.test(sheetActs) || !/Claim/.test(sheetActs) || !/New Customer/.test(sheetActs) || !/Delete/.test(sheetActs) || /Paid e-transfer/.test(sheetActs) || /Delivered \/ Owes/.test(sheetActs) || /Delivered \/ On Account/.test(sheetActs) || /Received on Account/.test(sheetActs)) fail('more sheet actions', sheetActs);
+if (!/Edit/.test(sheetActs) || /In progress/.test(sheetActs) || !/No Answer/.test(sheetActs) || /No answer/.test(sheetActs) || !/Future Post/.test(sheetActs) || !/Claim/.test(sheetActs) || !/New Customer/.test(sheetActs) || !/Delete/.test(sheetActs) || /Paid e-transfer/.test(sheetActs) || /Delivered \/ Owes/.test(sheetActs) || /Delivered \/ On Account/.test(sheetActs) || /Received on Account/.test(sheetActs)) fail('more sheet actions', sheetActs);
 else ok('More opens a short dismissible sheet with the secondary post actions');
 await page.click('#sheet-close');
 

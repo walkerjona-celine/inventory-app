@@ -524,7 +524,7 @@
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="edit">Edit</button>`);
     if (band !== 'done') {
       if (band === 'circle') rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="resume">Resume</button>`);
-      else rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="circle">No answer</button>`);
+      else rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="circle">No Answer</button>`);
       if (band === 'scheduled') {
         rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="unpark">Today's queue</button>`);
         rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="park">Change Future Post</button>`);
