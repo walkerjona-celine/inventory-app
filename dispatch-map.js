@@ -295,18 +295,25 @@
 
   const PLACE_LAT = 52.1332;
   const PLACE_LON = -106.6700;
-  const PLACE_VIEWBOX = '-110.0,60.0,-101.3,49.0';
+  const PLACE_BBOX = '-110.01,48.99,-101.36,60.01';
+  const PLACE_VIEWBOX = '-110.01,60.01,-101.36,48.99';
+  const PLACE_LAT_MIN = 48.99;
+  const PLACE_LAT_MAX = 60.01;
+  const PLACE_LNG_MIN = -110.01;
+  const PLACE_LNG_MAX = -101.36;
   const PLACE_ORIGIN = { lat: PLACE_LAT, lng: PLACE_LON };
   function photonSearchUrl(query) {
-    return 'https://photon.komoot.io/api/?q=' + encodeURIComponent(query) + '&lat=' + PLACE_LAT + '&lon=' + PLACE_LON + '&limit=10';
+    return 'https://photon.komoot.io/api/?q=' + encodeURIComponent(query)
+      + '&lat=' + PLACE_LAT + '&lon=' + PLACE_LON
+      + '&bbox=' + PLACE_BBOX + '&limit=10';
   }
   function nominatimSearchUrl(query) {
     return 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=ca&viewbox='
-      + PLACE_VIEWBOX + '&bounded=0&limit=8&q=' + encodeURIComponent(String(query || '').trim());
+      + PLACE_VIEWBOX + '&bounded=1&limit=10&q=' + encodeURIComponent(String(query || '').trim());
   }
   function shortRegion(state) {
     const s = String(state || '').trim();
-    if (!s || /saskatchewan/i.test(s) || s === 'SK') return 'SK';
+    if (!s || /saskatchewan/i.test(s) || /^sk$/i.test(s)) return 'SK';
     return s;
   }
   function placeLocality(parts) {
@@ -337,7 +344,83 @@
   }
   function isSaskatchewanPlace(state) {
     const s = String(state || '').trim();
-    return !s || /saskatchewan/i.test(s) || s === 'SK';
+    return !s || /saskatchewan/i.test(s) || /^sk$/i.test(s);
+  }
+  function isInsideSaskatchewan(lat, lng) {
+    const y = Number(lat);
+    const x = Number(lng);
+    if (!Number.isFinite(y) || !Number.isFinite(x)) return false;
+    return y >= PLACE_LAT_MIN && y <= PLACE_LAT_MAX && x >= PLACE_LNG_MIN && x <= PLACE_LNG_MAX;
+  }
+  function keepSaskatchewanHit(hit) {
+    if (!hit) return false;
+    if (hit.countrycode && !isCanadaPlace(hit.country, hit.countrycode)) return false;
+    if (!hit.countrycode && hit.country && !isCanadaPlace(hit.country, hit.countrycode)) return false;
+    if (hit.state && !isSaskatchewanPlace(hit.state)) return false;
+    return isInsideSaskatchewan(hit.lat, hit.lng);
+  }
+  function queryHouseParts(query) {
+    const q = String(query || '').trim();
+    const m = q.match(/^(\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?)\s+(.+)$/);
+    if (!m || !/[A-Za-z]/.test(m[2])) return null;
+    return { house: m[1], street: m[2].trim() };
+  }
+  function foldStreetName(text) {
+    return String(text || '').toLowerCase()
+      .replace(/\b(street|st)\b/g, 'st')
+      .replace(/\b(avenue|ave)\b/g, 'ave')
+      .replace(/\b(road|rd)\b/g, 'rd')
+      .replace(/\b(drive|dr)\b/g, 'dr')
+      .replace(/\b(boulevard|blvd)\b/g, 'blvd')
+      .replace(/\b(crescent|cres)\b/g, 'cres')
+      .replace(/\b(place|pl)\b/g, 'pl')
+      .replace(/\b(court|ct)\b/g, 'ct')
+      .replace(/\b(terrace|terr)\b/g, 'terr')
+      .replace(/\b(west)\b/g, 'w')
+      .replace(/\b(east)\b/g, 'e')
+      .replace(/\b(north)\b/g, 'n')
+      .replace(/\b(south)\b/g, 's')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+  function streetsMatch(queryStreet, osmStreet) {
+    const a = foldStreetName(queryStreet);
+    const b = foldStreetName(osmStreet);
+    if (!a || !b) return false;
+    return a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0;
+  }
+  function formatSkAddress(streetLine, city) {
+    return [String(streetLine || '').trim(), String(city || '').trim(), 'SK'].filter(Boolean).join(', ');
+  }
+  function streetLineHasHouseNumber(streetLine, housenumber) {
+    if (String(housenumber || '').trim()) return true;
+    const s = String(streetLine || '').trim();
+    if (!s) return false;
+    if (/^\d+(st|nd|rd|th)\b/i.test(s)) return false;
+    return /^\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?\s+\S/.test(s);
+  }
+  function applyQueryHouseNumber(hit, query) {
+    if (!hit) return hit;
+    const parts = queryHouseParts(query);
+    if (!parts) return hit;
+    if (streetLineHasHouseNumber(hit.streetLine, hit.housenumber)) return hit;
+    if (isBusinessPlaceName(hit)) return hit;
+    const osmStreet = String(hit.street || hit.streetLine || hit.name || '').trim();
+    if (!streetsMatch(parts.street, osmStreet) && !streetsMatch(parts.street, hit.name)) return hit;
+    const street = String(hit.street || osmStreet).replace(/^\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?\s+/, '').trim() || osmStreet;
+    const streetLine = (parts.house + ' ' + street).trim();
+    const city = hit.city || '';
+    const address = formatSkAddress(streetLine, city);
+    const namedStreet = !hit.name || foldStreetName(hit.name) === foldStreetName(hit.streetLine) || foldStreetName(hit.name) === foldStreetName(street);
+    return Object.assign({}, hit, {
+      housenumber: parts.house,
+      street: street,
+      streetLine: streetLine,
+      address: address,
+      name: namedStreet ? streetLine : hit.name,
+      regionLine: regionPlaceLine(city, 'Saskatchewan'),
+      state: hit.state || 'Saskatchewan',
+    });
   }
   function placeDedupeKey(hit) {
     const addr = String(hit && hit.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -351,25 +434,21 @@
     const seen = [];
     const kept = [];
     (results || []).forEach(hit => {
-      if (!hit) return;
-      if (hit.country || hit.countrycode) {
-        if (!isCanadaPlace(hit.country, hit.countrycode)) return;
-      }
+      if (!keepSaskatchewanHit(hit)) return;
       const key = placeDedupeKey(hit);
+      const addrKey = String(hit.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
       const near = kept.find(prev => {
         const km = haversineKm(prev, hit);
         const sameAddr = String(prev.address || '').toLowerCase() === String(hit.address || '').toLowerCase();
+        const prevAddr = String(prev.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         const sameName = String(prev.name || '').toLowerCase() === String(hit.name || '').toLowerCase();
-        return sameAddr || (km != null && km < 0.04 && sameName);
+        return sameAddr || (addrKey && prevAddr === addrKey) || (km != null && km < 0.04 && sameName);
       });
       if (near || seen.indexOf(key) >= 0) return;
       seen.push(key);
       kept.push(hit);
     });
     kept.sort((a, b) => {
-      const aSk = isSaskatchewanPlace(a.state) ? 0 : 1;
-      const bSk = isSaskatchewanPlace(b.state) ? 0 : 1;
-      if (aSk !== bSk) return aSk - bSk;
       const da = haversineKm(PLACE_ORIGIN, a);
       const db = haversineKm(PLACE_ORIGIN, b);
       return (da == null ? 1e9 : da) - (db == null ? 1e9 : db);
@@ -379,7 +458,7 @@
   function placeHit(fields) {
     const city = placeLocality(fields);
     const streetLine = streetPlaceLine(fields, fields.name);
-    const regionLine = regionPlaceLine(city, fields.state);
+    const regionLine = regionPlaceLine(city, fields.state || 'Saskatchewan');
     const name = String(fields.name || streetLine || fields.address || '').trim();
     const address = String(fields.address || streetLine || name).trim();
     return {
@@ -391,12 +470,18 @@
       state: String(fields.state || '').trim(),
       country: String(fields.country || '').trim(),
       countrycode: String(fields.countrycode || '').trim(),
+      housenumber: String(fields.housenumber || '').trim(),
+      street: String(fields.street || '').trim(),
       lat: fields.lat,
       lng: fields.lng,
       source: fields.source,
     };
   }
-  function parsePhotonPlaces(data) {
+  function finishPlaceHits(out, query, limit) {
+    const filled = (out || []).map(hit => applyQueryHouseNumber(hit, query));
+    return rankPlaceResults(filled, limit || 8);
+  }
+  function parsePhotonPlaces(data, query) {
     const feats = data && data.features || [];
     const out = [];
     feats.forEach(feat => {
@@ -439,9 +524,9 @@
         source: 'photon',
       }));
     });
-    return rankPlaceResults(out, 8);
+    return finishPlaceHits(out, query, 8);
   }
-  function parseNominatimPlaces(rows) {
+  function parseNominatimPlaces(rows, query) {
     const out = [];
     (Array.isArray(rows) ? rows : []).forEach(row => {
       const pin = finitePin(row && row.lat, row && row.lon);
@@ -482,7 +567,7 @@
         source: 'nominatim',
       }));
     });
-    return rankPlaceResults(out, 8);
+    return finishPlaceHits(out, query, 8);
   }
   async function readJsonResponse(res) {
     if (!res || !res.ok) return null;
@@ -497,13 +582,13 @@
     try {
       const photon = await run(photonSearchUrl(q), { headers: { Accept: 'application/json' } });
       const data = await readJsonResponse(photon);
-      const results = rankPlaceResults(parsePhotonPlaces(data), 6);
+      const results = rankPlaceResults(parsePhotonPlaces(data, q), 6);
       if (results.length) return { results: results, status: 'ok', source: 'photon' };
     } catch (e) { photonFailed = true; }
     try {
       const nom = await run(nominatimSearchUrl(q), { headers: { Accept: 'application/json' } });
       const data = await readJsonResponse(nom);
-      const results = rankPlaceResults(parseNominatimPlaces(data), 6);
+      const results = rankPlaceResults(parseNominatimPlaces(data, q), 6);
       if (results.length) return { results: results, status: 'ok', source: 'nominatim' };
       return { results: [], status: 'none', source: 'nominatim' };
     } catch (e) {
@@ -536,8 +621,9 @@
     hasCityOrProvince, mapsQueryAddress, looksLikeStreetAddress, streetAddressInLine,
     isNotePost, isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,
     applyPinToCustomer, applyPinToMeet, finitePin,
-    PLACE_LAT, PLACE_LON, PLACE_VIEWBOX, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,
+    PLACE_LAT, PLACE_LON, PLACE_BBOX, PLACE_VIEWBOX, photonSearchUrl, nominatimSearchUrl, parsePhotonPlaces, parseNominatimPlaces,
     searchPlaces, placeSearchStatus, cleanPlaceAddress, placeLocality, rankPlaceResults, isBusinessPlaceName,
+    isInsideSaskatchewan, keepSaskatchewanHit, applyQueryHouseNumber, queryHouseParts,
   };
   root.DspMap = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
