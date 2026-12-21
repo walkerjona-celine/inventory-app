@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261219c';
+const APP_VERSION = 'v20261221a';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -64,18 +64,57 @@ const productById = id => S.allProducts.find(x => x.id == id) || S.products.find
 const activeLocs = () => S.locations.filter(l => l.active);
 
 // ---------- login ----------
+function loginPeople() {
+  const base = (C.people || []).map(p => ({ name: p.name, email: p.email }));
+  let extra = [];
+  try { extra = JSON.parse(localStorage.getItem('depot.people.v1') || '[]'); } catch (e) { extra = []; }
+  const seen = new Set(base.map(p => String(p.email || '').toLowerCase()));
+  (extra || []).forEach(p => {
+    if (!p || !p.email || seen.has(String(p.email).toLowerCase())) return;
+    seen.add(String(p.email).toLowerCase());
+    base.push({ name: p.name || p.email, email: p.email });
+  });
+  return base;
+}
 function viewLogin() {
   setHead('Depot', false);
+  const people = loginPeople();
   let pick = null;
+  let other = false;
   $app.innerHTML = `<h2>Sign in</h2><p class="muted">Tap your name, then type your password.</p>
-    <div class="chips">${C.people.map((p, i) => `<button class="chip" data-i="${i}">${esc(p.name)}</button>`).join('')}</div>
+    <div class="chips">${people.map((p, i) => `<button class="chip" data-i="${i}">${esc(p.name)}</button>`).join('')}
+    <button class="chip" id="someone" type="button">Someone else</button></div>
+    <p id="em-wrap" hidden><input type="email" id="em" placeholder="Email" autocomplete="username"></p>
     <p><input type="password" id="pw" placeholder="Password" autocomplete="current-password"></p>
     <button class="big" id="go">Sign in</button><p id="msg" class="err"></p>`;
-  $app.querySelectorAll('.chip').forEach(b => b.onclick = () => { pick = C.people[b.dataset.i]; $app.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); document.getElementById('pw').focus(); });
+  const chips = [...$app.querySelectorAll('.chip[data-i]')];
+  chips.forEach(b => b.onclick = () => {
+    other = false;
+    pick = people[b.dataset.i];
+    chips.forEach(x => x.classList.toggle('on', x === b));
+    document.getElementById('someone').classList.remove('on');
+    document.getElementById('em-wrap').hidden = true;
+    document.getElementById('pw').focus();
+  });
+  document.getElementById('someone').onclick = () => {
+    other = true;
+    pick = null;
+    chips.forEach(x => x.classList.remove('on'));
+    document.getElementById('someone').classList.add('on');
+    document.getElementById('em-wrap').hidden = false;
+    document.getElementById('em').focus();
+  };
   const doIt = async () => {
     const msg = document.getElementById('msg'); msg.textContent = '';
-    if (!pick) { msg.textContent = 'Tap your name first.'; return; }
-    const { error } = await sb.auth.signInWithPassword({ email: pick.email, password: document.getElementById('pw').value });
+    let email = '';
+    if (other) {
+      email = (document.getElementById('em').value || '').trim();
+      if (!email) { msg.textContent = 'Type the email for this login.'; return; }
+    } else {
+      if (!pick) { msg.textContent = 'Tap your name first.'; return; }
+      email = pick.email;
+    }
+    const { error } = await sb.auth.signInWithPassword({ email, password: document.getElementById('pw').value });
     if (error) { msg.textContent = 'That password did not work.'; return; }
     await start();
   };
@@ -84,18 +123,29 @@ function viewLogin() {
 }
 
 // ---------- home ----------
-// Home buttons (Dec 8 2026; Main Money Received added Dec 10 2026; Wholesale and Retail Accounts added Dec 12 2026, see accounts.js): Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
+// Home buttons (Dec 8 2026; Main Money Received added Dec 10 2026; Wholesale and Retail Accounts added Dec 12 2026, see accounts.js; Dispatch and Access added Dec 21 2026).
+// Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
+// A Dispatcher or Driver login only gets the sections saved for them. Lee and Habeeb stay Full / Admin unless Access says otherwise.
 async function viewHome() {
   lastHomeRefresh = Date.now();
   setHead('Depot', false);
-  $app.innerHTML = `
-    <button class="big" data-h="#/inventory">Inventory</button>
-    <button class="big" data-h="#/boxtiers">Box Count Tiers</button>
-    <button class="big" data-h="#/retail">Retail Night End</button>
-    <button class="big" data-h="#/mainpay">Paid to Main</button>
-    <button class="big" data-h="#/accounts/wholesale">Wholesale Accounts</button>
-    <button class="big" data-h="#/accounts/retail">Retail Accounts</button>
-    <p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>`;
+  if (window.dspTeardown) dspTeardown();
+  try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { /* home still opens */ }
+  const access = window.DepotAccess && DepotAccess.access;
+  const buttons = window.DspLogic ? DspLogic.homeButtons(access) : [
+    { label: 'Inventory', hash: '#/inventory' },
+    { label: 'Box Count Tiers', hash: '#/boxtiers' },
+    { label: 'Retail Night End', hash: '#/retail' },
+    { label: 'Paid to Main', hash: '#/mainpay' },
+    { label: 'Wholesale Accounts', hash: '#/accounts/wholesale' },
+    { label: 'Retail Accounts', hash: '#/accounts/retail' },
+  ];
+  const showAccess = window.DepotAccess && DepotAccess.canSee('access');
+  const showPassword = window.DepotAccess && !DepotAccess.canSee('inventory');
+  $app.innerHTML = buttons.map(b => `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
+    + (showAccess ? '<button class="big alt" data-h="#/access">Access</button>' : '')
+    + (showPassword ? '<button class="big alt" data-h="#/password">Change Password</button>' : '')
+    + '<p style="margin-top:30px"><button class="chip" id="out">Sign Out</button></p>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
 }
@@ -2199,11 +2249,20 @@ async function route() {
   if (!S.user) return viewLogin();
   const [, page, a, b] = (location.hash || '#/').split('/');
   const parts = (location.hash || '#/').split('/');
+  if (window.dspTeardown && page !== 'dispatch') dspTeardown();
   window.scrollTo(0, 0);
   try {
     // Product display names (and the rest of the reference lists) can change on the server
     // while the app stays open; always reload them before drawing a page.
     try { await loadRef(); } catch (e) { fail(e); }
+    try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { fail(e); }
+    const sec = window.DspLogic ? DspLogic.pageSection(page, a) : 'home';
+    if (sec !== 'home' && window.DepotAccess && !DepotAccess.canSee(sec)) {
+      toast('That section is not on this login.');
+      history.replaceState(null, '', location.pathname + location.search + '#/');
+      routeHash = '#/';
+      return viewHome();
+    }
     if (page === 'counted') await viewCounted(a, b);
     else if (page === 'count') await viewCount(a, b);
     else if (page === 'restock') await viewRestock(/^\d{4}-\d{2}-\d{2}$/.test(a || '') ? a : null);
@@ -2221,6 +2280,8 @@ async function route() {
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
+    else if (page === 'dispatch') await viewDispatch();
+    else if (page === 'access') await viewAccess();
     else if (page === 'boxtiers') await viewBoxTiers(a);
     else if (page === 'nightend') await viewNightEnds(a);
     else if (page === 'retail') await viewRetailMenu();
@@ -2249,7 +2310,9 @@ window.addEventListener('hashchange', () => {
   route();
 });
 sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); } });
-start();
+// Later scripts (accounts, box tiers, dispatch) still have to parse. A timer lets them
+// finish before the first route, which is what shows or hides each home button.
+setTimeout(start, 0);
 
 // Reload a stale Home Screen / cached copy when a new deploy is out.
 // Future deploys must bump APP_VERSION, version.json, and the ?v= in index.html together.

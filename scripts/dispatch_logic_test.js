@@ -1,0 +1,179 @@
+/* Logic checks for Dispatch phase 1. Run: node scripts/dispatch_logic_test.js */
+const L = require('../dispatch-logic.js');
+
+let failed = 0;
+function ok(name, cond, detail) {
+  if (cond) { console.log('ok  ' + name); return; }
+  failed++;
+  console.log('FAIL ' + name + (detail ? ' — ' + detail : ''));
+}
+function eq(name, a, b) { ok(name, a === b, JSON.stringify(a) + ' !== ' + JSON.stringify(b)); }
+
+const TODAY = '2026-12-21'; // Monday
+const known = ['lee@inventory.local', 'habeeb@inventory.local'];
+
+// Regina clock: UTC-6 in winter and summer, and on US daylight-saving switch days.
+eq('winter noon Regina', L.clockLabel(L.reginaParts('2026-12-21T18:00:00Z')), 'Mon Dec 21 · 12:00:00 PM CST');
+eq('summer noon Regina', L.clockLabel(L.reginaParts('2026-07-15T18:00:00Z')), 'Wed Jul 15 · 12:00:00 PM CST');
+eq('March switch stays CST', L.reginaParts('2026-03-08T08:30:00Z').hour, 2);
+eq('November switch stays CST', L.reginaParts('2026-11-01T07:30:00Z').hour, 1);
+eq('Regina date rolls at 06:00 UTC', L.reginaParts('2026-12-22T05:30:00Z').iso, '2026-12-21');
+eq('Regina date after 06:00 UTC', L.reginaParts('2026-12-22T06:00:00Z').iso, '2026-12-22');
+
+// Schedule parking. Unrecognized text is not a date and does not throw.
+eq('tomorrow parks', L.parseSchedule('2 boxes tomorrow for Sam', TODAY), '2026-12-22');
+eq('tmrw parks', L.parseSchedule('tmrw Sam', TODAY), '2026-12-22');
+eq('Tuesday on Monday', L.parseSchedule('Tuesday 2 boxes for Sam', TODAY), '2026-12-22');
+eq('Tuesday on Tuesday stays today', L.parseSchedule('Tuesday 2 boxes', '2026-12-22'), null);
+eq('next Tuesday on Tuesday', L.parseSchedule('next Tuesday', '2026-12-22'), '2026-12-29');
+eq('last Tuesday is not future', L.parseSchedule('last Tuesday Sam', TODAY), null);
+eq('ISO date', L.parseSchedule('hold until 2026-12-25', TODAY), '2026-12-25');
+eq('month name', L.parseSchedule('Dec 25 Sam', TODAY), '2026-12-25');
+eq('slash month/day', L.parseSchedule('12/25 Sam', TODAY), '2026-12-25');
+eq('day/month when first number is a day', L.parseSchedule('25/12 Sam', TODAY), '2026-12-25');
+eq('past date rolls to next year', L.parseSchedule('1/5 Sam', TODAY), '2027-01-05');
+eq('gibberish is not scheduled', L.parseSchedule('asdf qqq ??? 2 boxes', TODAY), null);
+eq('today word is not future', L.parseSchedule('today 2 boxes', TODAY), null);
+
+// Completion verbs, including the Recieved spelling. Orders are not completions.
+ok('Delivered completes', L.looksCompleted('Delivered Sam $40 cash'));
+ok('Done completes', L.looksCompleted('Done'));
+ok('Paid completes', L.looksCompleted('Paid $80 cash'));
+ok('Received completes', L.looksCompleted('Received 2 boxes'));
+ok('Recieved completes', L.looksCompleted('Recieved 2 boxes'));
+ok('Exchanged completes', L.looksCompleted('Exchanged the return'));
+ok('Traded completes', L.looksCompleted('Traded 1 box'));
+ok('Completed completes', L.looksCompleted('Completed the stop'));
+ok('not delivered stays open', !L.looksCompleted('not delivered yet'));
+ok('to be delivered stays open', !L.looksCompleted('to be delivered tomorrow'));
+ok('will be delivered stays open', !L.looksCompleted('will be delivered Tuesday'));
+ok('pay on delivery stays open', !L.looksCompleted('Order for Sam, pay on delivery'));
+ok('deliver to stays open', !L.looksCompleted('Deliver to Sam, 2 boxes'));
+ok('shorthand order stays open', !L.looksCompleted('sam 2 r maybe later idk'));
+
+// First-time, rush, time commitment.
+ok('new customer detected', L.looksFirstTime('new customer Sam, 2 boxes'));
+ok('first-time detected', L.looksFirstTime('first-time order'));
+ok('plain order is not new', !L.looksFirstTime('Sam 2 boxes'));
+ok('rush word', L.looksRush('rush for Sam'));
+ok('asap word', L.looksRush('asap'));
+
+const afternoon = { iso: TODAY, hour: 14, minute: 0, second: 0, dow: 1, month: 12, day: 21, year: 2026 };
+const morning = { iso: TODAY, hour: 8, minute: 0, second: 0, dow: 1, month: 12, day: 21, year: 2026 };
+eq('by 3 is 3pm', L.commitmentOf('2 boxes by 3', afternoon).min, 15 * 60);
+eq('quantity is not a time', L.commitmentOf('2 boxes for Sam', afternoon), null);
+eq('3:30pm', L.commitmentOf('at 3:30pm', afternoon).min, 15 * 60 + 30);
+eq('morning by 9 stays 9am', L.commitmentOf('by 9', morning).min, 9 * 60);
+eq('afternoon by 9 becomes 9pm', L.commitmentOf('by 9', afternoon).min, 21 * 60);
+ok('asap commitment', L.commitmentOf('asap please', afternoon).asap);
+
+const plain = { text: 'Sam 2 boxes', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T15:00:00Z' };
+const fresh = { text: 'new customer Maya', status: 'open', rush: false, first_time: true, created_at: '2026-12-21T15:10:00Z' };
+const rush = { text: 'Sam 2 boxes', status: 'open', rush: true, first_time: false, created_at: '2026-12-21T15:20:00Z' };
+const soon = { text: 'Sam by 3', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T15:00:00Z' };
+const later = { text: 'Sam by 6', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T15:00:00Z' };
+ok('new customer outranks a plain stop', L.priorityScore(fresh, afternoon) > L.priorityScore(plain, afternoon));
+ok('rush outranks a new customer', L.priorityScore(rush, afternoon) > L.priorityScore(fresh, afternoon));
+ok('sooner time outranks later time', L.priorityScore(soon, afternoon) > L.priorityScore(later, afternoon));
+ok('past due outranks a later stop', L.priorityScore({ text: 'Sam by 1pm', status: 'open' }, afternoon) > L.priorityScore(later, afternoon));
+
+// Feed order: done, scheduled, no-answer, then open by priority.
+const feed = [
+  { id: 'open-plain', text: 'Sam 2 boxes', status: 'open', rush: false, first_time: false, created_at: '2026-12-21T16:00:00Z' },
+  { id: 'done', text: 'Delivered', status: 'done', completed_at: '2026-12-21T17:00:00Z', created_at: '2026-12-21T15:00:00Z' },
+  { id: 'sched', text: 'Tuesday', status: 'scheduled', scheduled_for: '2026-12-22', created_at: '2026-12-21T15:30:00Z' },
+  { id: 'circle', text: 'no answer', status: 'circle', circle_at: '2026-12-21T16:10:00Z', created_at: '2026-12-21T15:40:00Z' },
+  { id: 'open-new', text: 'new customer Maya', status: 'open', rush: false, first_time: true, created_at: '2026-12-21T16:05:00Z' },
+  { id: 'open-rush', text: 'rush Sam', status: 'open', rush: true, first_time: false, created_at: '2026-12-21T16:06:00Z' },
+];
+eq('feed order', L.orderPosts(feed, afternoon).map(p => p.id).join(','), 'done,sched,circle,open-rush,open-new,open-plain');
+
+// Pause keeps the on-screen order even after a rush flag changes, and appends a new post in its band.
+const frozen = ['done', 'sched', 'circle', 'open-plain', 'open-new', 'open-rush'];
+const afterRush = feed.map(p => p.id === 'open-plain' ? Object.assign({}, p, { rush: true }) : p);
+eq('frozen order holds', L.orderPosts(afterRush, afternoon, frozen).map(p => p.id).join(','), frozen.join(','));
+const withNew = afterRush.concat([{ id: 'fresh', text: 'pasted note', status: 'open', created_at: '2026-12-21T18:00:00Z' }]);
+eq('new post appends while paused', L.orderPosts(withNew, afternoon, frozen).map(p => p.id).join(','), frozen.join(',') + ',fresh');
+eq('live sort after pause', L.orderPosts(afterRush, afternoon).map(p => p.id).join(','), 'done,sched,circle,open-plain,open-rush,open-new');
+
+// Scheduled posts surface when the Regina date arrives, and stay parked the day before.
+const parked = { id: 'p', text: 'Tuesday', status: 'scheduled', scheduled_for: '2026-12-22', schedule_manual: false };
+eq('still parked Monday', L.surfaceDue(parked, '2026-12-21').status, 'scheduled');
+const surfaced = L.surfaceDue(parked, '2026-12-22');
+eq('surfaces Tuesday', surfaced.status, 'open');
+eq('surface clears the date', surfaced.scheduled_for, '');
+eq('surface remembers the day', surfaced.surfaced_on, '2026-12-22');
+
+// applyText never blocks a post, and a future date wins over a completion word.
+eq('garbage stays open', L.applyText({ text: 'asdf qqq ???' }, TODAY).status, 'open');
+eq('tomorrow order parks', L.applyText({ text: '2 boxes for Sam tomorrow' }, TODAY).status, 'scheduled');
+eq('delivered post completes', L.applyText({ text: 'Delivered Sam $40 cash' }, TODAY).status, 'done');
+eq('future completion word parks', L.applyText({ text: 'will be delivered Tuesday' }, TODAY).status, 'scheduled');
+eq('new customer flag from text', L.applyText({ text: 'new customer Sam' }, TODAY).first_time, true);
+eq('manual rush off stays off', L.applyText({ text: 'rush Sam', rush: false, rush_manual: true }, TODAY).rush, false);
+
+// Circle back timestamps and resume.
+const circled = L.setStatus({ text: 'Sam', status: 'open', circle_count: 0 }, 'circle', '2026-12-21T21:42:00Z');
+eq('circle status', circled.status, 'circle');
+eq('circle time', circled.circle_at, '2026-12-21T21:42:00Z');
+eq('circle count', circled.circle_count, 1);
+eq('resume', L.setStatus(circled, 'resume', '2026-12-21T22:00:00Z').status, 'open');
+eq('delivered from circle', L.setStatus(circled, 'delivered', '2026-12-21T22:05:00Z').status, 'done');
+
+// Pocket cash: cash collected minus cash expenses. E-transfers stay separate.
+const money = L.parseMoney('Delivered $200 cash, gas $20, e-transfer $50');
+eq('cash parsed', money.cash, 200);
+eq('expense parsed', money.expense, 20);
+eq('etransfer parsed', money.etransfer, 50);
+eq('unlabeled amount ignored', L.parseMoney('Delivered Sam $200').cash, 0);
+const pocketPosts = [
+  { text: 'Delivered $200 cash', status: 'done', created_at: '2026-12-21T18:00:00Z' },
+  { text: 'gas $20', status: 'open', created_at: '2026-12-21T18:10:00Z' },
+  { text: 'Received $50 e-transfer', status: 'done', created_at: '2026-12-21T18:20:00Z' },
+  { text: 'Delivered $90 cash', status: 'done', created_at: '2026-12-20T18:00:00Z' },
+  { text: 'tomorrow $40 cash', status: 'scheduled', scheduled_for: '2026-12-22', created_at: '2026-12-21T18:30:00Z' },
+  { text: 'collect $30 cash', status: 'open', created_at: '2026-12-21T18:40:00Z' },
+];
+const pocket = L.pocketToday(pocketPosts, TODAY);
+eq('pocket cash in', pocket.cash, 200);
+eq('pocket expenses', pocket.expense, 20);
+eq('pocket net', pocket.pocket, 180);
+eq('pocket etransfer', pocket.etransfer, 50);
+
+// Roles. Lee and Habeeb default to Full / Admin. Anyone else defaults to Dispatch only.
+eq('Lee default full', L.effectiveAccess(null, 'lee@inventory.local', known).role, 'full');
+eq('Habeeb default full', L.effectiveAccess(null, 'Habeeb@inventory.local', known).role, 'full');
+eq('unknown default driver', L.effectiveAccess(null, 'sam@inventory.local', known).role, 'driver');
+const driver = L.effectiveAccess({ role: 'driver' }, 'lee@inventory.local', known);
+ok('driver sees dispatch', L.canSeeSection(driver, 'dispatch'));
+ok('driver cannot see inventory', !L.canSeeSection(driver, 'inventory'));
+ok('driver cannot see accounts', !L.canSeeSection(driver, 'accounts-any'));
+ok('driver cannot see night ends', !L.canSeeSection(driver, 'retail'));
+ok('driver cannot see paid to main', !L.canSeeSection(driver, 'mainpay'));
+ok('driver cannot see access admin', !L.canSeeSection(driver, 'access'));
+ok('driver can change password', L.canSeeSection(driver, 'password'));
+eq('driver home buttons', L.homeButtons(driver).map(b => b.section).join(','), 'dispatch');
+const full = L.effectiveAccess(null, 'lee@inventory.local', known);
+eq('full home includes dispatch', L.homeButtons(full).map(b => b.section).join(','), 'dispatch,inventory,boxtiers,retail,mainpay,wholesale,retailacct');
+ok('full can open access', L.canSeeSection(full, 'access'));
+const custom = L.effectiveAccess({ role: 'custom', sections: ['dispatch', 'mainpay'] }, 'sam@inventory.local', known);
+ok('custom sees paid to main', L.canSeeSection(custom, 'mainpay'));
+ok('custom hides retail accounts', !L.canSeeSection(custom, 'retailacct'));
+
+eq('account retail route', L.pageSection('accounts', 'retail'), 'retailacct');
+eq('account detail route', L.pageSection('accounts', 'acct'), 'accounts-any');
+eq('count route is inventory', L.pageSection('count', '3'), 'inventory');
+eq('night end route', L.pageSection('nightend', ''), 'retail');
+eq('home route', L.pageSection('', ''), 'home');
+eq('dispatch route', L.pageSection('dispatch', ''), 'dispatch');
+
+eq('two full admins by default', L.fullCount({}, known), 2);
+eq('one full admin left', L.fullCount({ 'lee@inventory.local': { role: 'driver' } }, known), 1);
+eq('no full admin left', L.fullCount({ 'lee@inventory.local': { role: 'driver' }, 'habeeb@inventory.local': { role: 'dispatcher' } }, known), 0);
+
+// Posts are free text. No location trail fields are part of the blank record.
+const blank = L.blankPost('paste');
+ok('blank post has no location fields', !('lat' in blank) && !('lng' in blank) && !('base' in blank) && !('trail' in blank) && !('stops' in blank));
+
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('all passed');
