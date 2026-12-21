@@ -29,7 +29,7 @@
   const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const DONE_WORD = 'delivered|done|paid|received|recieved|exchanged|traded|completed';
   const BANDS = ['done', 'scheduled', 'circle', 'active'];
-  const CLOSE_OUTCOMES = ['Paid', 'Paid e-transfer', 'Delivered / Owes', 'Delivered / On Account', 'Received on Account', 'Exchanged', 'Delivered'];
+  const CLOSE_OUTCOMES = ['Paid', 'Paid e-transfer', 'Delivered / Owes', 'Delivered / On Account', 'Received on Account', 'Exchanged', 'Delivered', 'Done'];
 
   const pad = n => String(n).padStart(2, '0');
   const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;

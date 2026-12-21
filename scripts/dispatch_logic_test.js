@@ -135,16 +135,24 @@ eq('on account smart default', L.smartCloseOutcome('Sam on account $40'), 'Deliv
 eq('received on account smart default', L.smartCloseOutcome('Sam received on account $40'), 'Received on Account');
 eq('account payment smart default', L.smartCloseOutcome('Sam account payment $40'), 'Received on Account');
 eq('on account with paid stays off delivery match', L.smartCloseOutcome('Sam paid on account $40'), 'Paid');
-eq('close-out list has all 7 Sales triggers', L.CLOSE_OUTCOMES.join('|'), 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered');
+eq('close-out list has Sales triggers plus Done', L.CLOSE_OUTCOMES.join('|'), 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done');
 eq('Delivered / On Account is a close outcome', L.isCloseOutcome('Delivered / On Account'), true);
+eq('Done is a close outcome', L.isCloseOutcome('Done'), true);
 eq('Delivered / On Account badge', L.doneOutcomeLabel({ status: 'done', outcome: 'Delivered / On Account' }), 'Delivered / On Account');
+eq('Done badge', L.doneOutcomeLabel({ status: 'done', outcome: 'Done' }), 'Done');
 const paidTap = L.setStatus({ text: 'Sam\n$40', status: 'open' }, 'close', '2026-12-21T22:10:00Z', 'Paid');
 eq('Paid tap stores outcome', paidTap.outcome, 'Paid');
 eq('sheet Delivered overrides smart Paid', L.setStatus({ text: 'Drop Sam\n$8', status: 'open' }, 'close', '2026-12-21T22:10:00Z', 'Delivered').outcome, 'Delivered');
 eq('Paid tap marks done', paidTap.status, 'done');
+const doneTap = L.setStatus({ text: 'Memo for Sam', status: 'open' }, 'close', '2026-12-21T22:10:30Z', 'Done');
+eq('Done tap stores outcome', doneTap.outcome, 'Done');
+eq('Done tap marks done', doneTap.status, 'done');
+eq('Done tap keeps the original text', doneTap.text, 'Memo for Sam');
 eq('older done badge falls back to Delivered', L.doneOutcomeLabel({ status: 'done' }), 'Delivered');
 eq('undo clears outcome', L.setStatus(paidTap, 'reopen', '2026-12-21T22:11:00Z').outcome, '');
 eq('undo reopens', L.setStatus(paidTap, 'reopen', '2026-12-21T22:11:00Z').status, 'open');
+eq('undo clears Done outcome', L.setStatus(doneTap, 'reopen', '2026-12-21T22:11:30Z').outcome, '');
+eq('undo reopens a Done post', L.setStatus(doneTap, 'reopen', '2026-12-21T22:11:30Z').status, 'open');
 
 // Pocket cash: cash collected minus cash expenses. E-transfers stay separate.
 const money = L.parseMoney('Delivered $200 cash, gas $20, e-transfer $50');
@@ -179,11 +187,14 @@ const outcomePocket = L.pocketToday([
   { text: 'Boxes Sam\n$18', status: 'done', outcome: 'Delivered / On Account', created_at: '2026-12-21T18:16:00Z' },
   { text: 'Trade Sam\n$9', status: 'done', outcome: 'Exchanged', created_at: '2026-12-21T18:20:00Z' },
   { text: 'Drop Sam\n$8', status: 'done', outcome: 'Delivered', created_at: '2026-12-21T18:25:00Z' },
+  { text: 'Memo Sam\n$22 cash', status: 'done', outcome: 'Done', created_at: '2026-12-21T18:26:00Z' },
   { text: 'gas $5', status: 'open', created_at: '2026-12-21T18:30:00Z' },
 ], TODAY);
 eq('Paid outcome counts Pocket Cash', outcomePocket.cash, 40);
 eq('Paid e-transfer outcome counts Pocket E-tr', outcomePocket.etransfer, 25);
 eq('non-cash outcomes stay out of Pocket', outcomePocket.pocket, 35);
+eq('Done outcome stays out of Pocket Cash', outcomePocket.cash, 40);
+eq('Done outcome stays out of Pocket E-tr', outcomePocket.etransfer, 25);
 const undonePocket = L.pocketToday([
   { text: 'Sam\n$40', status: 'open', outcome: '', created_at: '2026-12-21T18:00:00Z' },
 ], TODAY);

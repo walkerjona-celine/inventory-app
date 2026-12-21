@@ -81,19 +81,74 @@ const split = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   const row = el && el.querySelector('.dsp-actions-slim');
   const main = el && el.querySelector('button.go-done');
-  const pick = el && el.querySelector('select.dsp-close-pick');
+  const pick = el && el.querySelector('button.dsp-close-pick');
   const more = el && el.querySelector('button[data-act="more"]');
   const tops = [main, pick, more].map(node => node ? Math.round(node.getBoundingClientRect().top) : -1);
+  if (pick) pick.click();
+  const menu = document.getElementById('dsp-close-menu');
+  const options = menu ? [...menu.querySelectorAll('.dsp-close-opt')].map(o => o.dataset.outcome).join('|') : '';
+  if (pick) pick.click();
   return {
-    options: pick ? [...pick.options].map(o => o.value).filter(Boolean).join('|') : '',
-    placeholder: pick ? pick.value : 'missing',
+    options,
+    placeholder: pick ? pick.textContent.trim() : 'missing',
+    closed: !document.getElementById('dsp-close-menu'),
     oneLine: tops[0] >= 0 && Math.max(...tops) - Math.min(...tops) < 4,
     fits: !!(row && row.scrollWidth <= row.clientWidth + 1),
     width: row ? Math.round(row.getBoundingClientRect().width) : 0,
   };
 });
-if (split.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered' || split.placeholder !== '' || !split.oneLine || !split.fits) fail('light split row', JSON.stringify(split));
-else ok('Open card split row Paid | ▾ | ••• fits on one 375px line with all 7 close-outs');
+if (split.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || split.placeholder !== '▾' || !split.closed || !split.oneLine || !split.fits) fail('light split row', JSON.stringify(split));
+else ok('Open card split row Paid | ▾ | ••• fits on one 375px line with all close-outs including Done');
+
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
+  el.querySelector('button.dsp-close-pick').click();
+});
+await page.waitForSelector('#dsp-close-menu');
+await delay(1200);
+await page.evaluate(async () => {
+  window._dspHandle.softRender();
+  await window._dspHandle.pull();
+});
+await delay(80);
+const pickStay = await page.evaluate(() => {
+  const menu = document.getElementById('dsp-close-menu');
+  return {
+    open: !!menu,
+    options: menu ? [...menu.querySelectorAll('.dsp-close-opt')].map(o => o.dataset.outcome).join('|') : '',
+    pickId: window._dspHandle.getState().closePickId,
+  };
+});
+if (!pickStay.open || pickStay.options !== 'Paid|Paid e-transfer|Delivered / Owes|Delivered / On Account|Received on Account|Exchanged|Delivered|Done' || !pickStay.pickId) fail('close-out menu stays open', JSON.stringify(pickStay));
+else ok('Close-out menu stays open across a 1s tick, soft render, and background poll');
+await page.keyboard.press('Escape');
+await delay(40);
+const afterEsc = await page.evaluate(() => !document.getElementById('dsp-close-menu'));
+if (!afterEsc) fail('Escape closes close-out menu');
+else ok('Escape closes the close-out menu');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
+  el.querySelector('button.dsp-close-pick').click();
+});
+await page.waitForSelector('#dsp-close-menu');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
+  el.querySelector('button.dsp-close-pick').click();
+});
+await delay(40);
+const afterToggle = await page.evaluate(() => !document.getElementById('dsp-close-menu'));
+if (!afterToggle) fail('second ▾ tap closes close-out menu');
+else ok('tapping ▾ again closes the close-out menu');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
+  el.querySelector('button.dsp-close-pick').click();
+});
+await page.waitForSelector('#dsp-close-menu');
+await page.click('#dsp-clock');
+await delay(40);
+const afterOutside = await page.evaluate(() => !document.getElementById('dsp-close-menu'));
+if (!afterOutside) fail('outside tap closes close-out menu');
+else ok('tapping outside closes the close-out menu');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
@@ -103,20 +158,35 @@ await page.waitForSelector('#dsp-sheet');
 const sheet = await page.$eval('#dsp-sheet', el => el.innerText);
 if (/In progress/.test(sheet)) fail('In progress still in Post actions', sheet);
 else ok('In progress is gone from Post actions');
-if (!/No answer/.test(sheet) || !/Edit/.test(sheet) || !/Future Post/.test(sheet) || !/Claim/.test(sheet) || !/New Customer/.test(sheet) || !/Copy/.test(sheet) || !/Delete/.test(sheet) || !/Close/.test(sheet)) fail('remaining Post actions', sheet);
-else ok('No answer stays in Post actions with Edit, Future Post, Claim, New Customer, Copy, Delete, and Close');
+if (!/No Answer/.test(sheet) || /No answer/.test(sheet) || !/Edit/.test(sheet) || !/Future Post/.test(sheet) || !/Claim/.test(sheet) || !/New Customer/.test(sheet) || !/Copy/.test(sheet) || !/Delete/.test(sheet) || !/Close/.test(sheet)) fail('remaining Post actions', sheet);
+else ok('No Answer stays in Post actions with Edit, Future Post, Claim, New Customer, Copy, Delete, and Close');
 if (/Paid e-transfer/.test(sheet) || /Delivered \/ Owes/.test(sheet) || /Delivered \/ On Account/.test(sheet) || /Received on Account/.test(sheet) || /Exchanged/.test(sheet)) fail('close-outs still stacked in Post actions', sheet);
 else ok('Post actions stays short with no stacked Sales close-out buttons');
+await delay(1200);
+await page.evaluate(async () => {
+  window._dspHandle.softRender();
+  await window._dspHandle.pull();
+});
+await delay(80);
+const moreStay = await page.evaluate(() => ({
+  sheet: !!document.getElementById('dsp-sheet'),
+  text: ((document.getElementById('dsp-sheet') || {}).innerText || ''),
+}));
+if (!moreStay.sheet || !/No Answer/.test(moreStay.text) || !/Edit/.test(moreStay.text)) fail('more sheet stays open', JSON.stringify(moreStay));
+else ok('••• Post actions stay open across a 1s tick, soft render, and background poll');
 await page.click('#sheet-close');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
 async function closeWith(text, outcome) {
-  await page.evaluate((needle, chosen) => {
+  await page.evaluate((needle) => {
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === needle);
-    const pick = el.querySelector('select.dsp-close-pick');
-    pick.value = chosen;
-    pick.dispatchEvent(new Event('change', { bubbles: true }));
-  }, text, outcome);
+    el.querySelector('button.dsp-close-pick').click();
+  }, text);
+  await page.waitForSelector('#dsp-close-menu');
+  await page.evaluate((chosen) => {
+    const opt = [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === chosen);
+    opt.click();
+  }, outcome);
   await delay(80);
   return page.evaluate(needle => {
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === needle);
@@ -185,6 +255,29 @@ const delivered = await closeWith('Drop Sam\n$8', 'Delivered');
 if (delivered.badge !== 'Delivered' || delivered.outcome !== 'Delivered' || !/Pocket\s*\$40\.00/.test(delivered.pocket) || !/E-tr\s*\$25\.00/.test(delivered.pocket)) fail('Delivered close-out', JSON.stringify(delivered));
 else ok('▾ Delivered marks Done and leaves retail Pocket unchanged');
 
+await post('Memo Sam\n$22 cash');
+const donePick = await closeWith('Memo Sam\n$22 cash', 'Done');
+if (donePick.band !== 'done' || donePick.badge !== 'Done' || donePick.outcome !== 'Done' || donePick.status !== 'done' || donePick.undo !== true || !/Pocket\s*\$40\.00/.test(donePick.pocket) || !/E-tr\s*\$25\.00/.test(donePick.pocket)) fail('Done close-out', JSON.stringify(donePick));
+else ok('▾ Done marks the post Done, shows the Done badge, and leaves Pocket unchanged');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Memo Sam\n$22 cash');
+  el.querySelector('button[data-act="reopen"]').click();
+});
+await delay(80);
+const undoneDone = await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Memo Sam\n$22 cash');
+  const stored = window._dspHandle.getState().posts.find(p => p.text === 'Memo Sam\n$22 cash');
+  return {
+    band: el && el.dataset.band,
+    badge: !!(el && el.querySelector('.dsp-badge.done')),
+    outcome: stored && stored.outcome,
+    status: stored && stored.status,
+    pocket: ((document.getElementById('dsp-pocket') || {}).innerText || '').replace(/\s+/g, ' '),
+  };
+});
+if (undoneDone.band !== 'active' || undoneDone.badge || undoneDone.outcome || undoneDone.status !== 'open' || !/Pocket\s*\$40\.00/.test(undoneDone.pocket) || !/E-tr\s*\$25\.00/.test(undoneDone.pocket)) fail('Undo Done close-out', JSON.stringify(undoneDone));
+else ok('Undo reverts Done back to Open and leaves Pocket unchanged');
+
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   el.querySelector('button[data-act="reopen"]').click();
@@ -222,7 +315,7 @@ const darkSplit = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   const row = el && el.querySelector('.dsp-actions-slim');
   const main = el && el.querySelector('button.go-done');
-  const pick = el && el.querySelector('select.dsp-close-pick');
+  const pick = el && el.querySelector('button.dsp-close-pick');
   const more = el && el.querySelector('button[data-act="more"]');
   const tops = [main, pick, more].map(node => node ? Math.round(node.getBoundingClientRect().top) : -1);
   const pickStyle = pick ? getComputedStyle(pick) : null;
