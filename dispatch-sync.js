@@ -1,5 +1,6 @@
 /* Offline cache, write queue, live-edit alerts, claim colors, and map styles.
-   Dispatch posts, customers, and meet spots may be cached. Driver GPS, trails,
+   Dispatch posts, customers, and meet spots may be cached. Unsent composer
+   drafts stay in localStorage on this device only. Driver GPS, trails,
    and base locations are never written here. */
 (function (root) {
   const CACHE_POSTS = 'depot.dsp.posts';
@@ -9,6 +10,7 @@
   const MAP_STYLE_KEY = 'depot.mapStyle';
   const ALERTS_KEY = 'depot.dsp.alerts';
   const GOOGLE_CLIENT_KEY = 'depot.google.clientId';
+  const DRAFT_KEY = 'depot.dsp.draft';
   const UNCLAIMED_PIN = '#4F8AC9';
   const CLAIM_COLORS = ['#C47B4A', '#3D9B7A', '#8B6BB5', '#C45B6A', '#C4A24A', '#4A9BB5', '#6B8F71', '#B56B8A'];
   const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -93,6 +95,40 @@
   function cacheHasData(cache) {
     const c = cache || readCache();
     return (c.posts && c.posts.length) || (c.customers && c.customers.length) || (c.meets && c.meets.length);
+  }
+  function blankDraft() {
+    return { text: '', first: false, park: '', note: false };
+  }
+  function readDraft() {
+    const rec = readJson(DRAFT_KEY, null);
+    if (!rec || typeof rec !== 'object') return blankDraft();
+    return {
+      text: String(rec.text || ''),
+      first: !!rec.first,
+      park: String(rec.park || ''),
+      note: !!rec.note,
+    };
+  }
+  function writeDraft(rec) {
+    const next = {
+      text: String((rec && rec.text) || ''),
+      first: !!(rec && rec.first),
+      park: String((rec && rec.park) || ''),
+      note: !!(rec && rec.note),
+    };
+    const ls = store();
+    if (!ls) return next;
+    try {
+      if (!String(next.text || '').trim()) ls.removeItem(DRAFT_KEY);
+      else ls.setItem(DRAFT_KEY, JSON.stringify(next));
+    } catch (e) { /* private mode keeps the draft in memory only */ }
+    return next;
+  }
+  function clearDraft() {
+    const ls = store();
+    if (!ls) return blankDraft();
+    try { ls.removeItem(DRAFT_KEY); } catch (e) { /* private mode */ }
+    return blankDraft();
   }
 
   function readQueue() {
@@ -274,9 +310,9 @@
   }
 
   const api = {
-    CACHE_POSTS, CACHE_CUSTOMERS, CACHE_MEETS, QUEUE_KEY, MAP_STYLE_KEY, ALERTS_KEY, GOOGLE_CLIENT_KEY,
+    CACHE_POSTS, CACHE_CUSTOMERS, CACHE_MEETS, QUEUE_KEY, MAP_STYLE_KEY, ALERTS_KEY, GOOGLE_CLIENT_KEY, DRAFT_KEY,
     UNCLAIMED_PIN, CLAIM_COLORS, MAP_STYLES,
-    readCache, writeCache, cacheHasData,
+    readCache, writeCache, cacheHasData, readDraft, writeDraft, clearDraft,
     readQueue, writeQueue, enqueue, compactQueue, queueCount, statusLabel,
     detectAlerts, isNotePost, isOpenStop, claimLabel, claimColor, applyClaim, claimedDrivers,
     savedMapStyle, defaultMapStyle, resolveMapStyle, saveMapStyle, mapStyle,

@@ -102,5 +102,17 @@ ok('google csv import feeds preview', C.previewImport(round, []).length === 1);
 ok('multi-stop still needs two pins', M.googleMultiStopUrl([{ lat: 52.1, lng: -106.6 }]) === '');
 ok('alerts mute can be saved', S.setAlertsMuted(true) === true && S.alertsMuted() === true);
 
+S.writeDraft({ text: 'Pat\n18 River\n2 CF', first: true, park: '2026-12-22', note: false });
+const draft = S.readDraft();
+eq('draft keeps unsent composer text', draft.text, 'Pat\n18 River\n2 CF');
+ok('draft keeps New Customer and Future Post flags', draft.first === true && draft.park === '2026-12-22' && draft.note === false);
+ok('draft stays in localStorage only', localStorage.getItem('depot.dsp.draft') && !('trail' in draft) && !('lat' in draft));
+S.writeDraft({ text: '   ', first: true });
+eq('clearing the textarea drops the saved draft', S.readDraft().text, '');
+S.writeDraft({ text: 'still unsent', note: true });
+S.clearDraft();
+eq('posting clears the saved draft', S.readDraft().text, '');
+ok('cleared draft leaves localStorage', !localStorage.getItem('depot.dsp.draft'));
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
