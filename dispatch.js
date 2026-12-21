@@ -650,7 +650,7 @@ const DspUI = {
       const open = document.getElementById('dsp-active');
       const scroller = feed;
       if (!jump || !scroller) return;
-      if (!open || state.tab !== 'feed') { jump.hidden = true; return; }
+      if (!open || state.tab !== 'feed' || state.editingId) { jump.hidden = true; return; }
       const box = scroller.getBoundingClientRect();
       const target = open.getBoundingClientRect();
       jump.hidden = target.top <= box.bottom - 24 && target.bottom >= box.top + 8;
@@ -847,7 +847,7 @@ const DspUI = {
       state.parkingId = targetId || null;
       const post = targetId ? state.posts.find(p => p.id === targetId) : null;
       state.sheet = { kind: 'park', postId: targetId || '' };
-      document.body.insertAdjacentHTML('beforeend', DspDir.parkSheetHtml({
+      mountSheet(DspDir.parkSheetHtml({
         today: todayIso(),
         selected: post ? (post.scheduled_for || '') : (state.composePark || ''),
       }));
@@ -948,13 +948,19 @@ const DspUI = {
       const who = [post.by || '', when].filter(Boolean).join(' · ');
       const editTime = dspEsc(L.localStampValue(post.created_at, state.timeZone));
       const body = editing
-        ? `<textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
-           <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
-           <div class="dsp-edit-tools">
-             <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
-             <label class="dsp-time-field dsp-edit-time-field">Set time
-               <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
-             </label>
+        ? `<div class="dsp-edit-top">
+             <h2>Edit post</h2>
+             <button type="button" class="dsp-sheet-close" id="dsp-edit-close" data-act="cancel" aria-label="Close">×</button>
+           </div>
+           <div class="dsp-edit-body">
+             <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
+             <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
+             <div class="dsp-edit-tools">
+               <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
+               <label class="dsp-time-field dsp-edit-time-field">Set time
+                 <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
+               </label>
+             </div>
            </div>
            <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
@@ -964,7 +970,8 @@ const DspUI = {
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}" data-id="${dspEsc(post.id)}" data-band="${band}">
+      const dialog = editing ? ' id="dsp-edit-dialog" role="dialog" aria-modal="true" aria-label="Edit post"' : '';
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}${editing ? ' dsp-editing' : ''}"${dialog} data-id="${dspEsc(post.id)}" data-band="${band}">
         ${body}
       </article>`;
     }
@@ -1050,11 +1057,9 @@ const DspUI = {
       if (wrap) wrap.innerHTML = DspDir.tabsHtml(state.tab);
       const feedWrap = root.querySelector('#dsp-feed-wrap');
       const panel = root.querySelector('#dsp-panel');
-      const compose = root.querySelector('#dsp-compose');
       const onFeed = state.tab === 'feed';
       if (feedWrap) feedWrap.hidden = !onFeed;
       if (panel) panel.hidden = onFeed;
-      if (compose) compose.hidden = !onFeed;
       document.body.classList.toggle('dsp-dir', !onFeed);
       document.body.classList.toggle('dsp-feed', onFeed);
       if (!onFeed) {
@@ -1068,6 +1073,7 @@ const DspUI = {
       if (state.tab !== 'map' && state.liveEtas) stopLiveEtas();
       stick();
       paintJump();
+      syncModalChrome();
     }
     function paintPanel() {
       const panel = root.querySelector('#dsp-panel');
@@ -1402,10 +1408,99 @@ const DspUI = {
       closeClosePick();
     }
     function onClosePickKey(e) {
-      if (e.key === 'Escape' && state.closePickId) {
+      if (e.key !== 'Escape' || state.destroyed) return;
+      if (state.closePickId || document.getElementById('dsp-close-menu')) {
         e.preventDefault();
         closeClosePick();
+        return;
       }
+      if (!state.editingId) return;
+      if (state.sheet || document.getElementById('dsp-sheet')) {
+        e.preventDefault();
+        closeSheet();
+        return;
+      }
+      if (datePickerActive()) return;
+      e.preventDefault();
+      cancelEdit();
+    }
+    function visibleFrame() {
+      const fake = window.__dspVisibleFrame;
+      if (fake && typeof fake.height === 'number' && typeof fake.width === 'number') {
+        return {
+          top: Number(fake.top) || 0,
+          left: Number(fake.left) || 0,
+          width: Number(fake.width),
+          height: Number(fake.height),
+        };
+      }
+      const vv = window.visualViewport;
+      if (vv) return { top: vv.offsetTop, left: vv.offsetLeft, width: vv.width, height: vv.height };
+      return { top: 0, left: 0, width: window.innerWidth, height: window.innerHeight };
+    }
+    function placeEditWindow() {
+      const card = feed.querySelector('.dsp-card.dsp-editing');
+      if (!card) return;
+      const frame = visibleFrame();
+      const gap = 8;
+      const cardW = Math.min(720, Math.max(260, frame.width - gap * 2));
+      const cardH = Math.max(160, frame.height - gap * 2);
+      card.style.top = (frame.top + gap) + 'px';
+      card.style.left = (frame.left + Math.max(gap, (frame.width - cardW) / 2)) + 'px';
+      card.style.width = cardW + 'px';
+      card.style.height = cardH + 'px';
+      card.style.right = 'auto';
+      card.style.bottom = 'auto';
+    }
+    function bindEditViewport() {
+      if (state.editViewportBound) return;
+      state.editViewportBound = true;
+      state.onEditViewport = () => { if (!state.destroyed) placeEditWindow(); };
+      window.addEventListener('resize', state.onEditViewport);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', state.onEditViewport);
+        window.visualViewport.addEventListener('scroll', state.onEditViewport);
+      }
+    }
+    function unbindEditViewport() {
+      if (!state.editViewportBound) return;
+      window.removeEventListener('resize', state.onEditViewport);
+      if (window.visualViewport && state.onEditViewport) {
+        window.visualViewport.removeEventListener('resize', state.onEditViewport);
+        window.visualViewport.removeEventListener('scroll', state.onEditViewport);
+      }
+      state.editViewportBound = false;
+      state.onEditViewport = null;
+    }
+    function syncModalChrome() {
+      const sheetOpen = !!document.getElementById('dsp-sheet');
+      const editOpen = !!state.editingId;
+      document.body.classList.toggle('dsp-edit-open', editOpen);
+      document.body.classList.toggle('dsp-sheet-open', sheetOpen);
+      const compose = root.querySelector('#dsp-compose');
+      if (compose) {
+        const hide = state.tab !== 'feed' || editOpen || sheetOpen;
+        compose.hidden = hide;
+        if ('inert' in compose) compose.inert = hide;
+        if (hide) compose.setAttribute('aria-hidden', 'true');
+        else compose.removeAttribute('aria-hidden');
+      }
+      if (editOpen) {
+        placeEditWindow();
+        bindEditViewport();
+      } else unbindEditViewport();
+    }
+    function mountSheet(html) {
+      document.body.insertAdjacentHTML('beforeend', html);
+      syncModalChrome();
+    }
+    function cancelEdit() {
+      if (!state.editingId) return;
+      state.editingId = null;
+      state.editSuggestHold = null;
+      state.paused = false;
+      state.frozenIds = null;
+      renderFeed({ force: true });
     }
     function closeSheet() {
       closeClosePick({ keepPaused: true });
@@ -1414,6 +1509,7 @@ const DspUI = {
       state.sheet = null;
       state.parkOpen = false;
       state.datePickerOpen = false;
+      syncModalChrome();
       if (!state.editingId) {
         const active = document.activeElement;
         const typing = active && (active.id === 'dsp-text' || (active.closest && active.closest('#dsp-feed textarea, #dsp-feed input, #dsp-compose textarea, #dsp-compose input')));
@@ -1432,7 +1528,7 @@ const DspUI = {
       closeSheet();
       pause();
       state.sheet = { kind: 'undo', postId: postId };
-      document.body.insertAdjacentHTML('beforeend', DspDir.undoSheetHtml());
+      mountSheet(DspDir.undoSheetHtml());
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);
@@ -1472,7 +1568,7 @@ const DspUI = {
       const mine = (state.meId && post.claimed_by_id === state.meId) || (state.me && post.claimed_by === state.me);
       const stop = DspMap.resolveStop(post, state.customers, state.meets);
       state.sheet = { kind: 'post', postId: postId };
-      document.body.insertAdjacentHTML('beforeend', DspDir.postActionsSheetHtml(post, {
+      mountSheet(DspDir.postActionsSheetHtml(post, {
         band: band,
         mine: mine,
         stopTools: band !== 'done' ? DspDir.stopToolsHtml(stop, state.etas[post.id]) : '',
@@ -1506,14 +1602,14 @@ const DspUI = {
       closeSheet();
       pause();
       state.sheet = { kind: 'customer', draft: DspContacts.coerceCustomer(draft) };
-      document.body.insertAdjacentHTML('beforeend', DspDir.customerSheetHtml(state.sheet.draft, state.meets));
+      mountSheet(DspDir.customerSheetHtml(state.sheet.draft, state.meets));
       bindSheet();
     }
     function openMeetSheet(draft) {
       closeSheet();
       pause();
       state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft) };
-      document.body.insertAdjacentHTML('beforeend', DspDir.meetSheetHtml(state.sheet.draft));
+      mountSheet(DspDir.meetSheetHtml(state.sheet.draft));
       bindSheet();
     }
     function readCustomerSheet() {
@@ -1944,7 +2040,7 @@ const DspUI = {
       pause();
       state.pickQuery = '';
       state.sheet = { kind: 'pick' };
-      document.body.insertAdjacentHTML('beforeend', DspDir.pickCustomerSheetHtml(state));
+      mountSheet(DspDir.pickCustomerSheetHtml(state));
       bindPickSheet();
     }
     function bindPickSheet() {
@@ -2017,7 +2113,7 @@ const DspUI = {
         caret: target === 'edit' ? state.editCaret : state.composeCaret,
       };
       state.sheet = { kind: 'meet-pick' };
-      document.body.insertAdjacentHTML('beforeend', DspDir.pickMeetSheetHtml(state));
+      mountSheet(DspDir.pickMeetSheetHtml(state));
       bindPickMeetSheet();
     }
     function bindPickMeetSheet() {
@@ -2064,7 +2160,7 @@ const DspUI = {
       closeSheet();
       pause();
       state.sheet = { kind: 'contact', customerId: custId };
-      document.body.insertAdjacentHTML('beforeend', DspDir.contactSheetHtml(card, state.meets));
+      mountSheet(DspDir.contactSheetHtml(card, state.meets));
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);
@@ -2282,7 +2378,8 @@ const DspUI = {
         ['circle', 'No Answer', 'dsp-circle', ''],
         ['active', 'Active', 'dsp-active', '<p class="muted dsp-empty">Nothing active right now.</p>'],
       ];
-      feed.innerHTML = sections.map(([band, title, id, empty]) => {
+      const editBackdrop = state.editingId ? '<div class="dsp-edit-backdrop" id="dsp-edit-backdrop"></div>' : '';
+      feed.innerHTML = editBackdrop + sections.map(([band, title, id, empty]) => {
         const items = ordered.filter(p => L.bandOf(p) === band);
         if (!items.length && !empty) return '';
         const count = band === 'active' ? items.filter(p => !L.isNote(p)).length : items.length;
@@ -2304,20 +2401,11 @@ const DspUI = {
           ta.addEventListener('keyup', () => { rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('click', () => { rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('select', () => { rememberEditCaret(ta); paintEditSuggest(); });
-          ta.addEventListener('keydown', e => {
-            if (e.key === 'Escape') {
-              state.editSuggestHold = snapshotHold(ta);
-              const wrap = feed.querySelector('#dsp-edit-suggest-wrap');
-              if (wrap) wrap.innerHTML = '';
-            }
-          });
           ta.addEventListener('blur', () => { rememberEditCaret(ta); resumeSoon(); });
-          if (opts.focusEdit) {
-            ta.focus();
-            rememberEditCaret(ta);
-          }
           paintEditSuggest();
         }
+        const backdrop = feed.querySelector('#dsp-edit-backdrop');
+        if (backdrop) backdrop.addEventListener('click', e => { if (e.target === backdrop) cancelEdit(); });
       }
       feed.scrollTop = y;
       if (!state.didScroll) {
@@ -2329,6 +2417,14 @@ const DspUI = {
       }
       stick();
       paintJump();
+      syncModalChrome();
+      if (opts.focusEdit && state.editingId) {
+        const focusTa = feed.querySelector('textarea.dsp-edit');
+        if (focusTa) {
+          focusTa.focus();
+          rememberEditCaret(focusTa);
+        }
+      }
     }
     async function commit(post) {
       const prev = state.posts.map(p => Object.assign({}, p));
@@ -2369,7 +2465,7 @@ const DspUI = {
         openUndoSheet(id);
         return;
       }
-      if (act === 'cancel') { state.editingId = null; state.editSuggestHold = null; state.paused = false; state.frozenIds = null; renderFeed({ force: true }); return; }
+      if (act === 'cancel') { cancelEdit(); return; }
       if (act === 'save') {
         const ta = feed.querySelector('textarea.dsp-edit');
         const timeInput = feed.querySelector('.dsp-edit-time');
@@ -2487,7 +2583,7 @@ const DspUI = {
         if (state.destroyed) return;
         const active = document.activeElement;
         if (active && active.closest && active.closest('#dsp-compose, #dsp-sheet')) return;
-        if (sheetLocked()) return;
+        if (sheetLocked() || state.editingId) return;
         if (!String(text.value || '').trim()) shrinkComposer();
         else growComposer();
       }, 0);
@@ -2557,7 +2653,7 @@ const DspUI = {
       pause();
       const tally = (L.walletToday || L.pocketToday)(state.posts, todayIso(), state.timeZone);
       state.sheet = { kind: 'cash' };
-      document.body.insertAdjacentHTML('beforeend', DspDir.cashSheetHtml(tally, state.alertsMuted));
+      mountSheet(DspDir.cashSheetHtml(tally, state.alertsMuted));
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);
@@ -2577,7 +2673,7 @@ const DspUI = {
       closeSheet();
       pause();
       state.sheet = { kind: 'google' };
-      document.body.insertAdjacentHTML('beforeend', DspDir.googleSheetHtml(window.DspSync ? DspSync.googleClientId() : ''));
+      mountSheet(DspDir.googleSheetHtml(window.DspSync ? DspSync.googleClientId() : ''));
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);
@@ -2833,6 +2929,7 @@ const DspUI = {
       destroy() {
         saveDraft();
         state.destroyed = true;
+        state.editingId = null;
         clearInterval(state.clock);
         clearInterval(state.poll);
         clearTimeout(state.resumeTimer);
@@ -2871,6 +2968,8 @@ function dspTeardown() {
   document.body.classList.remove('dsp-park-open');
   document.body.classList.remove('dsp-dir');
   document.body.classList.remove('dsp-feed');
+  document.body.classList.remove('dsp-edit-open');
+  document.body.classList.remove('dsp-sheet-open');
   const sheet = document.getElementById('dsp-sheet');
   if (sheet) sheet.remove();
   if (dspHandle) { dspHandle.destroy(); dspHandle = null; }
