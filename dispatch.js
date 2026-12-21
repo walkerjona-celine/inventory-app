@@ -295,6 +295,7 @@ const DspUI = {
       destroyed: false,
       dirty: false,
       held: null,
+      pendingIds: new Set(),
       didScroll: false,
       lastIso: '',
       timeZone: L.resolveZone({ intlZone: readBrowserZone() }),
@@ -447,7 +448,7 @@ const DspUI = {
         if (typing || state.editingId) return;
         state.paused = false;
         state.frozenIds = null;
-        if (state.held) { state.posts = state.held; state.held = null; }
+        if (state.held) { state.posts = keepPending(state.held); state.held = null; }
         renderFeed({ force: true });
         paintPocket();
       }, 400);
@@ -803,18 +804,29 @@ const DspUI = {
       }
       stick();
     }
+    function keepPending(remote) {
+      const mapped = (remote || []).map(dspCoerce);
+      const remoteIds = new Set(mapped.map(p => p.id));
+      mapped.forEach(p => state.pendingIds.delete(p.id));
+      const pending = state.posts.filter(p => state.pendingIds.has(p.id) && !remoteIds.has(p.id));
+      return mapped.concat(pending);
+    }
     async function commit(post) {
       const prev = state.posts.map(p => Object.assign({}, p));
       const idx = state.posts.findIndex(p => p.id === post.id);
       if (idx >= 0) state.posts[idx] = post;
       else state.posts.push(post);
+      state.pendingIds.add(post.id);
+      if (state.held) state.held = keepPending(state.held);
       renderFeed({ force: true });
       paintPocket();
       reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
       if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); return; }
       try { await api.persist(post); }
       catch (e) {
+        state.pendingIds.delete(post.id);
         state.posts = prev;
+        if (state.held) state.held = state.held.filter(p => p.id !== post.id);
         renderFeed({ force: true });
         paintPocket();
         dspToast('Could not save that post.');
@@ -848,7 +860,9 @@ const DspUI = {
       if (act === 'del') {
         if (!confirm('Delete this post?')) return;
         const prev = state.posts.map(p => Object.assign({}, p));
+        state.pendingIds.delete(id);
         state.posts = state.posts.filter(p => p.id !== id);
+        if (state.held) state.held = state.held.filter(p => p.id !== id);
         state.editingId = null;
         state.paused = false;
         state.frozenIds = null;
@@ -993,11 +1007,11 @@ const DspUI = {
         } catch (e) { /* keep the cards already on screen */ }
       }
       if (state.paused || state.editingId) {
-        state.held = mapped;
-        paintPocket(mapped);
+        state.held = keepPending(mapped);
+        paintPocket(state.held);
         return;
       }
-      state.posts = mapped;
+      state.posts = keepPending(mapped);
       const active = document.activeElement;
       const typingDir = active && active.closest && active.closest('#dsp-panel, #dsp-sheet');
       if (state.tab === 'feed') renderFeed({ force: true });

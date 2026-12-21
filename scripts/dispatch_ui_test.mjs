@@ -149,6 +149,21 @@ async function bands() {
   return page.$$eval('#dsp-feed [data-id]', els => els.map(el => ({ id: el.dataset.id, band: el.dataset.band, text: el.querySelector('.dsp-text') ? el.querySelector('.dsp-text').textContent : '' })));
 }
 
+await page.focus('#dsp-text');
+await page.keyboard.type('hold vanish check');
+await delay(4500);
+await page.click('#dsp-post');
+await delay(800);
+const heldVisible = await page.evaluate(() => [...document.querySelectorAll('.dsp-text')].some(el => el.textContent === 'hold vanish check'));
+if (!heldVisible) fail('post stayed visible after a paused poll');
+else ok('a post stays on screen after typing through a poll');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'hold vanish check');
+  if (el) el.querySelector('button[data-act="delivered"]').click();
+});
+await delay(50);
+await page.$eval('#dsp-text', el => { el.value = ''; });
+
 await post('plain one');
 await post('new customer two');
 await post('asap Sam');
