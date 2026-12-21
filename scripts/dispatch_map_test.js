@@ -77,6 +77,13 @@ const cheeseStop = M.resolveStop({ id: 'cheese', text: 'Sam Lee at Cheese Toast'
 eq('meet spot pin wins over home', cheeseStop.lat, 52.129867);
 eq('meet spot lng wins over home', cheeseStop.lng, -106.708511);
 ok('meet spot address is preferred', /22nd St W/.test(cheeseStop.address || ''));
+const cheeseOnLine2 = M.resolveStop({ id: 'cheese-line2', text: 'Sam Lee\nCheese Toast\n2 CF\n$40', status: 'open' }, cheeseCust, cheeseMeets);
+eq('meet spot on line 2 still wins the pin when a product line follows', cheeseOnLine2.lat, 52.129867);
+const cheeseAfterProduct = M.resolveStop({ id: 'cheese-after', text: 'Sam Lee\n2 CF\nCheese Toast\n$40', status: 'open' }, cheeseCust, cheeseMeets);
+eq('meet spot after the product still wins the pin', cheeseAfterProduct.lat, 52.129867);
+ok('meet spot after the product still uses the meet address', /22nd St W/.test(cheeseAfterProduct.address || ''));
+const cheeseAfterPrice = M.resolveStop({ id: 'cheese-price', text: 'Sam Lee\n2 CF\n$40\nCheese Toast', status: 'open' }, cheeseCust, cheeseMeets);
+eq('meet spot after a $ price still wins the pin', cheeseAfterPrice.lat, 52.129867);
 const explicitStop = M.resolveStop({ id: 'explicit', text: 'Sam Lee\n99 Other Street', status: 'open' }, cheeseCust, cheeseMeets);
 eq('explicit post address wins', explicitStop.address, '99 Other Street');
 ok('explicit different address does not keep the home pin', explicitStop.lat !== 52.13);

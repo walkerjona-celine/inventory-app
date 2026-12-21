@@ -900,6 +900,15 @@
     if (usual) bits.push('Meet: ' + usual.name);
     return bits.join(' · ');
   }
+  function looksLikeQtyProductLine(line) {
+    const parsed = parseProductLine(line);
+    if (!parsed.hasQty) return false;
+    const token = String(parsed.token || '').trim();
+    if (!token) return true;
+    if (/^(?:boxes?|cartons?|pcs?|r)$/i.test(token)) return true;
+    const catalog = productCatalog([]);
+    return catalog.some(item => productExactMatch(item, token) || productMatchesQuery(item, token));
+  }
   function explicitAddressInPost(text) {
     const lines = String(text || '').split(/\n/).map(s => s.trim()).filter(Boolean);
     if (lines.length < 2) return '';
@@ -907,17 +916,119 @@
       const line = lines[i];
       if (/^\$/.test(line)) continue;
       if (/^\d+(?:\.\d+)?\s*(?:boxes?|cartons?|pcs?|co)?$/i.test(line)) continue;
+      if (looksLikeQtyProductLine(line)) continue;
       if (/^-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+$/.test(line)) continue;
       if (/\d/.test(line) && /[A-Za-z]/.test(line)) return line;
       if (/,/.test(line) && line.length >= 8) return line;
     }
     return '';
   }
+  function meetSpotInsertText(meet) {
+    return String((coerceMeet(meet).name || '')).trim();
+  }
+  function meetQueryHits(meet, query) {
+    if (isPriceLine(query)) return false;
+    const q = normText(query);
+    if (!q || q.length < 2 || !/[a-z]/.test(q)) return false;
+    const m = coerceMeet(meet);
+    const phrases = uniq([m.name].concat(m.aliases || []).concat(m.address ? [m.address] : []));
+    if (phrases.some(label => {
+      const phrase = normText(label);
+      return !!(phrase && (phrase.indexOf(q) >= 0 || q.indexOf(phrase) >= 0 || fuzzyClose(phrase, q) || hayHasFuzzyPhrase(q, phrase)));
+    })) return true;
+    const blob = normText([m.name, (m.aliases || []).join(' '), m.address].join(' '));
+    return blob.indexOf(q) >= 0;
+  }
+  function suggestMeetSpots(query, meets) {
+    const out = [];
+    (meets || []).forEach(raw => {
+      const m = coerceMeet(raw);
+      if (!m.id && !m.name) return;
+      if (out.some(item => item.id === m.id)) return;
+      if (!meetQueryHits(m, query)) return;
+      const insert = meetSpotInsertText(m);
+      if (!insert) return;
+      out.push({ kind: 'meet', id: m.id, label: m.name, insert: insert });
+    });
+    return out.slice(0, 8);
+  }
+  function suggestMeetsForToken(token, meets) {
+    const lineQ = String((token && token.line) || '').trim();
+    const wordQ = String((token && token.word) || '').trim();
+    const seen = {};
+    const out = [];
+    [lineQ, wordQ].forEach(q => {
+      if (!q) return;
+      suggestMeetSpots(q, meets).forEach(item => {
+        if (seen[item.id]) return;
+        seen[item.id] = true;
+        out.push(item);
+      });
+    });
+    return out.slice(0, 8);
+  }
+  function applyMeetSuggestInsert(text, caret, insert) {
+    const src = String(text || '');
+    const token = composerToken(src, caret);
+    const name = String(insert || '').trim();
+    if (token.lineIndex > 0) {
+      const breakAt = src.slice(token.lineStart).indexOf('\n');
+      const lineEnd = breakAt < 0 ? src.length : token.lineStart + breakAt;
+      const fullLine = src.slice(token.lineStart, lineEnd);
+      const lead = (fullLine.match(/^\s*/) || [''])[0];
+      const next = src.slice(0, token.lineStart) + lead + name + src.slice(lineEnd);
+      return { text: next, caret: token.lineStart + lead.length + name.length };
+    }
+    const next = src.slice(0, token.wordStart) + name + src.slice(token.caret);
+    return { text: next, caret: token.wordStart + name.length };
+  }
+  function applyMeetSpotInsert(text, caret, insert, opts) {
+    const src = String(text || '');
+    const name = String(insert || '').trim();
+    const placed = !(opts && opts.placed === false);
+    let at = caret == null ? src.length : Math.max(0, Math.min(src.length, Number(caret) || 0));
+    if (!placed) at = src.length;
+    if (!name) return { text: src, caret: at };
+    if (!src.trim()) return { text: name, caret: name.length };
+
+    const firstBreak = src.indexOf('\n');
+    const line1 = firstBreak < 0 ? src : src.slice(0, firstBreak);
+    const token = composerToken(src, at);
+    const defaultLine2 = token.lineIndex === 0;
+    if (defaultLine2) {
+      const head = line1.replace(/\s+$/, '');
+      if (!head) {
+        const rest = firstBreak < 0 ? '' : src.slice(firstBreak + 1);
+        const next = rest ? (name + '\n' + rest) : name;
+        return { text: next, caret: name.length };
+      }
+      const rest = firstBreak < 0 ? '' : src.slice(firstBreak + 1);
+      const next = rest ? (head + '\n' + name + '\n' + rest) : (head + '\n' + name);
+      return { text: next, caret: head.length + 1 + name.length };
+    }
+
+    const before = src.slice(0, at);
+    const after = src.slice(at);
+    const atLineStart = at === 0 || src.charAt(at - 1) === '\n';
+    const atLineEnd = at === src.length || src.charAt(at) === '\n';
+    const lineBefore = before.slice(before.lastIndexOf('\n') + 1);
+    let chunk = name;
+    if (atLineStart && after && after.charAt(0) !== '\n') chunk = name + '\n';
+    else if (!atLineStart && atLineEnd && lineBefore.trim()) chunk = '\n' + name;
+    else if (!atLineStart && !atLineEnd) {
+      if (!/\s$/.test(before)) chunk = ' ' + chunk;
+      if (after && !/^\s/.test(after)) chunk = chunk + ' ';
+    }
+    const next = before + chunk + after;
+    return { text: next, caret: before.length + chunk.length };
+  }
   function suggestComposer(text, customers, meets, caret, products) {
     const token = composerToken(text, caret);
     if (token.lineIndex > 0) {
-      if (!productSuggestOpen(text, caret) || isPayOrMemoLine(token.line)) return [];
-      return suggestProducts(token.line, products);
+      const meetHits = isPriceLine(token.line) ? [] : suggestMeetsForToken(token, meets);
+      if (priceAboveCursor(text, caret) || isPriceLine(token.line) || isPayOrMemoLine(token.line)) return meetHits;
+      const productHits = productSuggestOpen(text, caret) ? suggestProducts(token.line, products) : [];
+      return meetHits.concat(productHits);
     }
     const q = normText(token.word || token.line);
     if (!q || q.length < 2) return [];
@@ -959,6 +1070,7 @@
   }
   function applyComposerInsert(text, caret, insert, kind) {
     if (kind === 'product') return applyProductInsert(text, caret, insert);
+    if (kind === 'meet') return applyMeetSuggestInsert(text, caret, insert);
     const token = composerToken(text, caret);
     const src = String(text || '');
     const next = src.slice(0, token.wordStart) + insert + src.slice(token.caret);
@@ -1545,7 +1657,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,

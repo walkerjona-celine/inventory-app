@@ -312,6 +312,29 @@ ok('backspacing a product typo reopens matching codes', C.suggestComposer(backsp
 const caretOnProduct = 'Sam Lee\nafter 5:30\n2 c\n$40';
 const productCaret = 'Sam Lee\nafter 5:30\n2 c'.length;
 ok('moving the caret back to a product line reopens suggestions', C.suggestComposer(caretOnProduct, [samCard], seedMeets, productCaret).some(s => s.abbrev === 'CF'));
+
+const line2Meet = 'Sam Lee\nSask';
+const line2MeetSug = C.suggestComposer(line2Meet, [samCard], seedMeets, line2Meet.length);
+ok('line 2 suggests a matching Meet Spot', line2MeetSug.some(s => s.kind === 'meet' && /Saskatoon Inn/.test(s.label)));
+ok('line 2 Meet Spot suggestions do not bring back customer chips', line2MeetSug.every(s => s.kind !== 'customer'));
+const afterProductMeet = 'Sam Lee\n2 CF\nCheese';
+ok('Meet Spot suggestions still work after a product line', C.suggestComposer(afterProductMeet, [samCard], seedMeets, afterProductMeet.length).some(s => s.kind === 'meet' && /Cheesetoast Restaurant/.test(s.label)));
+const afterPriceMeet = 'Sam Lee\n2 CF\n$40\nSask';
+const afterPriceMeetSug = C.suggestComposer(afterPriceMeet, [samCard], seedMeets, afterPriceMeet.length);
+ok('typing a Meet Spot after a $ price still suggests that spot', afterPriceMeetSug.some(s => s.kind === 'meet' && /Saskatoon Inn/.test(s.label)));
+ok('Meet Spot suggestions after $ do not reopen product chips', afterPriceMeetSug.every(s => s.kind === 'meet'));
+const addrMeet = 'Sam Lee\n22nd';
+ok('line 2 can match a Meet Spot by address', C.suggestComposer(addrMeet, [samCard], seedMeets, addrMeet.length).some(s => s.kind === 'meet' && /Cheesetoast Restaurant/.test(s.label)));
+eq('tapping a line 2 Meet Spot chip replaces that line', C.applyComposerInsert(line2Meet, line2Meet.length, 'Saskatoon Inn', 'meet').text, 'Sam Lee\nSaskatoon Inn');
+eq('Meet Spot picker defaults to line 2 under a customer name', C.applyMeetSpotInsert('Sam Lee', 7, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\nSaskatoon Inn');
+eq('Meet Spot picker inserts at the cursor after a product line', C.applyMeetSpotInsert('Sam Lee\n2 CF\n', 'Sam Lee\n2 CF\n'.length, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\n2 CF\nSaskatoon Inn');
+eq('Meet Spot picker inserts before the product when the cursor is on line 2', C.applyMeetSpotInsert('Sam Lee\n2 CF', 'Sam Lee\n'.length, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\nSaskatoon Inn\n2 CF');
+eq('Meet Spot picker can insert after a $ price line', C.applyMeetSpotInsert('Sam Lee\n2 CF\n$40\n', 'Sam Lee\n2 CF\n$40\n'.length, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\n2 CF\n$40\nSaskatoon Inn');
+ok('parser still matches a Meet Spot after the product line', C.matchMeet('Sam Lee\n2 CF\nCheese Toast\n$40', seedMeets, [samCard]).kind === 'match' && C.matchMeet('Sam Lee\n2 CF\nCheese Toast\n$40', seedMeets, [samCard]).meet.name === 'Cheesetoast Restaurant');
+ok('parser still matches a Meet Spot after a $ price line', C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet && C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet.name === 'Saskatoon Inn');
+eq('product lines are not treated as a post address', C.explicitAddressInPost('Sam Lee\n2 CF\nCheese Toast\n$40'), '');
+eq('a street address is still read from the post', C.explicitAddressInPost('Sam Lee\n44 Pine\n2 CF\n$40'), '44 Pine');
+
 ok('fallback catalog includes repo product codes', C.productCatalog([]).some(p => p.abbrev === 'CF') && C.productCatalog([]).some(p => p.abbrev === 'NL'));
 ok('live catalog prefers the app product list', C.productCatalog([{ code: 'CF', display_name: 'CF', active: true }]).length === 1);
 
