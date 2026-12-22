@@ -406,6 +406,7 @@ const DspUI = {
       tab: 'feed',
       custQuery: '',
       meetQuery: '',
+      meetPlace: { query: '', results: [], status: '', seq: 0, timer: null, target: '' },
       sheet: null,
       importPreview: [],
       importing: false,
@@ -1326,6 +1327,7 @@ const DspUI = {
       else if (state.tab === 'meets') panel.innerHTML = DspDir.meetsHtml(state);
       else if (state.tab === 'import') panel.innerHTML = DspDir.importHtml(state);
       bindPanel();
+      if (state.tab === 'meets') restoreMeetPlaceBox('tab');
     }
     function mapPinKey() {
       return DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture })
@@ -2247,6 +2249,117 @@ const DspUI = {
       list._results = results;
       bindSuggestList(list, input, lookup);
     }
+    function meetPlaceDraft(hit, typed) {
+      const name = String((hit && hit.name) || typed || '').trim();
+      const draft = DspContacts.blankMeet(name);
+      draft.address = String((hit && (hit.address || hit.streetLine)) || '').trim();
+      if (hit && hit.lat != null && hit.lng != null) {
+        draft.lat = Number(hit.lat);
+        draft.lng = Number(hit.lng);
+        draft.pin_exact = true;
+      }
+      return draft;
+    }
+    function meetPlaceBox(target) {
+      return document.getElementById(target === 'pick' ? 'dsp-meet-pick-map' : 'dsp-meet-map');
+    }
+    function meetPlaceQuery(target) {
+      if (target === 'pick') return String(state.meetPickQuery || '').trim();
+      return String(state.meetQuery || '').trim();
+    }
+    function renderMeetPlaceBox(target) {
+      const box = meetPlaceBox(target);
+      if (!box) return;
+      const query = meetPlaceQuery(target);
+      const place = state.meetPlace || {};
+      if (query.length < 3 || place.target !== target || place.query !== query) {
+        box.hidden = true;
+        return;
+      }
+      const status = box.querySelector('.dsp-meet-map-status');
+      const list = box.querySelector('.dsp-meet-map-list');
+      const results = place.results || [];
+      box.hidden = false;
+      if (!results.length) {
+        if (list) list.innerHTML = '';
+        if (status) {
+          status.hidden = false;
+          status.textContent = place.status === 'searching' ? 'Searching…' : (DspMap.placeSearchStatus(place.status) || '');
+        }
+        return;
+      }
+      if (status) { status.hidden = true; status.textContent = ''; }
+      if (!list) return;
+      list.innerHTML = DspDir.meetPlaceResultsHtml(results);
+      list._results = results;
+      bindMeetPlaceHits(list, target);
+    }
+    function restoreMeetPlaceBox(target) {
+      const query = meetPlaceQuery(target);
+      if (query.length < 3) {
+        const box = meetPlaceBox(target);
+        if (box) box.hidden = true;
+        return;
+      }
+      if (state.meetPlace && state.meetPlace.target === target && state.meetPlace.query === query) {
+        renderMeetPlaceBox(target);
+        return;
+      }
+      scheduleMeetPlaceSearch(target);
+    }
+    function bindMeetPlaceHits(list, target) {
+      if (!list || list._meetPlaceBound) return;
+      list._meetPlaceBound = true;
+      list.addEventListener('click', e => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-meet-place-hit]') : null;
+        if (!btn || !list.contains(btn)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const results = list._results || [];
+        const hit = results[Number(btn.dataset.meetPlaceHit)];
+        if (!hit) return;
+        const typed = meetPlaceQuery(target);
+        openMeetSheet(meetPlaceDraft(hit, typed), target === 'pick' ? { fromPick: true } : null);
+      });
+    }
+    function scheduleMeetPlaceSearch(target) {
+      const query = meetPlaceQuery(target);
+      const place = state.meetPlace || (state.meetPlace = { query: '', results: [], status: '', seq: 0, timer: null, target: '' });
+      clearTimeout(place.timer);
+      place.seq = (place.seq || 0) + 1;
+      const seq = place.seq;
+      place.target = target;
+      if (query.length < 3) {
+        place.query = query;
+        place.results = [];
+        place.status = '';
+        renderMeetPlaceBox(target);
+        return;
+      }
+      if (place.query === query && place.target === target && (place.results || []).length) {
+        renderMeetPlaceBox(target);
+        return;
+      }
+      place.query = query;
+      place.results = [];
+      place.status = 'searching';
+      renderMeetPlaceBox(target);
+      place.timer = setTimeout(() => { runMeetPlaceSearch(target, query, seq); }, 300);
+    }
+    async function runMeetPlaceSearch(target, query, seq) {
+      if (!window.DspMap || !DspMap.searchPlaces) return;
+      let found;
+      try { found = await DspMap.searchPlaces(query); }
+      catch (e) { found = { results: [], status: 'offline' }; }
+      const place = state.meetPlace || {};
+      if (seq !== place.seq) return;
+      if (meetPlaceQuery(target) !== query) return;
+      place.query = query;
+      place.target = target;
+      place.results = (found && found.results) || [];
+      place.status = (found && found.status) || (place.results.length ? 'ok' : 'none');
+      renderMeetPlaceBox(target);
+    }
     function applyAddressHit(input, lookup, hit) {
       if (!input || !hit) return;
       input._addrSeq = (input._addrSeq || 0) + 1;
@@ -2469,9 +2582,12 @@ const DspUI = {
           const next = fresh.querySelector('#dsp-meet-pick-list');
           if (next) list.innerHTML = next.innerHTML;
           bindPickMeetRows();
+          scheduleMeetPlaceSearch('pick');
         });
         search.focus();
       }
+      restoreMeetPlaceBox('pick');
+      scheduleMeetPlaceSearch('pick');
       const addBtn = document.getElementById('dsp-meet-pick-add');
       if (addBtn) addBtn.onclick = e => {
         e.preventDefault();
@@ -2521,7 +2637,13 @@ const DspUI = {
       }
       const meetQ = panel.querySelector('#dsp-meet-q');
       if (meetQ) {
-        meetQ.addEventListener('input', () => { state.meetQuery = meetQ.value; paintPanel(); const again = root.querySelector('#dsp-meet-q'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } });
+        meetQ.addEventListener('input', () => {
+          state.meetQuery = meetQ.value;
+          paintPanel();
+          const again = root.querySelector('#dsp-meet-q');
+          if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+          scheduleMeetPlaceSearch('tab');
+        });
       }
       const addC = panel.querySelector('#dsp-cust-add');
       if (addC) addC.onclick = () => openCustomerSheet(DspContacts.blankCustomer(''));

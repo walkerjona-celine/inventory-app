@@ -142,6 +142,7 @@
       <button type="button" class="big" id="dsp-meet-add">Add meet spot</button>
       <p class="muted">${rows.length} meet spot${rows.length === 1 ? '' : 's'}. Pins stay on the saved spot. Nothing here keeps a trail of stops.</p>
       ${rows.length ? rows.map(meetCardHtml).join('') : '<p class="card">No meet spots match that search.</p>'}
+      ${meetPlaceBoxHtml('dsp-meet-map')}
     </div>`;
   }
 
@@ -340,6 +341,25 @@
         <span class="muted">${esc(region)}</span>
       </button>`;
     }).join('');
+  }
+  function meetPlaceResultsHtml(results) {
+    return (results || []).map((hit, i) => {
+      const name = hit.name || hit.streetLine || hit.address || 'Place';
+      const street = hit.address || hit.streetLine || '';
+      const pin = hit.lat != null && hit.lng != null ? (hit.lat + ', ' + hit.lng) : '';
+      return `<button type="button" class="dsp-place-hit" data-meet-place-hit="${i}" role="option">
+        <strong>${esc(name)}</strong>
+        ${street && street !== name ? `<span class="muted">${esc(street)}</span>` : ''}
+        ${pin ? `<span class="muted">${esc(pin)}</span>` : ''}
+      </button>`;
+    }).join('');
+  }
+  function meetPlaceBoxHtml(id) {
+    return `<div class="dsp-meet-map" id="${esc(id)}" hidden>
+      <h3>Map results</h3>
+      <p class="muted dsp-meet-map-status" hidden></p>
+      <div class="dsp-addr-suggest dsp-meet-map-list" role="listbox"></div>
+    </div>`;
   }
   function addressRowHtml(addr, i) {
     const row = C.coerceAddress(addr) || C.blankAddress('', 'Home');
@@ -624,6 +644,7 @@
         <input type="text" id="dsp-meet-pick-q" value="${esc(query)}" placeholder="Name, alias, address" autocomplete="off">
         <button type="button" class="big" id="dsp-meet-pick-add">Add meet spot</button>
         <div id="dsp-meet-pick-list">${list || '<p class="card">No meet spots match that search.</p>'}</div>
+        ${meetPlaceBoxHtml('dsp-meet-pick-map')}
         <button type="button" class="big alt" id="sheet-cancel">Close</button>
       </div>
     </div>`;
@@ -995,7 +1016,7 @@
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
-    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
+    suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, meetPlaceResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
     postTextHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;

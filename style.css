@@ -452,6 +452,10 @@ body.night .dsp-addr-row { border-bottom-color: #2F3640; }
 .dsp-place-hit .muted { font-size: 14px; }
 body.night .dsp-place-hit { background: #1D2127; color: #ECEFF4; border-color: #2F3640; box-shadow: none; }
 body.night .dsp-place-hit .muted { color: #9AA4B2; }
+.dsp-meet-map { margin: 12px 0 4px; }
+.dsp-meet-map[hidden] { display: none !important; }
+.dsp-meet-map h3 { margin: 0 0 8px; font-size: 16px; }
+.dsp-meet-map-status { margin: 0 0 8px; }
 .dsp-pin-row { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .dsp-pin-row label { margin-bottom: 0; }
 .dsp-pin-row .chip:not(.dsp-row-remove), .dsp-pin-row .big { margin: 0; min-height: 52px; width: 100%; text-align: center; }

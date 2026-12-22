@@ -46,6 +46,15 @@ async function openDrawer(page) {
   });
 }
 
+async function setMeetQuery(page, selector, value) {
+  await page.$eval(selector, (el, next) => {
+    el.value = next;
+    el.focus();
+    el.setSelectionRange(next.length, next.length);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+}
+
 async function dismissToast(page) {
   await page.evaluate(() => {
     const t = document.getElementById('toast');
@@ -76,6 +85,27 @@ const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  window.__placeUrls = [];
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (url, opts) => {
+    const href = String(url || '');
+    if (/photon\.komoot\.io|nominatim\.openstreetmap\.org/.test(href)) {
+      window.__placeUrls.push(href);
+      const q = decodeURIComponent(href);
+      const photon = /photon\.komoot\.io/.test(href);
+      await new Promise(r => setTimeout(r, 20));
+      let body = photon ? { features: [] } : [];
+      if (/North(%20|\+| )Bean/i.test(q) || /North Bean/i.test(q)) {
+        body = photon
+          ? { features: [{ properties: { name: 'North Bean Cafe', housenumber: '12', street: 'Sample Avenue', city: 'Saskatoon', state: 'Saskatchewan', country: 'Canada', countrycode: 'CA' }, geometry: { coordinates: [-106.6701, 52.1302] } }] }
+          : [{ name: 'North Bean Cafe', display_name: 'North Bean Cafe, 12 Sample Avenue, Saskatoon, Saskatchewan, Canada', lat: '52.1302', lon: '-106.6701', address: { house_number: '12', road: 'Sample Avenue', city: 'Saskatoon', state: 'Saskatchewan', country_code: 'ca' } }];
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return realFetch(url, opts);
+  };
+});
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
 await page.click('button[data-h="#/dispatch"]');
@@ -265,6 +295,110 @@ if (nightAdd.height < 48 || !/rgb\(255, 255, 255\)/.test(nightAdd.color || '')) 
 else ok('Add meet spot stays tappable in night mode');
 await dismissToast(page);
 await page.click('#sheet-cancel');
+await page.evaluate(() => document.body.classList.remove('night'));
+
+await page.$eval('#dsp-tabs [data-tab="meets"]', el => el.click());
+await page.waitForSelector('#dsp-meet-q');
+await page.evaluate(() => { window.__placeUrls = []; });
+await setMeetQuery(page, '#dsp-meet-q', '');
+await setMeetQuery(page, '#dsp-meet-q', 'No');
+await delay(360);
+const shortMap = await page.evaluate(() => ({
+  hidden: !document.getElementById('dsp-meet-map') || document.getElementById('dsp-meet-map').hidden,
+  urls: (window.__placeUrls || []).length,
+  q: (document.getElementById('dsp-meet-q') || {}).value || '',
+}));
+if (!shortMap.hidden || shortMap.urls) fail('short meet search skipped map lookup', JSON.stringify(shortMap));
+else ok('Meet Spots search waits until 3 characters before looking up map places');
+await setMeetQuery(page, '#dsp-meet-q', 'North Bean');
+await delay(120);
+const midType = await page.evaluate(() => (window.__placeUrls || []).length);
+await page.waitForSelector('#dsp-meet-map .dsp-place-hit', { timeout: 4000 });
+const tabHit = await page.$eval('#dsp-meet-map .dsp-place-hit', el => el.innerText);
+const tabUrls = await page.evaluate(() => window.__placeUrls || []);
+if (midType) fail('meet map lookup was not debounced', String(midType));
+else ok('Meet Spots map lookup is debounced while typing');
+if (!/North Bean Cafe/.test(tabHit) || !/Sample Avenue/.test(tabHit) || !/52\.1302/.test(tabHit)) fail('meet tab map result', tabHit);
+else ok('Meet Spots search shows a map result with the official name, street, and pin');
+if (!tabUrls.some(url => /North/.test(decodeURIComponent(url)) && /photon\.komoot\.io/.test(url))) fail('meet tab searchPlaces url', tabUrls.join(' | '));
+else ok('Meet Spots search uses the existing Saskatchewan place lookup');
+await page.click('#dsp-meet-map .dsp-place-hit');
+await page.waitForSelector('#sheet-meet-name');
+const tabPrefill = await page.evaluate(() => ({
+  name: document.getElementById('sheet-meet-name').value,
+  address: document.getElementById('sheet-meet-address').value,
+  lat: document.getElementById('sheet-meet-lat').value,
+  lng: document.getElementById('sheet-meet-lng').value,
+  pin: document.getElementById('sheet-meet-pin').value,
+}));
+if (tabPrefill.name !== 'North Bean Cafe' || !/Sample Avenue/.test(tabPrefill.address) || tabPrefill.lat !== '52.1302' || tabPrefill.lng !== '-106.6701' || !/52\.1302/.test(tabPrefill.pin)) fail('meet tab map prefill', JSON.stringify(tabPrefill));
+else ok('tapping a Meet Spots map result opens Add meet spot prefilled with name, address, and pin');
+await dismissToast(page);
+await page.click('#sheet-save');
+await page.waitForFunction(() => [...document.querySelectorAll('.dsp-meet h2')].some(el => el.textContent === 'North Bean Cafe'));
+ok('saving a map result adds the meet spot in one tap');
+
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-text');
+await setField(page, '#dsp-text', 'Riley');
+await openDrawer(page);
+await page.click('#dsp-meet');
+await page.waitForSelector('#dsp-meet-pick-q');
+await setMeetQuery(page, '#dsp-meet-pick-q', 'North Bean');
+await page.waitForSelector('#dsp-meet-pick-map .dsp-place-hit', { timeout: 4000 });
+const pickHit = await page.$eval('#dsp-meet-pick-map', el => el.innerText);
+if (!/Map results/.test(pickHit) || !/North Bean Cafe/.test(pickHit)) fail('picker map results', pickHit);
+else ok('Meet Spot picker shows map results under the saved matches');
+await page.click('#dsp-meet-pick-map .dsp-place-hit');
+await page.waitForSelector('#sheet-meet-name');
+const pickPrefill = await page.$eval('#sheet-meet-name', el => el.value);
+if (pickPrefill !== 'North Bean Cafe') fail('picker map prefill', pickPrefill);
+else ok('tapping a picker map result opens Add meet spot with the official name');
+await dismissToast(page);
+await page.click('#sheet-save');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+const pickInsert = await page.$eval('#dsp-text', el => el.value);
+if (pickInsert !== 'Riley\nNorth Bean Cafe') fail('picker map insert', pickInsert);
+else ok('saving a picker map result inserts the new meet spot into the composer');
+
+await setField(page, '#dsp-text', 'Map edit stop\n2 co');
+await page.click('#dsp-post');
+await delay(80);
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Map edit stop/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet [data-act="edit"]');
+await page.click('#dsp-sheet [data-act="edit"]');
+await page.waitForSelector('textarea.dsp-edit');
+await setField(page, 'textarea.dsp-edit', 'Map edit stop\n2 co\nunsaved map note', 'Map edit stop\n2 co\nunsaved map note'.length);
+await page.click('button[data-act="edit-meet"]');
+await page.waitForSelector('#dsp-meet-pick-q');
+await setMeetQuery(page, '#dsp-meet-pick-q', 'North Bean');
+await page.waitForSelector('#dsp-meet-pick-map .dsp-place-hit', { timeout: 4000 });
+await page.click('#dsp-meet-pick-map .dsp-place-hit');
+await page.waitForSelector('#sheet-save');
+await dismissToast(page);
+await page.click('#sheet-save');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet') && document.querySelector('textarea.dsp-edit'));
+const editMapInsert = await page.$eval('textarea.dsp-edit', el => el.value);
+if (editMapInsert !== 'Map edit stop\n2 co\nunsaved map note\nNorth Bean Cafe') fail('edit map insert', editMapInsert);
+else ok('saving a picker map result from Edit post keeps unsaved edits and inserts the meet spot');
+await dismissToast(page);
+await page.click('button[data-act="cancel"]');
+
+await page.evaluate(() => document.body.classList.add('night'));
+await page.$eval('#dsp-tabs [data-tab="meets"]', el => el.click());
+await page.waitForSelector('#dsp-meet-q');
+await setMeetQuery(page, '#dsp-meet-q', '');
+await setMeetQuery(page, '#dsp-meet-q', 'North Bean');
+await page.waitForSelector('#dsp-meet-map .dsp-place-hit', { timeout: 4000 });
+const nightHit = await page.$eval('#dsp-meet-map .dsp-place-hit', el => {
+  const s = getComputedStyle(el);
+  return { color: s.color, bg: s.backgroundColor, h: Math.round(el.getBoundingClientRect().height) };
+});
+if (nightHit.h < 48 || !/rgb\(236, 239, 244\)/.test(nightHit.color || '')) fail('night map result style', JSON.stringify(nightHit));
+else ok('map results stay readable and tappable in night mode');
 await page.evaluate(() => document.body.classList.remove('night'));
 
 if (errors.length) fail('page errors', errors.join(' | '));
