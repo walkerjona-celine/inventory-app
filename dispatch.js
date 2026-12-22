@@ -1408,6 +1408,7 @@ const DspUI = {
         paintPanel();
       } else {
         dropLeaflet();
+        clearDirVisibleFrame();
         if (text && !String(text.value || '').trim()) restoreDraft();
         if (text && String(text.value || '').trim()) growComposer();
       }
@@ -1780,9 +1781,15 @@ const DspUI = {
       if (vv) return { top: vv.offsetTop, left: vv.offsetLeft, width: vv.width, height: vv.height };
       return { top: 0, left: 0, width: window.innerWidth, height: window.innerHeight };
     }
+    function syncVisibleViewportVar() {
+      const frame = visibleFrame();
+      const height = Math.max(0, Number(frame.height) || 0);
+      document.documentElement.style.setProperty('--dsp-vvh', height + 'px');
+    }
     function placeOverlay(el) {
       if (!el) return;
       const frame = visibleFrame();
+      syncVisibleViewportVar();
       el.style.position = 'fixed';
       el.style.top = Math.max(0, Number(frame.top) || 0) + 'px';
       el.style.left = '0px';
@@ -1799,6 +1806,7 @@ const DspUI = {
     }
     function placeSheetWindow() {
       placeOverlay(document.getElementById('dsp-sheet'));
+      fitAddressSuggestLists({ reveal: false });
     }
     function lockPageScroll() {
       if (state.pageScrollLocked) return;
@@ -1824,6 +1832,7 @@ const DspUI = {
         if (state.destroyed) return;
         if (state.editingId) placeEditWindow();
         if (document.getElementById('dsp-sheet')) placeSheetWindow();
+        else fitAddressSuggestLists({ reveal: false });
       };
       window.addEventListener('resize', state.onEditViewport);
       if (window.visualViewport) {
@@ -1907,9 +1916,11 @@ const DspUI = {
         bindEditViewport();
         if (editOpen) placeEditWindow();
         if (sheetOpen) placeSheetWindow();
+        syncDirVisibleFrame();
       } else {
         unbindEditViewport();
         unlockPageScroll();
+        syncDirVisibleFrame();
       }
     }
     function mountSheet(html) {
@@ -2191,10 +2202,96 @@ const DspUI = {
       }
       const list = lookup.querySelector('.dsp-addr-suggest');
       const status = lookup.querySelector('.dsp-addr-status');
-      if (list) { list.hidden = true; list.innerHTML = ''; list._results = []; }
+      if (list) { list.hidden = true; list.innerHTML = ''; list._results = []; list.style.maxHeight = ''; }
       if (status) { status.hidden = true; status.textContent = ''; }
       lookup._touching = false;
       lookup._ptr = null;
+    }
+    function visibleSuggestLists() {
+      return [...document.querySelectorAll('.dsp-addr-suggest')].filter(list => {
+        if (!list || list.hidden) return false;
+        const box = list.closest('.dsp-meet-map');
+        if (box && box.hidden) return false;
+        return list.getClientRects().length > 0;
+      });
+    }
+    function keyboardViewportShort() {
+      const frame = visibleFrame();
+      return (Number(frame.height) || 0) < (window.innerHeight || 0) - 40 || (Number(frame.top) || 0) > 0;
+    }
+    function syncDirVisibleFrame() {
+      syncVisibleViewportVar();
+      const dir = document.body.classList.contains('dsp-dir');
+      const modal = !!(document.getElementById('dsp-sheet') || state.editingId);
+      const short = dir && !modal && keyboardViewportShort();
+      document.body.classList.toggle('dsp-vv-short', short);
+      if (short) {
+        const frame = visibleFrame();
+        document.body.style.height = Math.max(0, Number(frame.height) || 0) + 'px';
+        return;
+      }
+      if (!document.body.classList.contains('dsp-modal-lock')) document.body.style.height = '';
+    }
+    function clearDirVisibleFrame() {
+      document.body.classList.remove('dsp-vv-short');
+      if (!document.body.classList.contains('dsp-modal-lock')) document.body.style.height = '';
+    }
+    function revealSuggestPane(list) {
+      if (!list) return;
+      const frame = visibleFrame();
+      const frameTop = Number(frame.top) || 0;
+      const frameBottom = frameTop + (Number(frame.height) || 0);
+      const anchor = list.closest('.dsp-addr-lookup') || list.closest('.dsp-meet-map') || list;
+      const target = (anchor.querySelector && (anchor.querySelector('input') || anchor.querySelector('h3'))) || list;
+      const sheet = list.closest('.dsp-sheet');
+      if (sheet) {
+        const sheetBox = sheet.getBoundingClientRect();
+        const targetBox = target.getBoundingClientRect();
+        const room = Math.min(sheetBox.bottom, frameBottom) - targetBox.bottom;
+        if (room < 160) sheet.scrollTop += (targetBox.top - sheetBox.top - 10);
+        return;
+      }
+      syncDirVisibleFrame();
+      const main = document.querySelector('body.dsp-on.dsp-dir main');
+      const targetBox = target.getBoundingClientRect();
+      const paneTop = main ? main.getBoundingClientRect().top : frameTop;
+      const paneBottom = main ? Math.min(main.getBoundingClientRect().bottom, frameBottom) : frameBottom;
+      const room = paneBottom - targetBox.bottom;
+      const delta = targetBox.top - paneTop - 10;
+      if (targetBox.top < paneTop + 8 || room < 160) {
+        if (main && main.scrollHeight > main.clientHeight + 1) main.scrollTop += delta;
+        else window.scrollBy(0, delta);
+      }
+    }
+    function suggestListClipped(list) {
+      if (!list) return false;
+      const frame = visibleFrame();
+      const frameBottom = (Number(frame.top) || 0) + (Number(frame.height) || 0);
+      const box = list.getBoundingClientRect();
+      const sheet = list.closest('.dsp-sheet');
+      const sheetBottom = sheet ? sheet.getBoundingClientRect().bottom : frameBottom;
+      return box.top > frameBottom - 120 || box.bottom > Math.min(frameBottom, sheetBottom) + 2 || box.height < 120;
+    }
+    function fitSuggestList(list) {
+      if (!list) return;
+      const frame = visibleFrame();
+      const frameBottom = (Number(frame.top) || 0) + (Number(frame.height) || 0);
+      const sheet = list.closest('.dsp-sheet');
+      const pane = sheet || document.querySelector('body.dsp-on.dsp-dir main');
+      const paneBox = pane ? pane.getBoundingClientRect() : { bottom: frameBottom };
+      const listTop = list.getBoundingClientRect().top;
+      const limit = Math.min(frameBottom - 10, (Number(paneBox.bottom) || frameBottom) - 8);
+      const maxH = Math.max(132, Math.floor(limit - listTop));
+      const next = maxH + 'px';
+      if (list.style.maxHeight !== next) list.style.maxHeight = next;
+    }
+    function fitAddressSuggestLists(opts) {
+      syncDirVisibleFrame();
+      const reveal = !!(opts && opts.reveal);
+      visibleSuggestLists().forEach(list => {
+        if (reveal || suggestListClipped(list)) revealSuggestPane(list);
+        fitSuggestList(list);
+      });
     }
     function lookupScrollPos(lookup) {
       const list = lookup && lookup.querySelector('.dsp-addr-suggest');
@@ -2318,6 +2415,7 @@ const DspUI = {
             lookup._touching = true;
             endLookupTouch(lookup);
           });
+          fitAddressSuggestLists({ reveal: false });
         }, { passive: true });
         sheet.addEventListener('touchstart', () => {
           const open = sheet.querySelector('.dsp-addr-suggest:not([hidden])');
@@ -2352,6 +2450,7 @@ const DspUI = {
       list.innerHTML = DspDir.placeResultsHtml(results);
       list._results = results;
       bindSuggestList(list, input, lookup);
+      fitAddressSuggestLists({ reveal: true });
     }
     function meetPlaceDraft(hit, typed) {
       const name = String((hit && hit.name) || typed || '').trim();
@@ -2397,6 +2496,7 @@ const DspUI = {
       list.innerHTML = DspDir.meetPlaceResultsHtml(results);
       list._results = results;
       bindMeetPlaceHits(list, target);
+      fitAddressSuggestLists({ reveal: true });
     }
     function restoreMeetPlaceBox(target) {
       const query = meetPlaceQuery(target);
@@ -3647,6 +3747,17 @@ const DspUI = {
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    state.onSuggestViewport = () => {
+      if (state.destroyed) return;
+      syncDirVisibleFrame();
+      fitAddressSuggestLists({ reveal: false });
+    };
+    window.addEventListener('resize', state.onSuggestViewport);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', state.onSuggestViewport);
+      window.visualViewport.addEventListener('scroll', state.onSuggestViewport);
+    }
+    syncVisibleViewportVar();
     function onVisible() {
       if (document.visibilityState === 'visible' && !state.destroyed) { tick(); pull(); }
     }
@@ -3667,6 +3778,14 @@ const DspUI = {
         document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
+        if (state.onSuggestViewport) {
+          window.removeEventListener('resize', state.onSuggestViewport);
+          if (window.visualViewport) {
+            window.visualViewport.removeEventListener('resize', state.onSuggestViewport);
+            window.visualViewport.removeEventListener('scroll', state.onSuggestViewport);
+          }
+          state.onSuggestViewport = null;
+        }
         document.removeEventListener('click', onClosePickDocClick);
         document.removeEventListener('click', onSuggestDocClick);
         document.removeEventListener('selectionchange', onSuggestSelect);
@@ -3677,6 +3796,7 @@ const DspUI = {
         unmountEditPortal();
         unbindEditViewport();
         unlockPageScroll();
+        clearDirVisibleFrame();
         dropLeaflet();
         stopLiveEtas();
         const row = document.getElementById('dsp-topclock');

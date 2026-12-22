@@ -159,7 +159,7 @@ table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .invtot .invgrand { font-size: 22px; }
 .invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
 
-/* Dispatch feed and access (v20261222d) */
+/* Dispatch feed and access (v20261222e) */
 body.dsp-on header#top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
 body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
@@ -331,8 +331,10 @@ body.dsp-on.dsp-feed #dsp-feed-wrap { flex: 1; min-height: 0; display: flex; fle
 body.dsp-on.dsp-feed #dsp-feed { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; padding-bottom: 8px; }
 body.dsp-on.dsp-feed .dsp-compose { flex: 0 0 auto; }
 body.dsp-on.dsp-dir { display: flex; flex-direction: column; min-height: 100dvh; }
+body.dsp-on.dsp-dir.dsp-vv-short { height: var(--dsp-vvh, 100dvh); min-height: 0; overflow: hidden; }
 body.dsp-on.dsp-dir header#top { flex: 0 0 auto; }
-body.dsp-on.dsp-dir main { flex: 1; min-height: 0; padding-bottom: 24px; overflow: auto; height: auto; }
+body.dsp-on.dsp-dir main { flex: 1; min-height: 0; padding-bottom: 24px; overflow: auto; height: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+body.dsp-on.dsp-dir.dsp-vv-short main { height: auto; }
 body.dsp-on.dsp-dir #dsp-panel { flex: 1; min-height: 0; }
 .access-card h2 { margin-top: 0; }
 .access-check { display: flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 700; }
@@ -388,7 +390,7 @@ body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80;
 body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
 body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261222d) */
+/* Dispatch customers, meet spots, nudges, and sheets (v20261222e) */
 #dsp-tabs-wrap { position: relative; z-index: 5; background: #f4f6f8; padding: 4px 0; flex: 0 0 auto; }
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
@@ -412,8 +414,8 @@ body.night .dsp-import-bar { background: #121417; }
 .dsp-addr-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .dsp-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsp-miss, .dsp-pin-kind { font-weight: 800; color: #7a4b00; }
-.dsp-sheet-wrap, .dsp-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10010; display: flex; align-items: flex-end; justify-content: center; padding: 12px; }
-.dsp-sheet { width: 100%; max-width: 720px; max-height: 92%; overflow-x: hidden; overflow-y: auto; background: #fff; color: #1b1b1b; border-radius: 16px 16px 12px 12px; padding: 14px; z-index: 10011; position: relative; }
+.dsp-sheet-wrap, .dsp-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10010; display: flex; align-items: flex-end; justify-content: center; padding: 12px; overflow: hidden; touch-action: none; box-sizing: border-box; }
+.dsp-sheet { width: 100%; max-width: 720px; max-height: 100%; min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; background: #fff; color: #1b1b1b; border-radius: 16px 16px 12px 12px; padding: 14px; z-index: 10011; position: relative; }
 .dsp-sheet-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .dsp-sheet-top h2 { margin: 0; flex: 1; }
 .dsp-sheet-close { min-width: 52px; min-height: 52px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fff; color: #1f3a5f; font-size: 24px; font-weight: 800; }
@@ -429,7 +431,7 @@ body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Phase 3 map, composer suggestions, typed phones (v20261222d) */
+/* Phase 3 map, composer suggestions, typed phones (v20261222e) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
 .dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-suggest-product { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -453,7 +455,7 @@ body.night .dsp-card.note { background: #1A1E24; }
 body.night .dsp-addr-row { border-bottom-color: #2F3640; }
 .dsp-addr-lookup { position: relative; z-index: 8; margin: 0 0 8px; overflow: visible; }
 .dsp-addr-lookup input { margin-bottom: 0; }
-.dsp-addr-suggest { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; position: relative; z-index: 12; max-height: 46vh; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
+.dsp-addr-suggest { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; position: relative; z-index: 12; max-height: min(46dvh, calc(var(--dsp-vvh, 100dvh) * 0.42)); overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; min-height: 0; }
 .dsp-addr-suggest[hidden] { display: none; }
 .dsp-addr-status { margin: 6px 0 0; }
 .dsp-addr-acts { display: flex; gap: 8px; align-items: center; }
