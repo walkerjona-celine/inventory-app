@@ -377,6 +377,9 @@ const DspUI = {
       frozenIds: null,
       editingId: null,
       parkingId: null,
+      editPark: '',
+      editParkOrig: '',
+      editParkOpen: false,
       composeFirst: false,
       composePark: '',
       composeNote: false,
@@ -850,6 +853,101 @@ const DspUI = {
       if (iso === L.addDays(today, 1)) return 'Tomorrow';
       return L.dayLabel(iso, today);
     }
+    function postParkIso(post) {
+      const today = todayIso();
+      if (post && post.status === 'scheduled' && post.scheduled_for && post.scheduled_for > today) return post.scheduled_for;
+      return '';
+    }
+    function resetEditPark() {
+      state.editPark = '';
+      state.editParkOrig = '';
+      state.editParkOpen = false;
+    }
+    function editParkNowLabel() {
+      return state.editPark ? ('Future Post · ' + parkChipLabel(state.editPark)) : 'Today\'s queue';
+    }
+    function editParkChipHtml(post) {
+      if (L.isDoneStatus(post.status)) return '';
+      const iso = state.editPark || '';
+      const label = iso ? parkChipLabel(iso) : 'Schedule';
+      return `<button type="button" class="chip${iso ? ' on' : ''}" data-act="edit-park" aria-expanded="${state.editParkOpen ? 'true' : 'false'}" aria-label="${iso ? 'Scheduled for ' + dspEsc(label) : 'Schedule'}">${dspEsc(label)}</button>`;
+    }
+    function editParkBoxHtml(post) {
+      if (L.isDoneStatus(post.status)) return '';
+      const today = todayIso();
+      const iso = state.editPark || '';
+      const tomorrow = L.addDays(today, 1);
+      return `<div class="dsp-edit-park">
+             <p class="dsp-edit-park-now" id="dsp-edit-park-now">${dspEsc(editParkNowLabel())}</p>
+             <div class="dsp-edit-parkbox" id="dsp-edit-parkbox"${state.editParkOpen ? '' : ' hidden'}>
+               <button type="button" class="chip${iso === tomorrow ? ' on' : ''}" data-act="edit-park-day" data-iso="${tomorrow}">Tomorrow</button>
+               <input type="date" class="dsp-edit-park-date" min="${tomorrow}" value="${dspEsc(iso)}" aria-label="Future Post date">
+               <button type="button" class="chip${iso ? '' : ' on'}" data-act="edit-unpark">Today</button>
+             </div>
+           </div>`;
+    }
+    function paintEditPark() {
+      const chip = editQuery('[data-act="edit-park"]');
+      const box = editQuery('#dsp-edit-parkbox');
+      const now = editQuery('#dsp-edit-park-now');
+      const date = editQuery('.dsp-edit-park-date');
+      const iso = state.editPark || '';
+      const tomorrow = L.addDays(todayIso(), 1);
+      if (chip) {
+        const label = iso ? parkChipLabel(iso) : 'Schedule';
+        chip.textContent = label;
+        chip.classList.toggle('on', !!iso);
+        chip.setAttribute('aria-expanded', state.editParkOpen ? 'true' : 'false');
+        chip.setAttribute('aria-label', iso ? 'Scheduled for ' + label : 'Schedule');
+      }
+      if (now) now.textContent = editParkNowLabel();
+      if (box) box.hidden = !state.editParkOpen;
+      if (date && date.value !== iso) date.value = iso;
+      const tomorrowBtn = editQuery('[data-act="edit-park-day"]');
+      if (tomorrowBtn) tomorrowBtn.classList.toggle('on', iso === tomorrow);
+      const todayBtn = editQuery('[data-act="edit-unpark"]');
+      if (todayBtn) todayBtn.classList.toggle('on', !iso);
+    }
+    function setEditPark(iso) {
+      const today = todayIso();
+      state.editPark = iso && iso > today ? iso : '';
+      paintEditPark();
+    }
+    function bindEditParkDate() {
+      const date = editQuery('.dsp-edit-park-date');
+      if (!date || date._bound) return;
+      date._bound = true;
+      const startValue = date.value || '';
+      date.addEventListener('focus', () => {
+        pause();
+        state.datePickerOpen = true;
+        state.dateFocusAt = Date.now();
+        state.dateGuardUntil = Date.now() + 800;
+      });
+      date.addEventListener('blur', () => {
+        state.datePickerOpen = false;
+        state.dateGuardUntil = Date.now() + 400;
+      });
+      date.addEventListener('change', () => {
+        const value = date.value || '';
+        if (value && !validParkDate(value)) return;
+        if (Date.now() < (state.dateGuardUntil || 0) && value === startValue) return;
+        if (state.dateFocusAt && Date.now() - state.dateFocusAt < 350) return;
+        setEditPark(value);
+      });
+    }
+    function captureEditDraft() {
+      if (!state.editingId) return null;
+      const ta = editQuery('textarea.dsp-edit');
+      const time = editQuery('.dsp-edit-time');
+      if (!ta && !time) return null;
+      return {
+        text: ta ? ta.value : null,
+        start: ta ? ta.selectionStart : 0,
+        end: ta ? ta.selectionEnd : 0,
+        time: time ? time.value : null,
+      };
+    }
     function paintParkChip() {
       const chip = root.querySelector('#dsp-park-chip');
       if (chip) {
@@ -1015,6 +1113,7 @@ const DspUI = {
              <h2>Edit post</h2>
              <button type="button" class="dsp-sheet-close" id="dsp-edit-close" data-act="cancel" aria-label="Close">×</button>
            </div>
+           <div class="dsp-edit-body">
            <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
            <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
            ${photosHtml(post, true)}
@@ -1022,9 +1121,12 @@ const DspUI = {
            <div class="dsp-edit-tools">
              <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
              <button type="button" class="chip" data-act="edit-photo">Photo</button>
+             ${editParkChipHtml(post)}
              <label class="dsp-time-field dsp-edit-time-field"><span class="dsp-edit-time-label">Set time</span>
                <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
              </label>
+           </div>
+           ${editParkBoxHtml(post)}
            </div>
            <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
@@ -1782,6 +1884,7 @@ const DspUI = {
       }
       if (backdrop && backdrop.parentNode !== wrap) wrap.appendChild(backdrop);
       if (card.parentNode !== wrap) wrap.appendChild(card);
+      bindEditParkDate();
       placeEditWindow();
     }
     function syncModalChrome() {
@@ -1820,6 +1923,7 @@ const DspUI = {
       state.editPhotos = [];
       state.editMedia = [];
       state.editRemoved = [];
+      resetEditPark();
       state.paused = false;
       state.frozenIds = null;
       renderFeed({ force: true });
@@ -2840,6 +2944,7 @@ const DspUI = {
         ['circle', 'No Answer', 'dsp-circle', ''],
         ['active', 'Active', 'dsp-active', '<p class="muted dsp-empty">Nothing active right now.</p>'],
       ];
+      const editDraft = captureEditDraft();
       unmountEditPortal();
       const editBackdrop = state.editingId ? '<div class="dsp-edit-backdrop" id="dsp-edit-backdrop"></div>' : '';
       feed.innerHTML = editBackdrop + sections.map(([band, title, id, empty]) => {
@@ -2853,8 +2958,15 @@ const DspUI = {
         const ta = feed.querySelector('textarea.dsp-edit');
         const post = state.posts.find(p => p.id === state.editingId);
         if (ta && post) {
-          ta.value = post.text;
-          placeEditCaretAtEnd(ta);
+          if (editDraft && editDraft.text != null) {
+            ta.value = editDraft.text;
+            try { ta.setSelectionRange(editDraft.start, editDraft.end); } catch (e) { /* keep the restored text */ }
+          } else {
+            ta.value = post.text;
+            placeEditCaretAtEnd(ta);
+          }
+          const timeInput = feed.querySelector('.dsp-edit-time');
+          if (timeInput && editDraft && editDraft.time) timeInput.value = editDraft.time;
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
@@ -2921,6 +3033,9 @@ const DspUI = {
         state.editPhotos = window.DspMedia ? DspMedia.coercePhotos(post.photos) : [];
         state.editMedia = [];
         state.editRemoved = [];
+        state.editPark = postParkIso(post);
+        state.editParkOrig = state.editPark;
+        state.editParkOpen = false;
         renderFeed({ force: true, keepFrozen: true, focusEdit: true });
         return;
       }
@@ -2939,6 +3054,19 @@ const DspUI = {
       }
       if (act === 'edit-meet') {
         openPickMeetSheet('edit');
+        return;
+      }
+      if (act === 'edit-park') {
+        state.editParkOpen = !state.editParkOpen;
+        paintEditPark();
+        return;
+      }
+      if (act === 'edit-park-day') {
+        setEditPark(extra);
+        return;
+      }
+      if (act === 'edit-unpark') {
+        setEditPark('');
         return;
       }
       if (act === 'insert-above' || act === 'insert-below') {
@@ -2976,12 +3104,16 @@ const DspUI = {
         }
         next = L.applyText(next, todayIso());
         if (L.isNote(post)) { next.is_note = true; next.kind = 'note'; next = L.applyText(next, todayIso()); }
+        if (String(state.editPark || '') !== String(state.editParkOrig || '')) {
+          next = L.parkPost(next, state.editPark || '', todayIso(), now);
+        }
         const pendingMedia = (state.editMedia || []).filter(rec => next.photos.some(p => p.id === rec.id));
         const removedKeep = window.DspMedia ? DspMedia.removedPhotoIds(post.photos, next.photos) : [];
         state.editingId = null;
         state.editPhotos = [];
         state.editMedia = [];
         state.editRemoved = [];
+        resetEditPark();
         state.paused = false;
         state.frozenIds = null;
         await savePendingMedia(pendingMedia);
@@ -2995,6 +3127,7 @@ const DspUI = {
         const photoIds = window.DspMedia ? DspMedia.photoIds(post.photos) : [];
         state.posts = state.posts.filter(p => p.id !== id);
         state.editingId = null;
+        resetEditPark();
         state.paused = false;
         state.frozenIds = null;
         renderFeed({ force: true });
