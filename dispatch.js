@@ -1925,10 +1925,13 @@ const DspUI = {
       mountSheet(DspDir.customerSheetHtml(state.sheet.draft, state.meets));
       bindSheet();
     }
-    function openMeetSheet(draft) {
+    function openMeetSheet(draft, opts) {
+      const fromPick = !!(opts && opts.fromPick);
+      const meetPick = fromPick ? state.meetPick : null;
       closeSheet();
       pause();
-      state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft) };
+      state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft), fromPick: fromPick, meetPick: meetPick };
+      if (fromPick && meetPick) state.meetPick = meetPick;
       mountSheet(DspDir.meetSheetHtml(state.sheet.draft));
       bindSheet();
     }
@@ -2015,8 +2018,18 @@ const DspUI = {
           } else if (state.sheet && state.sheet.kind === 'meet') {
             const rec = readMeetSheet();
             if (!String(rec.name || '').trim()) { dspToast('Type a meet spot name.'); return; }
+            const fromPick = !!state.sheet.fromPick;
+            if (fromPick && state.sheet.meetPick) state.meetPick = state.sheet.meetPick;
             await persistMeet(rec);
             dspToast('Meet spot saved');
+            closeSheet();
+            if (fromPick) {
+              insertMeetSpot(DspContacts.meetSpotInsertText(rec));
+              return;
+            }
+            paintTabs();
+            if (state.tab === 'feed') renderFeed({ force: true });
+            return;
           }
           closeSheet();
           paintTabs();
@@ -2459,6 +2472,13 @@ const DspUI = {
         });
         search.focus();
       }
+      const addBtn = document.getElementById('dsp-meet-pick-add');
+      if (addBtn) addBtn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const typed = String((document.getElementById('dsp-meet-pick-q') || {}).value || '').trim();
+        openMeetSheet(DspContacts.blankMeet(typed), { fromPick: true });
+      };
       bindPickMeetRows();
     }
     function bindPickMeetRows() {

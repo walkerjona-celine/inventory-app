@@ -622,6 +622,7 @@
         ${sheetTop('Meet Spot')}
         <label for="dsp-meet-pick-q">Search meet spots</label>
         <input type="text" id="dsp-meet-pick-q" value="${esc(query)}" placeholder="Name, alias, address" autocomplete="off">
+        <button type="button" class="big" id="dsp-meet-pick-add">Add meet spot</button>
         <div id="dsp-meet-pick-list">${list || '<p class="card">No meet spots match that search.</p>'}</div>
         <button type="button" class="big alt" id="sheet-cancel">Close</button>
       </div>

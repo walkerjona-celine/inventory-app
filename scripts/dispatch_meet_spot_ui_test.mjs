@@ -46,6 +46,13 @@ async function openDrawer(page) {
   });
 }
 
+async function dismissToast(page) {
+  await page.evaluate(() => {
+    const t = document.getElementById('toast');
+    if (t && !t.hidden) t.click();
+  }).catch(() => {});
+}
+
 async function pickMeet(page, query, name) {
   await page.waitForSelector('#dsp-meet-pick-q');
   await page.$eval('#dsp-meet-pick-q', el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -198,7 +205,67 @@ await setField(page, 'textarea.dsp-edit', 'Pat Ng\nSask');
 const editSug = await page.evaluate(() => [...document.querySelectorAll('#dsp-edit-suggest .chip')].map(el => el.textContent.trim()));
 if (!editSug.some(t => /Saskatoon Inn/.test(t))) fail('edit meet suggestions', editSug.join('|'));
 else ok('Edit post typing on line 2 surfaces matching Meet Spot chips');
+
+await setField(page, 'textarea.dsp-edit', 'Pat Ng\n2 CF\nunsaved note', 'Pat Ng\n2 CF\nunsaved note'.length);
+await page.click('button[data-act="edit-meet"]');
+await page.waitForSelector('#dsp-meet-pick-add');
+const editAddBtn = await page.$eval('#dsp-meet-pick-add', el => {
+  const box = el.getBoundingClientRect();
+  return { text: el.textContent.trim(), height: Math.round(box.height), width: Math.round(box.width) };
+});
+if (editAddBtn.text !== 'Add meet spot' || editAddBtn.height < 48) fail('edit picker add button', JSON.stringify(editAddBtn));
+else ok('Edit post Meet Spot picker shows a tappable Add meet spot button');
+await page.$eval('#dsp-meet-pick-q', el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.type('#dsp-meet-pick-q', 'North Lot');
+await page.click('#dsp-meet-pick-add');
+await page.waitForSelector('#sheet-meet-name');
+const editPrefill = await page.$eval('#sheet-meet-name', el => el.value);
+if (editPrefill !== 'North Lot') fail('edit add meet prefill', editPrefill);
+else ok('Add meet spot from Edit post prefills the picker search text');
+await dismissToast(page);
+await page.click('#sheet-save');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet') && document.querySelector('textarea.dsp-edit'));
+const editAfterAdd = await page.evaluate(() => ({
+  editOpen: !!document.querySelector('textarea.dsp-edit'),
+  text: (document.querySelector('textarea.dsp-edit') || {}).value || '',
+  saved: (window._dspHandle.getState().meets || []).some(m => m.name === 'North Lot'),
+}));
+if (!editAfterAdd.editOpen || editAfterAdd.text !== 'Pat Ng\n2 CF\nunsaved note\nNorth Lot' || !editAfterAdd.saved) fail('edit add meet insert', JSON.stringify(editAfterAdd));
+else ok('saving a new Meet Spot from Edit post inserts it and keeps the unsaved edit');
+await dismissToast(page);
 await page.click('button[data-act="cancel"]');
+
+await setField(page, '#dsp-text', 'Riley');
+await openDrawer(page);
+await page.click('#dsp-meet');
+await page.waitForSelector('#dsp-meet-pick-add');
+await page.$eval('#dsp-meet-pick-q', el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.type('#dsp-meet-pick-q', 'River Corner');
+await page.click('#dsp-meet-pick-add');
+await page.waitForSelector('#sheet-meet-name');
+const composePrefill = await page.$eval('#sheet-meet-name', el => el.value);
+if (composePrefill !== 'River Corner') fail('composer add meet prefill', composePrefill);
+else ok('Add meet spot from the composer prefills the picker search text');
+await dismissToast(page);
+await page.click('#sheet-save');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+const composeAfterAdd = await page.$eval('#dsp-text', el => el.value);
+if (composeAfterAdd !== 'Riley\nRiver Corner') fail('composer add meet insert', composeAfterAdd);
+else ok('saving a new Meet Spot from the composer picker inserts it on the next line');
+
+await page.evaluate(() => document.body.classList.add('night'));
+await openDrawer(page);
+await page.click('#dsp-meet');
+await page.waitForSelector('#dsp-meet-pick-add');
+const nightAdd = await page.$eval('#dsp-meet-pick-add', el => {
+  const style = getComputedStyle(el);
+  return { color: style.color, background: style.backgroundColor, height: Math.round(el.getBoundingClientRect().height) };
+});
+if (nightAdd.height < 48 || !/rgb\(255, 255, 255\)/.test(nightAdd.color || '')) fail('night add meet button', JSON.stringify(nightAdd));
+else ok('Add meet spot stays tappable in night mode');
+await dismissToast(page);
+await page.click('#sheet-cancel');
+await page.evaluate(() => document.body.classList.remove('night'));
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');
