@@ -637,6 +637,7 @@
       is_note: false,
       outcome: '',
       time_manual: false,
+      photos: [],
     };
   }
   function isNote(post) {

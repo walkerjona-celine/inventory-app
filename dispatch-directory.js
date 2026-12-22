@@ -803,6 +803,46 @@
     }
     return null;
   }
+  function stripUrlTail(url) {
+    let s = String(url || '');
+    while (s.length && /[.,);:\]]$/.test(s.charAt(s.length - 1))) s = s.slice(0, -1);
+    return s;
+  }
+  function mapsHostUrl(text) {
+    return /^(?:maps\.app\.goo\.gl\/|goo\.gl\/maps\/|maps\.apple\.com\/|maps\.google\.[^/\s]+\/|(?:www\.)?google\.[^/\s]+\/maps)/i.test(String(text || ''));
+  }
+  function safeActiveHref(raw) {
+    const u = String(raw || '').trim();
+    if (!u || /[\s<>"'`]/.test(u)) return '';
+    if (/^https?:\/\//i.test(u) || /^geo:/i.test(u)) return u;
+    if (mapsHostUrl(u)) return 'https://' + u.replace(/^\/\//, '');
+    return '';
+  }
+  function findActiveLinks(text) {
+    const raw = String(text || '');
+    const re = /(?:https?:\/\/|geo:)[^\s<>"']+|(?:maps\.app\.goo\.gl\/|goo\.gl\/maps\/|maps\.apple\.com\/|maps\.google\.[^\s/]+\/|(?:www\.)?google\.[^\s/]+\/maps\/)[^\s<>"']+/gi;
+    const out = [];
+    let m;
+    while ((m = re.exec(raw))) {
+      const trimmed = stripUrlTail(m[0]);
+      if (!trimmed) continue;
+      const href = safeActiveHref(trimmed);
+      if (!href) continue;
+      out.push({
+        start: m.index,
+        end: m.index + trimmed.length,
+        label: trimmed,
+        href: href,
+      });
+    }
+    return out;
+  }
+  function urlLinkHtml(label, href) {
+    const text = String(label || '');
+    const safe = safeActiveHref(href);
+    if (!text || !safe) return esc(text);
+    return `<a class="dsp-url-link" href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+  }
   function feedLineHtml(line, ctx) {
     const raw = String(line || '');
     const ranges = [];
@@ -816,6 +856,15 @@
         });
       }
     }
+    findActiveLinks(raw).forEach(link => {
+      const overlap = ranges.some(r => link.start < r.end && link.end > r.start);
+      if (overlap) return;
+      ranges.push({
+        start: link.start,
+        end: link.end,
+        html: urlLinkHtml(link.label, link.href),
+      });
+    });
     if (!isPlainFeedLine(raw, ctx.linkName || (ctx.customer && ctx.customer.name) || '')) {
       const nav = navStopForFeedLine(raw, ctx.customer, ctx.meets);
       if (nav && nav.hit && nav.stop) {
@@ -881,7 +930,7 @@
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
-    postTextHtml, addressRowsPreview, addrLinkHtml,
+    postTextHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, urlLinkHtml, safeActiveHref, stripUrlTail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
