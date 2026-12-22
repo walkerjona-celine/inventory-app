@@ -172,14 +172,36 @@ else fail('editing can remove an attached photo');
 
 await page.click('#dsp-edit-wrap [data-act="save"]');
 await delay(150);
+const blockedEmpty = await page.evaluate(() => ({
+  editOpen: !!document.getElementById('dsp-edit-dialog'),
+  thumbs: document.querySelectorAll('#dsp-feed .dsp-photo-thumb, #dsp-edit-wrap .dsp-photo-thumb').length,
+  media: (window.__store.settings || []).filter(r => String(r.key).indexOf('media:dsp:') === 0).length,
+  toast: (document.getElementById('toast') || {}).textContent || '',
+}));
+if (blockedEmpty.editOpen && blockedEmpty.media === 1 && /text or a photo/i.test(blockedEmpty.toast)) ok('saving a photo-only post with no photo left is blocked');
+else fail('saving a photo-only post with no photo left is blocked', JSON.stringify(blockedEmpty));
+
+await page.$eval('#dsp-edit-wrap textarea.dsp-edit', el => {
+  el.value = 'Receipt kept';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#dsp-edit-wrap [data-act="save"]');
+await delay(150);
 const afterSave = await page.evaluate(() => {
   const keys = (window.__store.settings || []).map(r => r.key);
+  const card = [...document.querySelectorAll('#dsp-feed article')].find(el => /Receipt kept/.test(el.textContent || ''));
   return {
+    editOpen: !!document.getElementById('dsp-edit-dialog'),
+    card: !!card,
     thumbs: document.querySelectorAll('#dsp-feed .dsp-photo-thumb').length,
     media: keys.filter(k => String(k).indexOf('media:dsp:') === 0).length,
+    emptyCards: [...document.querySelectorAll('#dsp-feed article')].filter(el => {
+      const text = ((el.querySelector('.dsp-text') || {}).textContent || '').trim();
+      return !text && !el.querySelector('.dsp-photo-thumb');
+    }).length,
   };
 });
-if (afterSave.thumbs === 0 && afterSave.media === 0) ok('saving a removed photo deletes the media row');
+if (!afterSave.editOpen && afterSave.card && afterSave.thumbs === 0 && afterSave.media === 0 && afterSave.emptyCards === 0) ok('saving a removed photo deletes the media row');
 else fail('saving a removed photo deletes the media row', JSON.stringify(afterSave));
 
 await page.evaluate(() => document.body.classList.add('night'));

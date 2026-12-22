@@ -2828,6 +2828,10 @@ const DspUI = {
         state.editSuggestHold = null;
         if (next.done_via === 'reopened') next.done_via = '';
         next.photos = window.DspMedia ? DspMedia.coercePhotos(state.editPhotos) : [];
+        if (!String(next.text || '').trim() && !next.photos.length) {
+          dspToast('Keep some text or a photo on this post.');
+          return;
+        }
         next = L.applyText(next, todayIso());
         if (L.isNote(post)) { next.is_note = true; next.kind = 'note'; next = L.applyText(next, todayIso()); }
         const pendingMedia = (state.editMedia || []).filter(rec => next.photos.some(p => p.id === rec.id));
