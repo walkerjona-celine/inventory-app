@@ -220,41 +220,178 @@ async function viewInventoryMenu() {
 
 // ---------- Retail Night End (read-only copy of every day's posted Night End, Dec 8 2026) ----------
 // Records are written only by scripts/nightend_import.py; the app only reads them.
+// Day notes are stored separately in app_settings (ne:notes:YYYY-MM-DD) and never change post_text.
 const NIGHTEND_FIRST_DAY = '2026-12-01';
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const nightendMissingTable = e => /retail_night_ends|schema cache|does not exist|PGRST205/i.test(e.message || '');
+const notesMissingTable = e => /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
+const NENotes = () => window.NightEndNotes;
+function notesWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+async function loadNightEndNotes() {
+  const N = NENotes();
+  if (!N) return {};
+  try {
+    const rows = await q(sb.from('app_settings').select('key,value').like('key', N.likePattern()).limit(5000));
+    return N.indexByDate(rows);
+  } catch (e) { if (notesMissingTable(e)) return {}; throw e; }
+}
+async function loadNightEndNote(date) {
+  const N = NENotes();
+  if (!N || !N.isDate(date)) return null;
+  try {
+    const rows = await q(sb.from('app_settings').select('key,value').eq('key', N.key(date)));
+    return N.parse(rows[0] && rows[0].value, date);
+  } catch (e) { if (notesMissingTable(e)) return null; throw e; }
+}
+async function saveNightEndNote(date, text) {
+  const N = NENotes();
+  if (!N || !N.isDate(date)) throw new Error('That date is not valid.');
+  if (N.isEmptyText(text)) {
+    await q(sb.from('app_settings').delete().eq('key', N.key(date)));
+    return null;
+  }
+  const rec = N.build(date, text, new Date().toISOString(), S.name || 'Owner');
+  await q(sb.from('app_settings').upsert({ key: N.key(date), value: N.serialize(rec), updated_at: rec.updated_at }));
+  return rec;
+}
+function notesBadgeHtml(has) { return has ? ' <span class="ne-notes-badge">Notes</span>' : ''; }
+function nightEndDayButton(d, rec, notes) {
+  const has = !!(notes && notes[d]);
+  const badge = notesBadgeHtml(has);
+  if (rec) {
+    return `<button class="big alt ne-day" data-h="#/nightend/${d}">${esc(nice(d))}${badge}<small>Total Collected ${money(rec.total_collected)} \u00b7 Retail boxes out ${f2(rec.retail_boxes_out)}</small></button>`;
+  }
+  return `<button class="big alt ne-day ne-missing" data-h="#/nightend/${d}">${esc(nice(d))}${badge}<small>No Night End \u00b7 Notes can still be saved</small></button>`;
+}
 async function viewNightEnds(date) {
   setHead('Retail Night End');
+  if (date === 'notes') return viewNightEndNotes();
   if (date) return viewNightEnd(date);
   let recs = [];
+  let notes = {};
+  let nightEndsReady = true;
   try {
     recs = await q(sb.from('retail_night_ends').select('business_date, total_collected, retail_boxes_out').order('business_date', { ascending: false }));
   } catch (e) {
     if (!nightendMissingTable(e)) throw e;
-    $app.innerHTML = `<p class="card">The Retail Night End records are not set up yet.</p>`; return;
+    nightEndsReady = false;
   }
+  try { notes = await loadNightEndNotes(); } catch (e) { fail(e); }
   const byDate = {}; recs.forEach(r => { byDate[r.business_date] = r; });
-  const last = [today(), ...recs.map(r => r.business_date)].sort().pop();
-  const first = [NIGHTEND_FIRST_DAY, ...recs.map(r => r.business_date)].sort()[0];
+  const last = [today(), ...recs.map(r => r.business_date), ...Object.keys(notes)].sort().pop();
+  const first = [NIGHTEND_FIRST_DAY, ...recs.map(r => r.business_date), ...Object.keys(notes)].sort()[0];
   const days = [];
   for (let d = last; d >= first; d = addDays(d, -1)) days.push(d);
-  $app.innerHTML = `<h2>History</h2>` + days.map(d => {
-    const r = byDate[d];
-    return r
-      ? `<button class="big alt ne-day" data-h="#/nightend/${d}">${esc(nice(d))}<small>Total Collected ${money(r.total_collected)} \u00b7 Retail boxes out ${f2(r.retail_boxes_out)}</small></button>`
-      : `<div class="big alt ne-day ne-missing">${esc(nice(d))}<small>No Night End</small></div>`;
-  }).join('') + `<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>`;
+  $app.innerHTML = `<h2>History</h2>
+    ${nightEndsReady ? '' : `<p class="card">The Retail Night End records are not set up yet. Notes can still be saved for each day.</p>`}
+    <p><button class="big alt" data-h="#/nightend/notes">Notes<small>Today, yesterday, the day before, and every day with saved notes</small></button></p>` +
+    days.map(d => nightEndDayButton(d, byDate[d], notes)).join('') +
+    `<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+function notesDayCard(d, rec, notes, todayClosed) {
+  const N = NENotes();
+  const note = notes[d];
+  const label = d === today() ? 'Today' : (d === addDays(today(), -1) ? 'Yesterday' : (d === addDays(today(), -2) ? 'The day before' : nice(d)));
+  const post = rec ? 'Night End posted' : (d === today() && !todayClosed ? 'Night End not closed yet' : 'No Night End');
+  const body = note ? esc(N.snippet(note.text, 110)) : 'No notes yet';
+  return `<button class="big alt ne-day" data-h="#/nightend/${d}">${esc(label)} \u00b7 ${esc(nice(d))}${notesBadgeHtml(!!note)}<small>${esc(post)} \u00b7 ${body}</small></button>`;
+}
+async function viewNightEndNotes() {
+  setHead('Night End Notes');
+  const N = NENotes();
+  let recs = [];
+  let notes = {};
+  try { recs = await q(sb.from('retail_night_ends').select('business_date, total_collected, retail_boxes_out').order('business_date', { ascending: false })); }
+  catch (e) { if (!nightendMissingTable(e)) throw e; }
+  try { notes = await loadNightEndNotes(); } catch (e) { fail(e); }
+  const byDate = {}; recs.forEach(r => { byDate[r.business_date] = r; });
+  const todayIso = today();
+  const recent = N ? N.recentDays(todayIso, 3) : [todayIso, addDays(todayIso, -1), addDays(todayIso, -2)];
+  const notedDays = Object.keys(notes).sort().reverse();
+  const todayClosed = !!byDate[todayIso];
+  $app.innerHTML = `<h2>Notes</h2>
+    <p class="muted">Day notes stay separate from the posted Night End. Use them for money movement, anomalies, and anything after close.</p>
+    ${!todayClosed ? `<button class="big" data-h="#/nightend/${todayIso}">Today's notes<small>Night End is not closed yet. Notes can still be saved.</small></button>` : ''}
+    <h3>Last 3 days</h3>
+    ${recent.map(d => notesDayCard(d, byDate[d], notes, todayClosed)).join('')}
+    <h3>Every day with notes</h3>
+    ${notedDays.length ? notedDays.map(d => notesDayCard(d, byDate[d], notes, todayClosed)).join('') : `<p class="card">No saved notes yet.</p>`}
+    <p><button class="big alt" data-h="#/nightend">History</button></p>
+    <p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+function notesSectionHtml(date, note, editing) {
+  const N = NENotes();
+  const saved = N && N.hasNotes(note);
+  const meta = saved && (note.updated_by || note.updated_at)
+    ? `<p class="muted ne-notes-meta">${esc([note.updated_by, notesWhen(note.updated_at)].filter(Boolean).join(' \u00b7 '))}</p>`
+    : '';
+  const body = editing
+    ? `<textarea id="ne-notes-text" class="ne-notes-text" rows="7" placeholder="Money movement, anomalies, or anything after Night End">${esc(saved ? note.text : '')}</textarea>
+       <div class="ne-notes-acts">
+         <button type="button" class="big" id="ne-notes-save">Save notes</button>
+         <button type="button" class="big alt" id="ne-notes-cancel">Cancel</button>
+       </div>`
+    : `${saved ? `<div class="card ne-notes-body">${esc(note.text)}</div>${meta}` : `<p class="card muted">No notes yet.</p>`}
+       <button type="button" class="big alt" id="ne-notes-edit">${saved ? 'Edit notes' : 'Add notes'}</button>`;
+  return `<section class="ne-notes" aria-label="Notes">
+    <h3>Notes</h3>
+    <p class="muted">These notes stay separate from the Night End report.</p>
+    ${body}
+  </section>`;
+}
+function bindNotesEditor(date, note, editing) {
+  const editBtn = document.getElementById('ne-notes-edit');
+  const cancelBtn = document.getElementById('ne-notes-cancel');
+  const saveBtn = document.getElementById('ne-notes-save');
+  const box = document.getElementById('ne-notes-text');
+  if (editBtn) editBtn.onclick = () => paintNightEnd(date, window._nePost, note, true);
+  if (cancelBtn) cancelBtn.onclick = () => { leaveGuard = null; paintNightEnd(date, window._nePost, note, false); };
+  if (saveBtn && box) {
+    const start = box.value;
+    leaveGuard = () => {
+      if (box.value === start) return true;
+      return confirm('You haven\'t saved these notes. Leave without saving?');
+    };
+    saveBtn.onclick = async () => {
+      saveBtn.disabled = true;
+      try {
+        const saved = await saveNightEndNote(date, box.value);
+        leaveGuard = null;
+        toast(saved ? 'Notes saved' : 'Notes cleared');
+        paintNightEnd(date, window._nePost, saved, false);
+      } catch (e) { fail(e); saveBtn.disabled = false; }
+    };
+  } else leaveGuard = null;
+}
+function paintNightEnd(date, rec, note, editing) {
+  window._nePost = rec;
+  $app.innerHTML = `<h2>${esc(nice(date))}</h2>
+    ${rec ? `<div class="card ne-post">${esc(rec.post_text)}</div>` : `<p class="card">No Night End for this day.</p>`}
+    ${notesSectionHtml(date, note, editing)}
+    <p><button class="big alt" data-h="#/nightend">Back to History</button></p>
+    <p><button class="big alt" data-h="#/nightend/notes">All notes</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  bindNotesEditor(date, note, editing);
+  if (editing) {
+    const box = document.getElementById('ne-notes-text');
+    if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+  }
 }
 async function viewNightEnd(date) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return go('#/nightend');
   let r = null;
   try { r = (await q(sb.from('retail_night_ends').select('business_date, post_text').eq('business_date', date)))[0] || null; }
   catch (e) { if (!nightendMissingTable(e)) throw e; }
-  $app.innerHTML = `<h2>${esc(nice(date))}</h2>
-    ${r ? `<div class="card ne-post">${esc(r.post_text)}</div>` : `<p class="card">No Night End for this day.</p>`}
-    <p><button class="big alt" data-h="#/nightend">Back to History</button></p>`;
-  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  let note = null;
+  try { note = await loadNightEndNote(date); } catch (e) { fail(e); }
+  paintNightEnd(date, r, note, false);
 }
 
 
@@ -375,12 +512,23 @@ async function viewCycleLedger(key) {
 // monthly side. Stock figures (boxes moved, wholesale) live only on Boxes Moved, which is built on real physical counts.
 async function viewRetailMenu() {
   setHead('Retail Night End');
+  const todayIso = today();
+  let todayClosed = false;
+  let notes = {};
+  try {
+    const recs = await q(sb.from('retail_night_ends').select('business_date').eq('business_date', todayIso));
+    todayClosed = recs.length > 0;
+  } catch (e) { if (!nightendMissingTable(e)) fail(e); }
+  try { notes = await loadNightEndNotes(); } catch (e) { fail(e); }
+  const noteDays = Object.keys(notes).length;
   $app.innerHTML = `
     <button class="big" data-h="#/monthly">Monthly Totals<small>Retail money added up by month</small></button>
     <button class="big" data-h="#/monthledger">Monthly Totals Ledger<small>One line per month</small></button>
     <button class="big" data-h="#/cycletotals">Cycle Totals<small>Retail money added up between physical counts</small></button>
     <button class="big" data-h="#/cycleledger">Cycle Totals Ledger<small>One line per inventory cycle</small></button>
-    <button class="big" data-h="#/nightend">History<small>Every day's Night End</small></button>`;
+    <button class="big" data-h="#/nightend">History<small>Every day's Night End</small></button>
+    <button class="big" data-h="#/nightend/notes">Notes<small>${noteDays ? noteDays + ' day' + (noteDays === 1 ? '' : 's') + ' with saved notes' : 'Money movement, anomalies, and days after Night End'}</small></button>
+    ${!todayClosed ? `<button class="big alt" data-h="#/nightend/${todayIso}">Today's notes<small>Night End is not closed yet. Notes can still be saved.</small></button>` : (notes[todayIso] ? `<button class="big alt" data-h="#/nightend/${todayIso}">Today's notes<small>Saved notes for today</small></button>` : '')}`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 

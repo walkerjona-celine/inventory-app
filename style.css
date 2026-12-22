@@ -48,6 +48,16 @@ tr.bad td { background: #fdecea; }
 /* Retail Night End (Dec 8 2026) */
 .big.ne-missing { background: #eef1f4; color: #666; border-color: #c9d1d9; }
 .ne-post { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; }
+.ne-notes { margin: 22px 0 8px; padding-top: 8px; border-top: 2px solid #d5dee8; }
+.ne-notes h3 { margin-top: 8px; }
+.ne-notes-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #e8edf3; color: #1f3a5f; font-size: 13px; font-weight: 700; vertical-align: middle; }
+.ne-notes-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; }
+.ne-notes-text { display: block; width: 100%; min-height: 160px; margin: 8px 0 10px; font-size: 18px; line-height: 1.4; resize: vertical; }
+.ne-notes-acts { display: flex; flex-direction: column; gap: 0; }
+.ne-notes-meta { margin: 0 0 8px; }
+body.night .big.ne-missing { background: #1A1E24; color: #9AA4B2; border-color: #2F3640; }
+body.night .ne-notes { border-top-color: #2F3640; }
+body.night .ne-notes-badge { background: #223142; color: #9CC4EC; }
 
 /* Cartons calculator on New Trade (Dec 10 2026): display only. */
 .calc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
