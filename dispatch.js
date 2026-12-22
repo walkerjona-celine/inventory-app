@@ -554,9 +554,15 @@ const DspUI = {
         saveDraft();
       });
     }
+    function editHost() {
+      return document.getElementById('dsp-edit-wrap') || feed;
+    }
+    function editQuery(sel) {
+      return editHost().querySelector(sel);
+    }
     function paintEditSuggest() {
-      const ta = feed.querySelector('textarea.dsp-edit');
-      const wrap = feed.querySelector('#dsp-edit-suggest-wrap');
+      const ta = editQuery('textarea.dsp-edit');
+      const wrap = editQuery('#dsp-edit-suggest-wrap');
       if (!wrap) return;
       if (!ta) { wrap.innerHTML = ''; return; }
       if (suggestHeld(state.editSuggestHold, ta)) { wrap.innerHTML = ''; return; }
@@ -953,15 +959,13 @@ const DspUI = {
              <h2>Edit post</h2>
              <button type="button" class="dsp-sheet-close" id="dsp-edit-close" data-act="cancel" aria-label="Close">×</button>
            </div>
-           <div class="dsp-edit-body">
-             <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
-             <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
-             <div class="dsp-edit-tools">
-               <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
-               <label class="dsp-time-field dsp-edit-time-field">Set time
-                 <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
-               </label>
-             </div>
+           <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
+           <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
+           <div class="dsp-edit-tools">
+             <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
+             <label class="dsp-time-field dsp-edit-time-field"><span class="dsp-edit-time-label">Set time</span>
+               <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
+             </label>
            </div>
            <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
@@ -1439,24 +1443,51 @@ const DspUI = {
       if (vv) return { top: vv.offsetTop, left: vv.offsetLeft, width: vv.width, height: vv.height };
       return { top: 0, left: 0, width: window.innerWidth, height: window.innerHeight };
     }
-    function placeEditWindow() {
-      const card = feed.querySelector('.dsp-card.dsp-editing');
-      if (!card) return;
+    function placeOverlay(el) {
+      if (!el) return;
       const frame = visibleFrame();
-      const gap = 8;
-      const cardW = Math.min(720, Math.max(260, frame.width - gap * 2));
-      const cardH = Math.max(160, frame.height - gap * 2);
-      card.style.top = (frame.top + gap) + 'px';
-      card.style.left = (frame.left + Math.max(gap, (frame.width - cardW) / 2)) + 'px';
-      card.style.width = cardW + 'px';
-      card.style.height = cardH + 'px';
-      card.style.right = 'auto';
-      card.style.bottom = 'auto';
+      el.style.position = 'fixed';
+      el.style.top = Math.max(0, Number(frame.top) || 0) + 'px';
+      el.style.left = '0px';
+      el.style.right = '0px';
+      el.style.bottom = 'auto';
+      el.style.width = 'auto';
+      el.style.height = Math.max(0, Number(frame.height) || 0) + 'px';
+    }
+    function placeEditWindow() {
+      const wrap = document.getElementById('dsp-edit-wrap');
+      if (!wrap) return;
+      placeOverlay(wrap);
+      wrap.classList.toggle('dsp-edit-tight', visibleFrame().height < 520);
+    }
+    function placeSheetWindow() {
+      placeOverlay(document.getElementById('dsp-sheet'));
+    }
+    function lockPageScroll() {
+      if (state.pageScrollLocked) return;
+      state.pageScrollLocked = true;
+      state.pageScrollY = window.scrollY || window.pageYOffset || 0;
+      document.documentElement.classList.add('dsp-modal-lock');
+      document.body.classList.add('dsp-modal-lock');
+      document.body.style.top = '-' + state.pageScrollY + 'px';
+    }
+    function unlockPageScroll() {
+      if (!state.pageScrollLocked) return;
+      const y = state.pageScrollY || 0;
+      state.pageScrollLocked = false;
+      document.documentElement.classList.remove('dsp-modal-lock');
+      document.body.classList.remove('dsp-modal-lock');
+      document.body.style.top = '';
+      window.scrollTo(0, y);
     }
     function bindEditViewport() {
       if (state.editViewportBound) return;
       state.editViewportBound = true;
-      state.onEditViewport = () => { if (!state.destroyed) placeEditWindow(); };
+      state.onEditViewport = () => {
+        if (state.destroyed) return;
+        if (state.editingId) placeEditWindow();
+        if (document.getElementById('dsp-sheet')) placeSheetWindow();
+      };
       window.addEventListener('resize', state.onEditViewport);
       if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', state.onEditViewport);
@@ -1473,6 +1504,45 @@ const DspUI = {
       state.editViewportBound = false;
       state.onEditViewport = null;
     }
+    function unmountEditPortal() {
+      const wrap = document.getElementById('dsp-edit-wrap');
+      if (wrap) wrap.remove();
+    }
+    function onEditWrapClick(e) {
+      const wrap = document.getElementById('dsp-edit-wrap');
+      if (!wrap || !state.editingId) return;
+      if (e.target === wrap || (e.target && e.target.id === 'dsp-edit-backdrop')) {
+        cancelEdit();
+        return;
+      }
+      const btn = e.target.closest && e.target.closest('button');
+      if (!btn || !wrap.contains(btn)) return;
+      if (btn.closest('.dsp-suggest') || !btn.dataset.act) return;
+      onAct(state.editingId, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || '');
+    }
+    function portalEditWindow() {
+      if (!state.editingId) {
+        unmountEditPortal();
+        return;
+      }
+      const card = feed.querySelector('.dsp-card.dsp-editing') || document.querySelector('#dsp-edit-wrap .dsp-card.dsp-editing');
+      const backdrop = feed.querySelector('#dsp-edit-backdrop') || document.getElementById('dsp-edit-backdrop');
+      if (!card) {
+        unmountEditPortal();
+        return;
+      }
+      let wrap = document.getElementById('dsp-edit-wrap');
+      if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'dsp-edit-wrap';
+        wrap.className = 'dsp-edit-wrap';
+        document.body.appendChild(wrap);
+        wrap.addEventListener('click', onEditWrapClick);
+      }
+      if (backdrop && backdrop.parentNode !== wrap) wrap.appendChild(backdrop);
+      if (card.parentNode !== wrap) wrap.appendChild(card);
+      placeEditWindow();
+    }
     function syncModalChrome() {
       const sheetOpen = !!document.getElementById('dsp-sheet');
       const editOpen = !!state.editingId;
@@ -1486,10 +1556,17 @@ const DspUI = {
         if (hide) compose.setAttribute('aria-hidden', 'true');
         else compose.removeAttribute('aria-hidden');
       }
-      if (editOpen) {
-        placeEditWindow();
+      if (editOpen) portalEditWindow();
+      else unmountEditPortal();
+      if (editOpen || sheetOpen) {
+        lockPageScroll();
         bindEditViewport();
-      } else unbindEditViewport();
+        if (editOpen) placeEditWindow();
+        if (sheetOpen) placeSheetWindow();
+      } else {
+        unbindEditViewport();
+        unlockPageScroll();
+      }
     }
     function mountSheet(html) {
       document.body.insertAdjacentHTML('beforeend', html);
@@ -2018,7 +2095,7 @@ const DspUI = {
     function insertMeetSpot(insert) {
       const pick = state.meetPick || { target: 'compose', placed: state.composeCaretPlaced, caret: state.composeCaret };
       if (pick.target === 'edit') {
-        const ta = feed.querySelector('textarea.dsp-edit');
+        const ta = editQuery('textarea.dsp-edit');
         applyMeetInsertTo(ta, insert, pick.placed, pick.caret, () => {
           rememberEditCaret(ta);
           state.editSuggestHold = snapshotHold(ta);
@@ -2093,7 +2170,7 @@ const DspUI = {
       });
     }
     function openPickMeetSheet(target) {
-      const editTa = feed.querySelector('textarea.dsp-edit');
+      const editTa = editQuery('textarea.dsp-edit');
       if (target === 'edit' && editTa) {
         state.editCaret = editTa.selectionStart;
         if (document.activeElement === editTa || editTa.selectionStart > 0) state.editCaretPlaced = true;
@@ -2379,6 +2456,7 @@ const DspUI = {
         ['circle', 'No Answer', 'dsp-circle', ''],
         ['active', 'Active', 'dsp-active', '<p class="muted dsp-empty">Nothing active right now.</p>'],
       ];
+      unmountEditPortal();
       const editBackdrop = state.editingId ? '<div class="dsp-edit-backdrop" id="dsp-edit-backdrop"></div>' : '';
       feed.innerHTML = editBackdrop + sections.map(([band, title, id, empty]) => {
         const items = ordered.filter(p => L.bandOf(p) === band);
@@ -2392,6 +2470,8 @@ const DspUI = {
         const post = state.posts.find(p => p.id === state.editingId);
         if (ta && post) {
           ta.value = post.text;
+          ta.setSelectionRange(0, 0);
+          ta.scrollTop = 0;
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
@@ -2403,10 +2483,11 @@ const DspUI = {
           ta.addEventListener('click', () => { rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('select', () => { rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('blur', () => { rememberEditCaret(ta); resumeSoon(); });
-          paintEditSuggest();
         }
         const backdrop = feed.querySelector('#dsp-edit-backdrop');
         if (backdrop) backdrop.addEventListener('click', e => { if (e.target === backdrop) cancelEdit(); });
+        portalEditWindow();
+        paintEditSuggest();
       }
       feed.scrollTop = y;
       if (!state.didScroll) {
@@ -2420,9 +2501,11 @@ const DspUI = {
       paintJump();
       syncModalChrome();
       if (opts.focusEdit && state.editingId) {
-        const focusTa = feed.querySelector('textarea.dsp-edit');
+        const focusTa = editQuery('textarea.dsp-edit');
         if (focusTa) {
           focusTa.focus();
+          focusTa.setSelectionRange(0, 0);
+          focusTa.scrollTop = 0;
           rememberEditCaret(focusTa);
         }
       }
@@ -2477,8 +2560,8 @@ const DspUI = {
       }
       if (act === 'cancel') { cancelEdit(); return; }
       if (act === 'save') {
-        const ta = feed.querySelector('textarea.dsp-edit');
-        const timeInput = feed.querySelector('.dsp-edit-time');
+        const ta = editQuery('textarea.dsp-edit');
+        const timeInput = editQuery('.dsp-edit-time');
         const now = nowDate().toISOString();
         let next = Object.assign({}, post, { text: ta ? ta.value : post.text, updated_at: now });
         if (timeInput) {
@@ -2616,8 +2699,8 @@ const DspUI = {
         clearSuggest();
       }
       if (!inEdit) {
-        const ta = feed.querySelector('textarea.dsp-edit');
-        const wrap = feed.querySelector('#dsp-edit-suggest-wrap');
+        const ta = editQuery('textarea.dsp-edit');
+        const wrap = editQuery('#dsp-edit-suggest-wrap');
         if (ta) state.editSuggestHold = snapshotHold(ta);
         if (wrap) wrap.innerHTML = '';
       }
@@ -2955,6 +3038,9 @@ const DspUI = {
         document.removeEventListener('keydown', onClosePickKey);
         closeClosePick({ keepPaused: true });
         closeSheet();
+        unmountEditPortal();
+        unbindEditViewport();
+        unlockPageScroll();
         dropLeaflet();
         stopLiveEtas();
         const row = document.getElementById('dsp-topclock');
@@ -2982,8 +3068,13 @@ function dspTeardown() {
   document.body.classList.remove('dsp-feed');
   document.body.classList.remove('dsp-edit-open');
   document.body.classList.remove('dsp-sheet-open');
+  document.body.classList.remove('dsp-modal-lock');
+  document.documentElement.classList.remove('dsp-modal-lock');
+  document.body.style.top = '';
   const sheet = document.getElementById('dsp-sheet');
   if (sheet) sheet.remove();
+  const editWrap = document.getElementById('dsp-edit-wrap');
+  if (editWrap) editWrap.remove();
   if (dspHandle) { dspHandle.destroy(); dspHandle = null; }
   const row = document.getElementById('dsp-topclock');
   if (row) row.remove();

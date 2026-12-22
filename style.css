@@ -34,7 +34,7 @@ input[type=password], input[type=date], input[type=text], input[type=email], sel
 .row:last-child { border-bottom: 0; }
 .pos { color: #2e7d32; } .neg { color: #c62828; }
 .danger { background: #fff; color: #c62828; border: 2px solid #c62828; }
-#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 90px; background: #222; color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 17px; z-index: 3000; max-width: 90%; pointer-events: auto; cursor: pointer; }
+#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 90px; background: #222; color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 17px; z-index: 10050; max-width: 90%; pointer-events: auto; cursor: pointer; }
 .err { color: #c62828; font-weight: 600; }
 label { display: block; font-weight: 600; margin: 10px 0 6px; }
 .grid.plain th { position: static; }
@@ -48,6 +48,16 @@ tr.bad td { background: #fdecea; }
 /* Retail Night End (Dec 8 2026) */
 .big.ne-missing { background: #eef1f4; color: #666; border-color: #c9d1d9; }
 .ne-post { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; }
+.ne-notes { margin: 22px 0 8px; padding-top: 8px; border-top: 2px solid #d5dee8; }
+.ne-notes h3 { margin-top: 8px; }
+.ne-notes-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #e8edf3; color: #1f3a5f; font-size: 13px; font-weight: 700; vertical-align: middle; }
+.ne-notes-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; }
+.ne-notes-text { display: block; width: 100%; min-height: 160px; margin: 8px 0 10px; font-size: 18px; line-height: 1.4; resize: vertical; }
+.ne-notes-acts { display: flex; flex-direction: column; gap: 0; }
+.ne-notes-meta { margin: 0 0 8px; }
+body.night .big.ne-missing { background: #1A1E24; color: #9AA4B2; border-color: #2F3640; }
+body.night .ne-notes { border-top-color: #2F3640; }
+body.night .ne-notes-badge { background: #223142; color: #9CC4EC; }
 
 /* Cartons calculator on New Trade (Dec 10 2026): display only. */
 .calc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
@@ -149,7 +159,7 @@ table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .invtot .invgrand { font-size: 22px; }
 .invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
 
-/* Dispatch feed and access (v20261221y) */
+/* Dispatch feed and access (v20261221z) */
 body.dsp-on header#top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
 body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
@@ -219,26 +229,53 @@ body.dsp-on header #who { display: none; }
 .dsp-actions .go-save { background: #146c2e; color: #fff; border-color: #146c2e; }
 .dsp-actions .go-quiet { background: #fff; }
 .dsp-edit { width: 100%; min-height: 96px; font-size: 16px; line-height: 1.35; }
-.dsp-edit-suggest-wrap { margin: 8px 0 0; }
+.dsp-edit-suggest-wrap { margin: 6px 0 0; flex: 0 0 auto; max-height: 88px; overflow: auto; }
 .dsp-edit-suggest-wrap .dsp-suggest { padding: 0 0 4px; }
 .dsp-edit-tools { display: flex; gap: 8px; margin: 8px 0 0; flex-wrap: wrap; }
 .dsp-edit-tools .chip { min-height: 44px; font-weight: 800; }
-.dsp-edit-backdrop { position: fixed; inset: 0; z-index: 1900; background: rgba(0,0,0,.45); touch-action: none; }
+html.dsp-modal-lock, body.dsp-modal-lock { overflow: hidden; height: 100%; overscroll-behavior: none; }
+body.dsp-modal-lock { position: fixed; left: 0; right: 0; width: 100%; }
+.dsp-edit-wrap {
+  position: fixed; z-index: 9999; left: 0; right: 0; top: 0;
+  display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+  padding: max(12px, env(safe-area-inset-top)) 0 max(8px, env(safe-area-inset-bottom));
+  background: rgba(0,0,0,.45); touch-action: none; box-sizing: border-box;
+}
+.dsp-edit-backdrop { position: absolute; inset: 0; z-index: 9999; background: rgba(0,0,0,.45); touch-action: none; }
 .dsp-edit-top { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; flex: 0 0 auto; }
 .dsp-edit-top h2 { margin: 0; flex: 1; font-size: 20px; }
+.dsp-edit-top .dsp-sheet-close { min-width: 44px; min-height: 44px; }
 .dsp-edit-body { flex: 1 1 auto; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
 .dsp-card.dsp-editing {
-  position: fixed; z-index: 1901; margin: 0; display: flex; flex-direction: column; overflow: hidden;
-  box-shadow: 0 16px 40px rgba(0,0,0,.28); padding: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom));
-  top: 8px; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); width: auto; height: auto; max-height: none;
+  position: relative; z-index: 10000; margin: 0 auto; display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0,0,0,.28); padding: 10px 12px;
+  width: 100%; max-width: none; height: 100%; max-height: 100%; flex: 1 1 auto; min-height: 0;
+  border-radius: 0; border-left: 0; border-right: 0;
 }
-.dsp-card.dsp-editing .dsp-edit { min-height: 120px; resize: none; }
+.dsp-card.dsp-editing .dsp-edit {
+  flex: 1 1 auto; min-height: 120px; height: auto; resize: none;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; font-size: 16px;
+}
+.dsp-card.dsp-editing .dsp-edit-tools {
+  flex: 0 0 auto; flex-wrap: nowrap; align-items: center; margin: 6px 0 0;
+}
+.dsp-card.dsp-editing .dsp-edit-tools .chip { min-height: 40px; flex: 0 0 auto; padding: 6px 12px; font-size: 15px; }
+.dsp-card.dsp-editing .dsp-edit-time-field {
+  flex: 1 1 auto; margin: 0; min-width: 0; flex-direction: row; align-items: center; gap: 6px;
+}
+.dsp-card.dsp-editing .dsp-edit-time-field input { width: auto; flex: 1 1 auto; min-width: 0; min-height: 40px; font-size: 16px; }
+.dsp-edit-time-label { flex: 0 0 auto; white-space: nowrap; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-edit-time-label { display: none; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-edit-top { margin-bottom: 6px; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing { padding: 8px 10px; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-actions { margin-top: 6px; padding-top: 6px; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-actions button { min-height: 48px; }
 .dsp-card.dsp-editing .dsp-actions { flex: 0 0 auto; margin-top: 8px; padding-top: 8px; background: inherit; }
-.dsp-card.dsp-editing .dsp-actions button { flex: 1 1 0; min-width: 0; min-height: 52px; font-size: 17px; }
+.dsp-card.dsp-editing .dsp-actions button { flex: 1 1 0; min-width: 0; min-height: 48px; font-size: 17px; }
 body.dsp-edit-open .dsp-compose,
 body.dsp-sheet-open .dsp-compose,
 .dsp-compose[hidden] { display: none !important; }
-body.night .dsp-edit-backdrop { background: rgba(18,20,23,.75); }
+body.night .dsp-edit-wrap, body.night .dsp-edit-backdrop { background: rgba(18,20,23,.75); }
 .dsp-compose { position: relative; left: auto; right: auto; bottom: auto; z-index: 7; flex: 0 0 auto; background: #fff; border-top: 2px solid #1f3a5f; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
 .dsp-compose-row { display: flex; align-items: flex-end; gap: 6px; }
 .dsp-plus { flex: 0 0 44px; width: 44px; min-height: 44px; border-radius: 22px; border: 2px solid #1f3a5f; background: #fff; color: #1f3a5f; font-size: 26px; font-weight: 800; line-height: 1; }
@@ -315,7 +352,7 @@ body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80;
 body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
 body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261221y) */
+/* Dispatch customers, meet spots, nudges, and sheets (v20261221z) */
 #dsp-tabs-wrap { position: relative; z-index: 5; background: #f4f6f8; padding: 4px 0; flex: 0 0 auto; }
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
@@ -339,8 +376,8 @@ body.night .dsp-import-bar { background: #121417; }
 .dsp-addr-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .dsp-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsp-miss, .dsp-pin-kind { font-weight: 800; color: #7a4b00; }
-.dsp-sheet-wrap, .dsp-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 2000; display: flex; align-items: flex-end; justify-content: center; padding: 12px; }
-.dsp-sheet { width: 100%; max-width: 720px; max-height: 92vh; overflow-x: hidden; overflow-y: auto; background: #fff; color: #1b1b1b; border-radius: 16px 16px 12px 12px; padding: 14px; z-index: 2001; position: relative; }
+.dsp-sheet-wrap, .dsp-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10010; display: flex; align-items: flex-end; justify-content: center; padding: 12px; }
+.dsp-sheet { width: 100%; max-width: 720px; max-height: 92%; overflow-x: hidden; overflow-y: auto; background: #fff; color: #1b1b1b; border-radius: 16px 16px 12px 12px; padding: 14px; z-index: 10011; position: relative; }
 .dsp-sheet-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .dsp-sheet-top h2 { margin: 0; flex: 1; }
 .dsp-sheet-close { min-width: 52px; min-height: 52px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fff; color: #1f3a5f; font-size: 24px; font-weight: 800; }
@@ -356,7 +393,7 @@ body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Phase 3 map, composer suggestions, typed phones (v20261221y) */
+/* Phase 3 map, composer suggestions, typed phones (v20261221z) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
 .dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-suggest-product { display: inline-flex; align-items: baseline; gap: 8px; }
