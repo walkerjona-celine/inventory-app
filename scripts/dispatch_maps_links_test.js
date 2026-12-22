@@ -86,7 +86,8 @@ const meetAfterProduct = D.postTextHtml({ text: 'Riley Cho\n3 cf\nCheese Toast\n
 ok('feed Meet Spot after the product line still uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetAfterProduct) && /destination=52\.129867,-106\.708511/.test(meetAfterProduct));
 const meetAfterPrice = D.postTextHtml({ text: 'Riley Cho\n3 cf\n$40\nCheese Toast' }, customers, meets);
 ok('feed Meet Spot after a $ price line still uses the meet pin', /dsp-addr-link[^>]*>Cheese Toast</.test(meetAfterPrice) && /destination=52\.129867,-106\.708511/.test(meetAfterPrice));
-ok('feed phone line stays plain', meetPost.indexOf('306-555-0199') >= 0 && !/dsp-addr-link[^>]*>306-555-0199/.test(meetPost));
+ok('feed phone line stays off the maps address links', meetPost.indexOf('306-555-0199') >= 0 && !/dsp-addr-link[^>]*>306-555-0199/.test(meetPost));
+ok('feed phone line is a tel link', /class="dsp-tel"[^>]*href="tel:3065550199"/.test(meetPost) && />306-555-0199</.test(meetPost));
 ok('feed does not turn the customer name into a maps link', !/dsp-addr-link[^>]*>Riley Cho/.test(meetPost));
 
 const mixed = D.postTextHtml({ text: 'Pat\n101 Centennial Dr\n2 co\n$60' }, customers, meets);

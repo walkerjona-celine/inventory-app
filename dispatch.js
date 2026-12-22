@@ -2884,7 +2884,7 @@ const DspUI = {
       catch (e) { dspToast('Select the text and copy it.'); }
     }
     feed.addEventListener('click', e => {
-      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link');
+      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link, a.dsp-tel');
       if (urlLink && feed.contains(urlLink)) {
         e.stopPropagation();
         return;

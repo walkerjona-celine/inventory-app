@@ -843,6 +843,62 @@
     if (!text || !safe) return esc(text);
     return `<a class="dsp-url-link" href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
   }
+  function phoneDigitCount(raw) {
+    return String(raw || '').replace(/\D+/g, '').length;
+  }
+  function phoneDigitsOk(raw) {
+    const d = String(raw || '').replace(/\D+/g, '');
+    return d.length === 10 || (d.length === 11 && d.charAt(0) === '1');
+  }
+  function safeTelHref(phone) {
+    if (!phoneDigitsOk(phone)) return '';
+    const n = C && C.digits ? C.digits(phone) : String(phone || '').replace(/\D+/g, '').replace(/^1(\d{10})$/, '$1');
+    return n && n.length === 10 ? 'tel:' + n : '';
+  }
+  function looksLikeDateToken(label) {
+    const t = String(label || '').trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(t) || /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}$/.test(t);
+  }
+  function overlapsCoordinate(text, start, end) {
+    const raw = String(text || '');
+    const re = /-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/g;
+    let m;
+    while ((m = re.exec(raw))) {
+      if (start < m.index + m[0].length && end > m.index) return true;
+    }
+    return false;
+  }
+  function findActivePhones(text) {
+    const raw = String(text || '');
+    const urlRanges = findActiveLinks(raw);
+    const re = /(?:\+?1[\s.\-]?)?(?:\(?\d{3}\)?[\s.\-]?)\d{3}[\s.\-]?\d{4}/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(raw))) {
+      const label = m[0];
+      const start = m.index;
+      const end = start + label.length;
+      if (start > 0 && /\d/.test(raw.charAt(start - 1))) continue;
+      if (end < raw.length && /\d/.test(raw.charAt(end))) continue;
+      if (start > 0 && /[/?=&#]/.test(raw.charAt(start - 1))) continue;
+      if (/\$\s*$/.test(raw.slice(0, start))) continue;
+      if (/:/.test(label) || looksLikeDateToken(label)) continue;
+      if (!phoneDigitsOk(label)) continue;
+      if (urlRanges.some(u => start < u.end && end > u.start)) continue;
+      if (overlapsCoordinate(raw, start, end)) continue;
+      if (M && M.looksLikeStreetAddress && M.looksLikeStreetAddress(raw) && phoneDigitCount(label) === label.length && raw.trim() !== label.trim()) continue;
+      const href = safeTelHref(label);
+      if (!href) continue;
+      out.push({ start: start, end: end, label: label, href: href });
+    }
+    return out;
+  }
+  function telLinkHtml(label, href) {
+    const text = String(label || '');
+    const safe = /^tel:\d{10}$/.test(String(href || '')) ? String(href) : safeTelHref(href);
+    if (!text || !safe) return esc(text);
+    return `<a class="dsp-tel" href="${esc(safe)}">${esc(text)}</a>`;
+  }
   function feedLineHtml(line, ctx) {
     const raw = String(line || '');
     const ranges = [];
@@ -863,6 +919,15 @@
         start: link.start,
         end: link.end,
         html: urlLinkHtml(link.label, link.href),
+      });
+    });
+    findActivePhones(raw).forEach(link => {
+      const overlap = ranges.some(r => link.start < r.end && link.end > r.start);
+      if (overlap) return;
+      ranges.push({
+        start: link.start,
+        end: link.end,
+        html: telLinkHtml(link.label, link.href),
       });
     });
     if (!isPlainFeedLine(raw, ctx.linkName || (ctx.customer && ctx.customer.name) || '')) {
@@ -930,7 +995,7 @@
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
-    postTextHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, urlLinkHtml, safeActiveHref, stripUrlTail,
+    postTextHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

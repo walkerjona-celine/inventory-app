@@ -92,8 +92,27 @@ await page.evaluate(() => {
   if (chip) chip.click();
 });
 const insertedCustomer = await page.$eval('#dsp-text', el => el.value);
-if (!/^Pat\n18 River\n?$/.test(insertedCustomer)) fail('customer insert', insertedCustomer);
-else ok('tapping a Line 1 customer suggestion inserts the name and address');
+if (insertedCustomer !== 'Pat\n18 River\n306-555-0188\n') fail('customer insert', insertedCustomer);
+else ok('tapping a Line 1 customer suggestion inserts the name, address, and phone');
+
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-first');
+await page.type('#sheet-first', 'Riley');
+await page.type('#sheet-address', '9 North');
+await page.click('#sheet-save');
+await page.waitForFunction(() => [...document.querySelectorAll('.dsp-cust h2')].some(el => el.textContent === 'Riley'));
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-text');
+await setComposer(page, 'Ri');
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => /Riley/.test(el.textContent) && /9 North/.test(el.textContent));
+  if (chip) chip.click();
+});
+const insertedNoPhone = await page.$eval('#dsp-text', el => el.value);
+if (insertedNoPhone !== 'Riley\n9 North\n') fail('customer insert without phone', insertedNoPhone);
+else ok('customer autofill skips line 3 when the card has no phone');
 
 await setComposer(page, 'Pat\n18 River\nPa');
 const line2Customer = await suggestState(page);
