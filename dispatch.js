@@ -377,6 +377,9 @@ const DspUI = {
       frozenIds: null,
       editingId: null,
       parkingId: null,
+      editPark: '',
+      editParkOrig: '',
+      editParkOpen: false,
       composeFirst: false,
       composePark: '',
       composeNote: false,
@@ -407,6 +410,7 @@ const DspUI = {
       tab: 'feed',
       custQuery: '',
       meetQuery: '',
+      meetPlace: { query: '', results: [], status: '', seq: 0, timer: null, target: '' },
       sheet: null,
       importPreview: [],
       importing: false,
@@ -850,6 +854,101 @@ const DspUI = {
       if (iso === L.addDays(today, 1)) return 'Tomorrow';
       return L.dayLabel(iso, today);
     }
+    function postParkIso(post) {
+      const today = todayIso();
+      if (post && post.status === 'scheduled' && post.scheduled_for && post.scheduled_for > today) return post.scheduled_for;
+      return '';
+    }
+    function resetEditPark() {
+      state.editPark = '';
+      state.editParkOrig = '';
+      state.editParkOpen = false;
+    }
+    function editParkNowLabel() {
+      return state.editPark ? ('Future Post · ' + parkChipLabel(state.editPark)) : 'Today\'s queue';
+    }
+    function editParkChipHtml(post) {
+      if (L.isDoneStatus(post.status)) return '';
+      const iso = state.editPark || '';
+      const label = iso ? parkChipLabel(iso) : 'Schedule';
+      return `<button type="button" class="chip${iso ? ' on' : ''}" data-act="edit-park" aria-expanded="${state.editParkOpen ? 'true' : 'false'}" aria-label="${iso ? 'Scheduled for ' + dspEsc(label) : 'Schedule'}">${dspEsc(label)}</button>`;
+    }
+    function editParkBoxHtml(post) {
+      if (L.isDoneStatus(post.status)) return '';
+      const today = todayIso();
+      const iso = state.editPark || '';
+      const tomorrow = L.addDays(today, 1);
+      return `<div class="dsp-edit-park">
+             <p class="dsp-edit-park-now" id="dsp-edit-park-now">${dspEsc(editParkNowLabel())}</p>
+             <div class="dsp-edit-parkbox" id="dsp-edit-parkbox"${state.editParkOpen ? '' : ' hidden'}>
+               <button type="button" class="chip${iso === tomorrow ? ' on' : ''}" data-act="edit-park-day" data-iso="${tomorrow}">Tomorrow</button>
+               <input type="date" class="dsp-edit-park-date" min="${tomorrow}" value="${dspEsc(iso)}" aria-label="Future Post date">
+               <button type="button" class="chip${iso ? '' : ' on'}" data-act="edit-unpark">Today</button>
+             </div>
+           </div>`;
+    }
+    function paintEditPark() {
+      const chip = editQuery('[data-act="edit-park"]');
+      const box = editQuery('#dsp-edit-parkbox');
+      const now = editQuery('#dsp-edit-park-now');
+      const date = editQuery('.dsp-edit-park-date');
+      const iso = state.editPark || '';
+      const tomorrow = L.addDays(todayIso(), 1);
+      if (chip) {
+        const label = iso ? parkChipLabel(iso) : 'Schedule';
+        chip.textContent = label;
+        chip.classList.toggle('on', !!iso);
+        chip.setAttribute('aria-expanded', state.editParkOpen ? 'true' : 'false');
+        chip.setAttribute('aria-label', iso ? 'Scheduled for ' + label : 'Schedule');
+      }
+      if (now) now.textContent = editParkNowLabel();
+      if (box) box.hidden = !state.editParkOpen;
+      if (date && date.value !== iso) date.value = iso;
+      const tomorrowBtn = editQuery('[data-act="edit-park-day"]');
+      if (tomorrowBtn) tomorrowBtn.classList.toggle('on', iso === tomorrow);
+      const todayBtn = editQuery('[data-act="edit-unpark"]');
+      if (todayBtn) todayBtn.classList.toggle('on', !iso);
+    }
+    function setEditPark(iso) {
+      const today = todayIso();
+      state.editPark = iso && iso > today ? iso : '';
+      paintEditPark();
+    }
+    function bindEditParkDate() {
+      const date = editQuery('.dsp-edit-park-date');
+      if (!date || date._bound) return;
+      date._bound = true;
+      const startValue = date.value || '';
+      date.addEventListener('focus', () => {
+        pause();
+        state.datePickerOpen = true;
+        state.dateFocusAt = Date.now();
+        state.dateGuardUntil = Date.now() + 800;
+      });
+      date.addEventListener('blur', () => {
+        state.datePickerOpen = false;
+        state.dateGuardUntil = Date.now() + 400;
+      });
+      date.addEventListener('change', () => {
+        const value = date.value || '';
+        if (value && !validParkDate(value)) return;
+        if (Date.now() < (state.dateGuardUntil || 0) && value === startValue) return;
+        if (state.dateFocusAt && Date.now() - state.dateFocusAt < 350) return;
+        setEditPark(value);
+      });
+    }
+    function captureEditDraft() {
+      if (!state.editingId) return null;
+      const ta = editQuery('textarea.dsp-edit');
+      const time = editQuery('.dsp-edit-time');
+      if (!ta && !time) return null;
+      return {
+        text: ta ? ta.value : null,
+        start: ta ? ta.selectionStart : 0,
+        end: ta ? ta.selectionEnd : 0,
+        time: time ? time.value : null,
+      };
+    }
     function paintParkChip() {
       const chip = root.querySelector('#dsp-park-chip');
       if (chip) {
@@ -1015,6 +1114,7 @@ const DspUI = {
              <h2>Edit post</h2>
              <button type="button" class="dsp-sheet-close" id="dsp-edit-close" data-act="cancel" aria-label="Close">×</button>
            </div>
+           <div class="dsp-edit-body">
            <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
            <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
            ${photosHtml(post, true)}
@@ -1022,9 +1122,12 @@ const DspUI = {
            <div class="dsp-edit-tools">
              <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
              <button type="button" class="chip" data-act="edit-photo">Photo</button>
+             ${editParkChipHtml(post)}
              <label class="dsp-time-field dsp-edit-time-field"><span class="dsp-edit-time-label">Set time</span>
                <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
              </label>
+           </div>
+           ${editParkBoxHtml(post)}
            </div>
            <div class="dsp-actions dsp-actions-slim">
              <button type="button" class="go-save" data-act="save">Save</button>
@@ -1327,6 +1430,7 @@ const DspUI = {
       else if (state.tab === 'meets') panel.innerHTML = DspDir.meetsHtml(state);
       else if (state.tab === 'import') panel.innerHTML = DspDir.importHtml(state);
       bindPanel();
+      if (state.tab === 'meets') restoreMeetPlaceBox('tab');
     }
     function mapPinKey() {
       return DspMap.openStops(state.posts, state.customers, state.meets, { future: !!state.mapFuture })
@@ -1781,6 +1885,7 @@ const DspUI = {
       }
       if (backdrop && backdrop.parentNode !== wrap) wrap.appendChild(backdrop);
       if (card.parentNode !== wrap) wrap.appendChild(card);
+      bindEditParkDate();
       placeEditWindow();
     }
     function syncModalChrome() {
@@ -1819,6 +1924,7 @@ const DspUI = {
       state.editPhotos = [];
       state.editMedia = [];
       state.editRemoved = [];
+      resetEditPark();
       state.paused = false;
       state.frozenIds = null;
       renderFeed({ force: true });
@@ -1926,10 +2032,13 @@ const DspUI = {
       mountSheet(DspDir.customerSheetHtml(state.sheet.draft, state.meets));
       bindSheet();
     }
-    function openMeetSheet(draft) {
+    function openMeetSheet(draft, opts) {
+      const fromPick = !!(opts && opts.fromPick);
+      const meetPick = fromPick ? state.meetPick : null;
       closeSheet();
       pause();
-      state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft) };
+      state.sheet = { kind: 'meet', draft: DspContacts.coerceMeet(draft), fromPick: fromPick, meetPick: meetPick };
+      if (fromPick && meetPick) state.meetPick = meetPick;
       mountSheet(DspDir.meetSheetHtml(state.sheet.draft));
       bindSheet();
     }
@@ -2016,8 +2125,18 @@ const DspUI = {
           } else if (state.sheet && state.sheet.kind === 'meet') {
             const rec = readMeetSheet();
             if (!String(rec.name || '').trim()) { dspToast('Type a meet spot name.'); return; }
+            const fromPick = !!state.sheet.fromPick;
+            if (fromPick && state.sheet.meetPick) state.meetPick = state.sheet.meetPick;
             await persistMeet(rec);
             dspToast('Meet spot saved');
+            closeSheet();
+            if (fromPick) {
+              insertMeetSpot(DspContacts.meetSpotInsertText(rec));
+              return;
+            }
+            paintTabs();
+            if (state.tab === 'feed') renderFeed({ force: true });
+            return;
           }
           closeSheet();
           paintTabs();
@@ -2234,6 +2353,117 @@ const DspUI = {
       list.innerHTML = DspDir.placeResultsHtml(results);
       list._results = results;
       bindSuggestList(list, input, lookup);
+    }
+    function meetPlaceDraft(hit, typed) {
+      const name = String((hit && hit.name) || typed || '').trim();
+      const draft = DspContacts.blankMeet(name);
+      draft.address = String((hit && (hit.address || hit.streetLine)) || '').trim();
+      if (hit && hit.lat != null && hit.lng != null) {
+        draft.lat = Number(hit.lat);
+        draft.lng = Number(hit.lng);
+        draft.pin_exact = true;
+      }
+      return draft;
+    }
+    function meetPlaceBox(target) {
+      return document.getElementById(target === 'pick' ? 'dsp-meet-pick-map' : 'dsp-meet-map');
+    }
+    function meetPlaceQuery(target) {
+      if (target === 'pick') return String(state.meetPickQuery || '').trim();
+      return String(state.meetQuery || '').trim();
+    }
+    function renderMeetPlaceBox(target) {
+      const box = meetPlaceBox(target);
+      if (!box) return;
+      const query = meetPlaceQuery(target);
+      const place = state.meetPlace || {};
+      if (query.length < 3 || place.target !== target || place.query !== query) {
+        box.hidden = true;
+        return;
+      }
+      const status = box.querySelector('.dsp-meet-map-status');
+      const list = box.querySelector('.dsp-meet-map-list');
+      const results = place.results || [];
+      box.hidden = false;
+      if (!results.length) {
+        if (list) list.innerHTML = '';
+        if (status) {
+          status.hidden = false;
+          status.textContent = place.status === 'searching' ? 'Searching…' : (DspMap.placeSearchStatus(place.status) || '');
+        }
+        return;
+      }
+      if (status) { status.hidden = true; status.textContent = ''; }
+      if (!list) return;
+      list.innerHTML = DspDir.meetPlaceResultsHtml(results);
+      list._results = results;
+      bindMeetPlaceHits(list, target);
+    }
+    function restoreMeetPlaceBox(target) {
+      const query = meetPlaceQuery(target);
+      if (query.length < 3) {
+        const box = meetPlaceBox(target);
+        if (box) box.hidden = true;
+        return;
+      }
+      if (state.meetPlace && state.meetPlace.target === target && state.meetPlace.query === query) {
+        renderMeetPlaceBox(target);
+        return;
+      }
+      scheduleMeetPlaceSearch(target);
+    }
+    function bindMeetPlaceHits(list, target) {
+      if (!list || list._meetPlaceBound) return;
+      list._meetPlaceBound = true;
+      list.addEventListener('click', e => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-meet-place-hit]') : null;
+        if (!btn || !list.contains(btn)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const results = list._results || [];
+        const hit = results[Number(btn.dataset.meetPlaceHit)];
+        if (!hit) return;
+        const typed = meetPlaceQuery(target);
+        openMeetSheet(meetPlaceDraft(hit, typed), target === 'pick' ? { fromPick: true } : null);
+      });
+    }
+    function scheduleMeetPlaceSearch(target) {
+      const query = meetPlaceQuery(target);
+      const place = state.meetPlace || (state.meetPlace = { query: '', results: [], status: '', seq: 0, timer: null, target: '' });
+      clearTimeout(place.timer);
+      place.seq = (place.seq || 0) + 1;
+      const seq = place.seq;
+      place.target = target;
+      if (query.length < 3) {
+        place.query = query;
+        place.results = [];
+        place.status = '';
+        renderMeetPlaceBox(target);
+        return;
+      }
+      if (place.query === query && place.target === target && (place.results || []).length) {
+        renderMeetPlaceBox(target);
+        return;
+      }
+      place.query = query;
+      place.results = [];
+      place.status = 'searching';
+      renderMeetPlaceBox(target);
+      place.timer = setTimeout(() => { runMeetPlaceSearch(target, query, seq); }, 300);
+    }
+    async function runMeetPlaceSearch(target, query, seq) {
+      if (!window.DspMap || !DspMap.searchPlaces) return;
+      let found;
+      try { found = await DspMap.searchPlaces(query); }
+      catch (e) { found = { results: [], status: 'offline' }; }
+      const place = state.meetPlace || {};
+      if (seq !== place.seq) return;
+      if (meetPlaceQuery(target) !== query) return;
+      place.query = query;
+      place.target = target;
+      place.results = (found && found.results) || [];
+      place.status = (found && found.status) || (place.results.length ? 'ok' : 'none');
+      renderMeetPlaceBox(target);
     }
     function applyAddressHit(input, lookup, hit) {
       if (!input || !hit) return;
@@ -2457,9 +2687,19 @@ const DspUI = {
           const next = fresh.querySelector('#dsp-meet-pick-list');
           if (next) list.innerHTML = next.innerHTML;
           bindPickMeetRows();
+          scheduleMeetPlaceSearch('pick');
         });
         search.focus();
       }
+      restoreMeetPlaceBox('pick');
+      scheduleMeetPlaceSearch('pick');
+      const addBtn = document.getElementById('dsp-meet-pick-add');
+      if (addBtn) addBtn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const typed = String((document.getElementById('dsp-meet-pick-q') || {}).value || '').trim();
+        openMeetSheet(DspContacts.blankMeet(typed), { fromPick: true });
+      };
       bindPickMeetRows();
     }
     function bindPickMeetRows() {
@@ -2502,7 +2742,13 @@ const DspUI = {
       }
       const meetQ = panel.querySelector('#dsp-meet-q');
       if (meetQ) {
-        meetQ.addEventListener('input', () => { state.meetQuery = meetQ.value; paintPanel(); const again = root.querySelector('#dsp-meet-q'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } });
+        meetQ.addEventListener('input', () => {
+          state.meetQuery = meetQ.value;
+          paintPanel();
+          const again = root.querySelector('#dsp-meet-q');
+          if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+          scheduleMeetPlaceSearch('tab');
+        });
       }
       const addC = panel.querySelector('#dsp-cust-add');
       if (addC) addC.onclick = () => openCustomerSheet(DspContacts.blankCustomer(''));
@@ -2699,6 +2945,7 @@ const DspUI = {
         ['circle', 'No Answer', 'dsp-circle', ''],
         ['active', 'Active', 'dsp-active', '<p class="muted dsp-empty">Nothing active right now.</p>'],
       ];
+      const editDraft = captureEditDraft();
       unmountEditPortal();
       const editBackdrop = state.editingId ? '<div class="dsp-edit-backdrop" id="dsp-edit-backdrop"></div>' : '';
       feed.innerHTML = editBackdrop + sections.map(([band, title, id, empty]) => {
@@ -2712,8 +2959,15 @@ const DspUI = {
         const ta = feed.querySelector('textarea.dsp-edit');
         const post = state.posts.find(p => p.id === state.editingId);
         if (ta && post) {
-          ta.value = post.text;
-          placeEditCaretAtEnd(ta);
+          if (editDraft && editDraft.text != null) {
+            ta.value = editDraft.text;
+            try { ta.setSelectionRange(editDraft.start, editDraft.end); } catch (e) { /* keep the restored text */ }
+          } else {
+            ta.value = post.text;
+            placeEditCaretAtEnd(ta);
+          }
+          const timeInput = feed.querySelector('.dsp-edit-time');
+          if (timeInput && editDraft && editDraft.time) timeInput.value = editDraft.time;
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
@@ -2789,6 +3043,9 @@ const DspUI = {
         state.editPhotos = window.DspMedia ? DspMedia.coercePhotos(post.photos) : [];
         state.editMedia = [];
         state.editRemoved = [];
+        state.editPark = postParkIso(post);
+        state.editParkOrig = state.editPark;
+        state.editParkOpen = false;
         renderFeed({ force: true, keepFrozen: true, focusEdit: true });
         return;
       }
@@ -2807,6 +3064,19 @@ const DspUI = {
       }
       if (act === 'edit-meet') {
         openPickMeetSheet('edit');
+        return;
+      }
+      if (act === 'edit-park') {
+        state.editParkOpen = !state.editParkOpen;
+        paintEditPark();
+        return;
+      }
+      if (act === 'edit-park-day') {
+        setEditPark(extra);
+        return;
+      }
+      if (act === 'edit-unpark') {
+        setEditPark('');
         return;
       }
       if (act === 'insert-above' || act === 'insert-below') {
@@ -2844,12 +3114,16 @@ const DspUI = {
         }
         next = L.applyText(next, todayIso());
         if (L.isNote(post)) { next.is_note = true; next.kind = 'note'; next = L.applyText(next, todayIso()); }
+        if (String(state.editPark || '') !== String(state.editParkOrig || '')) {
+          next = L.parkPost(next, state.editPark || '', todayIso(), now);
+        }
         const pendingMedia = (state.editMedia || []).filter(rec => next.photos.some(p => p.id === rec.id));
         const removedKeep = window.DspMedia ? DspMedia.removedPhotoIds(post.photos, next.photos) : [];
         state.editingId = null;
         state.editPhotos = [];
         state.editMedia = [];
         state.editRemoved = [];
+        resetEditPark();
         state.paused = false;
         state.frozenIds = null;
         await savePendingMedia(pendingMedia);
@@ -2865,6 +3139,7 @@ const DspUI = {
         state.posts = state.posts.filter(p => p.id !== id);
         if (state.held) state.held = state.held.filter(p => p.id !== id);
         state.editingId = null;
+        resetEditPark();
         state.paused = false;
         state.frozenIds = null;
         renderFeed({ force: true });
@@ -2896,7 +3171,7 @@ const DspUI = {
       catch (e) { dspToast('Select the text and copy it.'); }
     }
     feed.addEventListener('click', e => {
-      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link');
+      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link, a.dsp-tel');
       if (urlLink && feed.contains(urlLink)) {
         e.stopPropagation();
         return;

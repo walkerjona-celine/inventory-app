@@ -92,6 +92,35 @@ const sheetAfterLink = await page.evaluate(() => !!document.getElementById('dsp-
 if (!sheetAfterLink) ok('tapping a post link does not open the action sheet');
 else fail('tapping a post link does not open the action sheet');
 
+await page.$eval('#dsp-text', el => {
+  el.value = 'Pat\n18 River\n306-555-0123\n2 co';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#dsp-post');
+await delay(120);
+const phoneLink = await page.evaluate(() => {
+  const card = [...document.querySelectorAll('#dsp-feed article')].find(el => /306-555-0123/.test(el.textContent || ''));
+  const a = card && card.querySelector('a.dsp-tel');
+  return {
+    found: !!card,
+    href: a && a.getAttribute('href'),
+    text: a && a.textContent,
+    sheet: !!document.getElementById('dsp-sheet'),
+  };
+});
+if (phoneLink.found && phoneLink.href === 'tel:3065550123' && phoneLink.text === '306-555-0123') ok('post card renders a tappable phone link');
+else fail('post card renders a tappable phone link', JSON.stringify(phoneLink));
+
+await page.evaluate(() => {
+  const a = [...document.querySelectorAll('#dsp-feed a.dsp-tel')].find(el => el.getAttribute('href') === 'tel:3065550123');
+  a.addEventListener('click', e => e.preventDefault(), { once: true });
+  a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+});
+await delay(80);
+const sheetAfterPhone = await page.evaluate(() => !!document.getElementById('dsp-sheet'));
+if (!sheetAfterPhone) ok('tapping a post phone link does not open the action sheet');
+else fail('tapping a post phone link does not open the action sheet');
+
 await attachSamplePhoto('#dsp-photo-file');
 const composeThumbs = await page.evaluate(() => document.querySelectorAll('#dsp-compose-photos .dsp-photo-thumb').length);
 if (composeThumbs === 1) ok('composer shows a photo thumbnail');

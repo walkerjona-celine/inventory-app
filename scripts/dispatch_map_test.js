@@ -87,6 +87,15 @@ eq('meet spot after a $ price still wins the pin', cheeseAfterPrice.lat, 52.1298
 const explicitStop = M.resolveStop({ id: 'explicit', text: 'Sam Lee\n99 Other Street', status: 'open' }, cheeseCust, cheeseMeets);
 eq('explicit post address wins', explicitStop.address, '99 Other Street');
 ok('explicit different address does not keep the home pin', explicitStop.lat !== 52.13);
+const phoneLineStop = M.resolveStop({ id: 'phone-line', text: 'Sam Lee\n44 Pine\n306-555-0144\n2 CF\n$40', status: 'open' }, cheeseCust, cheeseMeets);
+eq('phone on line 3 keeps the saved street address', phoneLineStop.address, '44 Pine');
+eq('phone on line 3 keeps the saved home pin', phoneLineStop.lat, 52.13);
+eq('phone on line 3 is resolved for Call', String(phoneLineStop.phone || '').replace(/\D/g, '').slice(-10), '3065550144');
+const pastedPhoneStop = M.resolveStop({ id: 'pasted-phone', text: 'Riley\n306-555-0155\n2 CF', status: 'open' }, [], []);
+eq('phone-only line 2 is not treated as a street address', pastedPhoneStop.address, '');
+eq('phone-only post still yields the pasted number', String(pastedPhoneStop.phone || '').replace(/\D/g, '').slice(-10), '3065550155');
+const line3PhoneStop = M.resolveStop({ id: 'line3-phone', text: 'Riley\n9 North\n306-555-0144\n2 CF', status: 'open' }, [], []);
+eq('phone on line 3 is resolved when the card has no saved phone', String(line3PhoneStop.phone || '').replace(/\D/g, '').slice(-10), '3065550144');
 ok('note posts stay off the map', !M.openStops([{ id: 'n1', text: 'sample memo', status: 'open', kind: 'note', is_note: true }], cheeseCust, cheeseMeets).length);
 
 ok('photon search url is hard-locked to Saskatchewan around Saskatoon', /photon\.komoot\.io/.test(M.photonSearchUrl('Buffet World')) && /lat=52\.1332/.test(M.photonSearchUrl('Buffet World')) && /lon=-106\.67/.test(M.photonSearchUrl('Buffet World')) && /bbox=-110\.01,48\.99,-101\.36,60\.01/.test(M.photonSearchUrl('Buffet World')) && /limit=10/.test(M.photonSearchUrl('Buffet World')));
