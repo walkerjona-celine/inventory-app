@@ -371,5 +371,28 @@ const untouched = L.setStatus({
 }, 'close', '2026-12-21T18:00:00.000Z', 'Paid');
 eq('completion without a set time uses now', untouched.completed_at, '2026-12-21T18:00:00.000Z');
 
+// Edit post save uses the same parkPost rules as the Future Post sheet.
+const openStop = { id: 'edit-park', text: 'Customer A\n$20', status: 'open', created_at: '2026-12-21T18:00:00.000Z' };
+const parkedFromEdit = L.parkPost(L.applyText(openStop, TODAY), '2026-12-22', TODAY, '2026-12-21T18:05:00.000Z');
+eq('edit park to tomorrow sets scheduled', parkedFromEdit.status, 'scheduled');
+eq('edit park to tomorrow keeps the date', parkedFromEdit.scheduled_for, '2026-12-22');
+ok('edit park to tomorrow is manual', parkedFromEdit.schedule_manual === true);
+const laterDay = L.parkPost(parkedFromEdit, '2026-12-24', TODAY, '2026-12-21T18:06:00.000Z');
+eq('edit reschedule keeps scheduled', laterDay.status, 'scheduled');
+eq('edit reschedule moves the date', laterDay.scheduled_for, '2026-12-24');
+const keptManual = L.applyText(Object.assign({}, laterDay, { text: 'Customer A\n$24' }), TODAY);
+eq('saving text keeps a manual future date', keptManual.status, 'scheduled');
+eq('saving text keeps the chosen date', keptManual.scheduled_for, '2026-12-24');
+const backToday = L.parkPost(L.applyText(Object.assign({}, laterDay, { text: 'Customer A tomorrow' }), TODAY), '', TODAY, '2026-12-21T18:07:00.000Z');
+eq('moving back to today opens the post', backToday.status, 'open');
+eq('moving back to today clears the date', backToday.scheduled_for, '');
+ok('moving back to today clears the manual flag', backToday.schedule_manual === false);
+const todayWins = L.parkPost(L.applyText({ text: 'Customer A tomorrow', status: 'scheduled', scheduled_for: '2026-12-22' }, TODAY), '', TODAY, '2026-12-21T18:08:00.000Z');
+eq('explicit Today after save stays open', todayWins.status, 'open');
+const sameSheetPark = L.parkPost(openStop, '2026-12-22', TODAY, '2026-12-21T18:09:00.000Z');
+eq('sheet park and edit park share status', sameSheetPark.status, parkedFromEdit.status);
+eq('sheet park and edit park share the date', sameSheetPark.scheduled_for, parkedFromEdit.scheduled_for);
+ok('sheet park and edit park share the manual flag', sameSheetPark.schedule_manual === parkedFromEdit.schedule_manual);
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
