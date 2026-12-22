@@ -565,8 +565,8 @@ await page.evaluate(() => {
 });
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 const patPick = await page.$eval('#dsp-text', el => el.value);
-if (patPick !== 'Pat\n18 River\n') fail('single address pick insert', JSON.stringify(patPick));
-else ok('Pick Customer inserts name and address for a single-address customer');
+if (patPick !== 'Pat\n18 River\n306-555-0188\n') fail('single address pick insert', JSON.stringify(patPick));
+else ok('Pick Customer inserts name, address, and phone for a single-address customer');
 await page.$eval('#dsp-text', el => { el.value = 'Pat\n18 River\n2 boxes'; el.dispatchEvent(new Event('input', { bubbles: true })); });
 await page.click('#dsp-post');
 await delay(80);

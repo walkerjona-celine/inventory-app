@@ -160,6 +160,10 @@ eq('cash parsed', money.cash, 200);
 eq('expense parsed', money.expense, 20);
 eq('etransfer parsed', money.etransfer, 50);
 eq('unlabeled amount ignored', L.parseMoney('Delivered Sam $200').cash, 0);
+eq('phone on line 3 does not become cash', L.parseMoney('Maya\n10 River\n306-555-0144\n2 CF\n$40').cash, 0);
+eq('labeled cash still parses with a phone on line 3', L.parseMoney('Maya\n10 River\n306-555-0144\n2 CF\n$40 cash').cash, 40);
+eq('phone on line 3 is not a schedule date', L.parseSchedule('Maya\n10 River\n306-555-0144\n2 boxes', TODAY), null);
+ok('phone on line 3 does not look completed', !L.looksCompleted('Maya\n10 River\n306-555-0144\n2 boxes'));
 const pocketPosts = [
   { text: 'Delivered $200 cash', status: 'done', created_at: '2026-12-21T18:00:00Z' },
   { text: 'gas $20', status: 'open', created_at: '2026-12-21T18:10:00Z' },

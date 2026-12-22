@@ -257,12 +257,19 @@ const oneAddr = C.coerceCustomer({ id: 'c-one', name: 'Maya', addresses: ['10 Ri
 eq('single address insert is name plus address', C.defaultCustomerInsert(oneAddr, seedMeets), 'Maya\n10 River\n');
 const noAddr = C.coerceCustomer({ id: 'c-none', name: 'Riley' });
 eq('no address insert is name only', C.defaultCustomerInsert(noAddr, seedMeets), 'Riley\n');
+const withPhone = C.coerceCustomer({ id: 'c-phone', name: 'Maya', phones: [{ number: '306-555-0144', type: 'Mobile' }], addresses: ['10 River'] });
+eq('single address insert puts the phone on line 3', C.defaultCustomerInsert(withPhone, seedMeets), 'Maya\n10 River\n306-555-0144\n');
+const phoneNoAddr = C.coerceCustomer({ id: 'c-phone-only', name: 'Riley', phones: ['306-555-0155'] });
+eq('no address insert puts the phone on line 2', C.defaultCustomerInsert(phoneNoAddr, seedMeets), 'Riley\n306-555-0155\n');
+eq('primary phone is the first saved number', C.customerPrimaryPhone(C.coerceCustomer({ name: 'Maya', phones: ['306-555-0144', '306-555-0166'] })), '306-555-0144');
 ok('multi location needs a choice', C.customerNeedsChoice(multi, seedMeets));
 const choices = C.customerInsertChoices(multi, seedMeets).map(c => c.label);
 ok('choice pills include Home Work Meet and Name only', choices.indexOf('Home') >= 0 && choices.indexOf('Work') >= 0 && choices.some(l => /Meet: Cheesetoast Restaurant/.test(l)) && choices.indexOf('Name only') >= 0);
 const multiSug = C.suggestComposer('Pat', [multi], seedMeets, 3);
-ok('autocomplete offers Home for a multi-location customer', multiSug.some(s => /Pat Ng · Home/.test(s.label) && s.insert === 'Pat Ng\n18 River\n'));
+ok('autocomplete offers Home for a multi-location customer', multiSug.some(s => /Pat Ng · Home/.test(s.label) && s.insert === 'Pat Ng\n18 River\n3065557777\n'));
 ok('autocomplete offers Meet Cheesetoast', multiSug.some(s => /Meet: Cheesetoast Restaurant/.test(s.label)));
+ok('name only choice still adds the phone on line 2', C.customerInsertChoices(multi, seedMeets).some(c => c.label === 'Name only' && c.insert === 'Pat Ng\n3065557777\n'));
+ok('work choice keeps address then phone', C.customerInsertChoices(multi, seedMeets).some(c => c.label === 'Work' && c.insert === 'Pat Ng\n90 Broad\n3065557777\n'));
 
 // Line-aware composer: customers on line 1, product codes after that, silence after a price.
 const samCard = C.coerceCustomer({ id: 'c9', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: ['44 Pine'] });
@@ -334,6 +341,9 @@ ok('parser still matches a Meet Spot after the product line', C.matchMeet('Sam L
 ok('parser still matches a Meet Spot after a $ price line', C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet && C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet.name === 'Saskatoon Inn');
 eq('product lines are not treated as a post address', C.explicitAddressInPost('Sam Lee\n2 CF\nCheese Toast\n$40'), '');
 eq('a street address is still read from the post', C.explicitAddressInPost('Sam Lee\n44 Pine\n2 CF\n$40'), '44 Pine');
+eq('a phone on line 3 is not read as the post address', C.explicitAddressInPost('Sam Lee\n44 Pine\n306-555-0144\n2 CF\n$40'), '44 Pine');
+eq('a phone on line 2 with no street is not a post address', C.explicitAddressInPost('Riley\n306-555-0155\n2 CF\n$40'), '');
+ok('a phone line on line 3 still leaves product suggestions open', C.suggestComposer('Sam Lee\n44 Pine\n306-555-0144\n2 c', [samCard], seedMeets, 'Sam Lee\n44 Pine\n306-555-0144\n2 c'.length).some(s => s.abbrev === 'CF'));
 
 ok('fallback catalog includes repo product codes', C.productCatalog([]).some(p => p.abbrev === 'CF') && C.productCatalog([]).some(p => p.abbrev === 'NL'));
 ok('live catalog prefers the app product list', C.productCatalog([{ code: 'CF', display_name: 'CF', active: true }]).length === 1);

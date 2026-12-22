@@ -845,10 +845,22 @@
     const addrs = savedAddresses(card);
     return addrs.length >= 2 || !!usualMeetFor(card, meets);
   }
+  function customerPrimaryPhone(card) {
+    const phones = coerceCustomer(card).phones || [];
+    for (let i = 0; i < phones.length; i++) {
+      const num = phoneNumber(phones[i]);
+      if (phoneKey(num)) return num;
+    }
+    return '';
+  }
   function customerInsertText(card, place) {
-    const name = coerceCustomer(card).name || '';
-    if (place) return name + '\n' + place + '\n';
-    return name + '\n';
+    const c = coerceCustomer(card);
+    const name = c.name || '';
+    const phone = customerPrimaryPhone(c);
+    const lines = [name];
+    if (place) lines.push(place);
+    if (phone) lines.push(phone);
+    return lines.join('\n') + '\n';
   }
   function customerInsertChoices(card, meets) {
     const c = coerceCustomer(card);
@@ -917,6 +929,7 @@
       if (/^\$/.test(line)) continue;
       if (/^\d+(?:\.\d+)?\s*(?:boxes?|cartons?|pcs?|co)?$/i.test(line)) continue;
       if (looksLikeQtyProductLine(line)) continue;
+      if (looksLikePhoneLine(line)) continue;
       if (/^-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+$/.test(line)) continue;
       if (/\d/.test(line) && /[A-Za-z]/.test(line)) return line;
       if (/,/.test(line) && line.length >= 8) return line;
@@ -1657,7 +1670,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,
