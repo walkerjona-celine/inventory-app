@@ -152,8 +152,7 @@ await sheetAct('edit');
 await page.waitForSelector('.dsp-edit-time');
 await page.$eval('.dsp-edit-time', (el, value) => { el.value = value; }, seeded.today + 'T10:15');
 await page.evaluate(() => {
-  const card = [...document.querySelectorAll('#dsp-feed article')].find(node => node.querySelector('.dsp-edit-time'));
-  card.querySelector('button[data-act="save"]').click();
+  document.querySelector('#dsp-edit-dialog button[data-act="save"]').click();
 });
 await delay(80);
 
@@ -270,8 +269,7 @@ await sheetAct('edit');
 await page.waitForSelector('textarea.dsp-edit');
 await page.$eval('textarea.dsp-edit', el => { el.value = 'Store C old\n$11\nchecked'; });
 await page.evaluate(() => {
-  const card = [...document.querySelectorAll('#dsp-feed article')].find(node => node.querySelector('textarea.dsp-edit'));
-  card.querySelector('button[data-act="save"]').click();
+  document.querySelector('#dsp-edit-dialog button[data-act="save"]').click();
 });
 await delay(80);
 const editedOld = await page.evaluate(() => {
