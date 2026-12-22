@@ -75,6 +75,17 @@ await page.evaluate(() => {
 await page.waitForSelector('#dsp-sheet [data-act="edit"]');
 await page.click('#dsp-sheet [data-act="edit"]');
 await page.waitForSelector('#dsp-edit-dialog textarea.dsp-edit');
+const openedCaret = await page.$eval('#dsp-edit-dialog textarea.dsp-edit', el => ({
+  start: el.selectionStart,
+  end: el.selectionEnd,
+  len: el.value.length,
+  scrollTop: el.scrollTop,
+  maxScroll: Math.max(0, el.scrollHeight - el.clientHeight),
+}));
+if (openedCaret.start !== openedCaret.len || openedCaret.end !== openedCaret.len) fail('Edit post opens with the cursor at the end', JSON.stringify(openedCaret));
+else ok('Edit post opens with the cursor at the end of the text');
+if (openedCaret.maxScroll > 8 && openedCaret.scrollTop < openedCaret.maxScroll - 8) fail('Edit post scrolls the textarea to the bottom', JSON.stringify(openedCaret));
+else ok('Edit post scrolls a long textarea to the bottom');
 await page.click('#dsp-edit-dialog textarea.dsp-edit');
 await delay(40);
 
@@ -161,9 +172,9 @@ if (probe.headerHit === 'header' || probe.tabsHit === '#dsp-tabs-wrap' || probe.
   fail('Dispatch header, tabs, and Wallet bar stay behind Edit post', JSON.stringify(probe));
 } else ok('Edit post covers the Dispatch header, tabs, and Wallet bar');
 
-if (!probe.titleVisible || probe.title !== 'Edit post' || !probe.closeVisible || !probe.taVisible || probe.firstLine !== 'Customer A' || probe.scrollTop !== 0) {
-  fail('Edit post title and first textarea line stay visible', JSON.stringify(probe));
-} else ok('Edit post title, close button, and the first textarea line stay visible');
+if (!probe.titleVisible || probe.title !== 'Edit post' || !probe.closeVisible || !probe.taVisible || probe.firstLine !== 'Customer A') {
+  fail('Edit post title and textarea stay visible', JSON.stringify(probe));
+} else ok('Edit post title, close button, and textarea stay visible');
 
 if (!probe.saveVisible || !probe.cancelVisible || probe.saveBox.y < 0 || probe.cancelBox.y < 0) {
   fail('Save and Cancel stay visible above the keyboard', JSON.stringify(probe));

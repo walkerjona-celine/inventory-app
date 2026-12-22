@@ -1643,7 +1643,7 @@
 
   function isPostKey(key) {
     const k = String(key || '');
-    return k.indexOf('dsp:') === 0 && k.indexOf('dsp:cust:') !== 0 && k.indexOf('dsp:meet:') !== 0 && k.indexOf('dsp:meet-seed:') !== 0;
+    return k.indexOf('dsp:') === 0 && k.indexOf('dsp:cust:') !== 0 && k.indexOf('dsp:meet:') !== 0 && k.indexOf('dsp:meet-seed:') !== 0 && k.indexOf('media:') !== 0;
   }
   function customerKey(id) { return 'dsp:cust:' + id; }
   function meetKey(id) { return 'dsp:meet:' + id; }

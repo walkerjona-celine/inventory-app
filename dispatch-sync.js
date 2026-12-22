@@ -168,6 +168,7 @@
     if (row.kind === 'post' || row.kind === 'post-del') return 'post:' + ((row.payload && row.payload.id) || row.idKey || '');
     if (row.kind === 'customer' || row.kind === 'customer-del') return 'customer:' + ((row.payload && row.payload.id) || row.idKey || '');
     if (row.kind === 'meet' || row.kind === 'meet-del') return 'meet:' + ((row.payload && row.payload.id) || row.idKey || '');
+    if (row.kind === 'media' || row.kind === 'media-del') return 'media:' + ((row.payload && row.payload.id) || row.idKey || '');
     return '';
   }
   function queueCount() { return readQueue().length; }

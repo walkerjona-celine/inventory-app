@@ -2,6 +2,7 @@
    Posts, customers, meet spots, and roles live in app_settings
    (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, access:role:<email>), the same
    store Accounts already uses, so this works on the current Supabase project with no new table.
+   Compressed Dispatch photos live under media:dsp:<id>, which dsp:% queries skip.
    Customer addresses are delivery addresses. Meet pins are saved spots.
    Nothing here writes a base location, a GPS trail, or a history of stops. */
 
@@ -233,6 +234,7 @@ function dspCoerce(p) {
   b.kind = p.kind === 'note' || p.is_note ? 'note' : (p.kind || '');
   b.is_note = !!(p.is_note || p.kind === 'note');
   b.time_manual = !!p.time_manual;
+  b.photos = window.DspMedia ? DspMedia.coercePhotos(p.photos) : [];
   return b;
 }
 function dspOnline() {
@@ -327,10 +329,39 @@ async function dspLoadNightEnds() {
   return days;
 }
 async function dspSave(post) {
-  await q(sb.from('app_settings').upsert({ key: 'dsp:' + post.id, value: JSON.stringify(post), updated_at: new Date().toISOString() }));
+  const rec = Object.assign({}, post, { photos: window.DspMedia ? DspMedia.coercePhotos(post && post.photos) : [] });
+  await q(sb.from('app_settings').upsert({ key: 'dsp:' + rec.id, value: JSON.stringify(rec), updated_at: new Date().toISOString() }));
 }
-async function dspDelete(id) {
+async function dspSaveMedia(rec) {
+  if (!window.DspMedia) return null;
+  const clean = DspMedia.coerceMediaRecord(rec, rec && rec.id);
+  if (!clean) return null;
+  await DspMedia.idbPut(clean);
+  await q(sb.from('app_settings').upsert({ key: DspMedia.mediaKey(clean.id), value: DspMedia.mediaValue(clean), updated_at: new Date().toISOString() }));
+  return clean;
+}
+async function dspLoadMedia(id) {
+  if (!window.DspMedia || !id) return null;
+  const cached = await DspMedia.idbGet(id);
+  if (cached) return cached;
+  const rows = await q(sb.from('app_settings').select('key,value').eq('key', DspMedia.mediaKey(id)).limit(1));
+  const row = (rows || [])[0];
+  if (!row) return null;
+  const rec = DspMedia.coerceMediaRecord(row.value, id);
+  if (rec) await DspMedia.idbPut(rec);
+  return rec;
+}
+async function dspDeleteMedia(id) {
+  if (!id) return;
+  if (window.DspMedia) await DspMedia.idbDel(id);
+  await q(sb.from('app_settings').delete().eq('key', (window.DspMedia ? DspMedia.mediaKey(id) : ('media:dsp:' + id))));
+}
+async function dspDelete(id, extra) {
+  const photos = window.DspMedia ? DspMedia.photoIds((extra && extra.photos) || (extra && extra.payload && extra.payload.photos) || []) : [];
   await q(sb.from('app_settings').delete().eq('key', 'dsp:' + id));
+  for (let i = 0; i < photos.length; i++) {
+    try { await dspDeleteMedia(photos[i]); } catch (e) { /* post row is already gone */ }
+  }
 }
 
 const DspUI = {
@@ -407,6 +438,13 @@ const DspUI = {
       dateGuardUntil: 0,
       dateFocusAt: 0,
       closePickId: null,
+      pasteLockUntil: 0,
+      composePhotos: [],
+      composeMedia: [],
+      editPhotos: [],
+      editMedia: [],
+      editRemoved: [],
+      lightbox: null,
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
@@ -434,11 +472,14 @@ const DspUI = {
         <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-time-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-note-chip" class="dsp-park-chip" hidden></div>
+        <div id="dsp-compose-photos" class="dsp-photo-strip" hidden></div>
         <div class="dsp-compose-row">
           <button type="button" class="dsp-plus" id="dsp-plus" aria-label="More composer tools">+</button>
+          <button type="button" class="dsp-photo-btn" id="dsp-photo" aria-label="Add photos" title="Add photos"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4.5 7.8 6H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.8L15 4.5H9zm3 12.2A3.7 3.7 0 1 1 15.7 13 3.7 3.7 0 0 1 12 16.7z"/></svg></button>
           <textarea id="dsp-text" rows="1" placeholder="Paste or type..." autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
           <button type="button" class="dsp-post" id="dsp-post">Post</button>
         </div>
+        <input type="file" id="dsp-photo-file" class="dsp-file-hidden" accept="image/*" multiple>
       </div>`;
     let topClock = document.getElementById('dsp-topclock');
     if (!topClock) {
@@ -520,6 +561,13 @@ const DspUI = {
       if (!el) return;
       state.editCaret = el.selectionStart;
       state.editCaretPlaced = true;
+    }
+    function placeEditCaretAtEnd(ta) {
+      if (!ta) return;
+      const len = String(ta.value || '').length;
+      ta.setSelectionRange(len, len);
+      ta.scrollTop = ta.scrollHeight;
+      rememberEditCaret(ta);
     }
     function suggestHeld(hold, el) {
       return !!(hold && el && hold.text === String(el.value || '') && hold.caret === el.selectionStart);
@@ -703,7 +751,9 @@ const DspUI = {
       if (!state.storageOk) return;
       const run = async () => {
         if (kind === 'post') await api.persist(payload);
-        else if (kind === 'post-del') await api.remove(idKey);
+        else if (kind === 'post-del') await api.remove(idKey, payload);
+        else if (kind === 'media') await api.saveMedia(payload);
+        else if (kind === 'media-del') await api.removeMedia(idKey);
         else if (kind === 'customer') await api.saveCustomer(payload);
         else if (kind === 'customer-del') await api.removeCustomer(idKey);
         else if (kind === 'meet') await api.saveMeet(payload);
@@ -728,7 +778,13 @@ const DspUI = {
       for (const row of rows) {
         try {
           if (row.kind === 'post') await api.persist(row.payload);
-          else if (row.kind === 'post-del') await api.remove(row.idKey);
+          else if (row.kind === 'post-del') await api.remove(row.idKey, row.payload);
+          else if (row.kind === 'media') {
+            let rec = row.payload;
+            if ((!rec || !rec.data) && window.DspMedia) rec = await DspMedia.idbGet(row.idKey || (row.payload && row.payload.id));
+            await api.saveMedia(rec);
+          }
+          else if (row.kind === 'media-del') await api.removeMedia(row.idKey);
           else if (row.kind === 'customer') await api.saveCustomer(row.payload);
           else if (row.kind === 'customer-del') await api.removeCustomer(row.idKey);
           else if (row.kind === 'meet') await api.saveMeet(row.payload);
@@ -960,8 +1016,11 @@ const DspUI = {
            </div>
            <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
            <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
+           ${photosHtml(post, true)}
+           <input type="file" class="dsp-edit-photo-file dsp-file-hidden" accept="image/*" multiple>
            <div class="dsp-edit-tools">
              <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
+             <button type="button" class="chip" data-act="edit-photo">Photo</button>
              <label class="dsp-time-field dsp-edit-time-field"><span class="dsp-edit-time-label">Set time</span>
                <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
              </label>
@@ -971,6 +1030,7 @@ const DspUI = {
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
            </div>`
         : `<pre class="dsp-text">${postTextHtml(post)}</pre>
+           ${photosHtml(post, false)}
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
@@ -988,6 +1048,180 @@ const DspUI = {
     }
     function postTextHtml(post) {
       return DspDir.postTextHtml(post, state.customers, state.meets);
+    }
+    async function loadPhoto(id) {
+      if (!id || !window.DspMedia) return null;
+      const cached = DspMedia.cachedPhoto(id) || await DspMedia.idbGet(id);
+      if (cached) return cached;
+      if (!api.loadMedia) return null;
+      try { return await api.loadMedia(id); } catch (e) { return DspMedia.idbGet(id); }
+    }
+    function hydratePhotos(scope) {
+      const rootEl = scope || document;
+      if (!rootEl || !rootEl.querySelectorAll) return;
+      rootEl.querySelectorAll('img[data-photo-id]').forEach(img => {
+        const id = img.getAttribute('data-photo-id');
+        const cached = window.DspMedia ? DspMedia.cachedPhoto(id) : null;
+        if (cached && cached.data) { img.src = cached.data; return; }
+        loadPhoto(id).then(rec => {
+          if (!rec || !rec.data || state.destroyed) return;
+          document.querySelectorAll('img[data-photo-id="' + String(id).replace(/"/g, '') + '"]').forEach(el => { el.src = rec.data; });
+          if (state.lightbox) paintLightbox();
+        });
+      });
+    }
+    function paintComposePhotos() {
+      const wrap = root.querySelector('#dsp-compose-photos');
+      if (!wrap) return;
+      const photos = state.composePhotos || [];
+      wrap.hidden = !photos.length;
+      wrap.innerHTML = photos.map(composePhotoThumbHtml).join('');
+      hydratePhotos(wrap);
+    }
+    function openPhotoPicker(which) {
+      const input = which === 'edit'
+        ? (editQuery('.dsp-edit-photo-file') || document.querySelector('#dsp-edit-wrap .dsp-edit-photo-file'))
+        : root.querySelector('#dsp-photo-file');
+      if (input) input.click();
+    }
+    function bindEditPhotoFile() {
+      const input = editQuery('.dsp-edit-photo-file') || document.querySelector('#dsp-edit-wrap .dsp-edit-photo-file');
+      if (!input || input._bound) return;
+      input._bound = true;
+      input.onchange = () => onPhotoFiles(input.files, 'edit').finally(() => { input.value = ''; });
+    }
+    async function onPhotoFiles(fileList, which) {
+      const files = [...(fileList || [])].filter(file => {
+        if (!file) return false;
+        if (!file.type) return true;
+        return /^image\//.test(file.type) || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(file.name || '');
+      });
+      if (!files.length) return;
+      const current = which === 'edit' ? state.editPhotos : state.composePhotos;
+      const room = (window.DspMedia ? DspMedia.MAX_PHOTOS : 8) - current.length;
+      if (room <= 0) { dspToast('A post can hold 8 photos.'); return; }
+      const picked = files.slice(0, room);
+      for (let i = 0; i < picked.length; i++) {
+        try {
+          const rec = await DspMedia.compressImage(picked[i]);
+          const ref = { id: rec.id, w: rec.w, h: rec.h };
+          if (which === 'edit') {
+            state.editPhotos = DspMedia.coercePhotos(state.editPhotos.concat([ref]));
+            state.editMedia = state.editMedia.concat([rec]);
+          } else {
+            state.composePhotos = DspMedia.coercePhotos(state.composePhotos.concat([ref]));
+            state.composeMedia = state.composeMedia.concat([rec]);
+          }
+        } catch (e) { dspToast('That photo could not be added.'); }
+      }
+      if (which === 'edit') renderFeed({ force: true, keepFrozen: true });
+      else paintComposePhotos();
+    }
+    async function savePendingMedia(list) {
+      const rows = list || [];
+      for (let i = 0; i < rows.length; i++) {
+        const rec = rows[i];
+        if (!rec || !rec.id) continue;
+        if (window.DspMedia) await DspMedia.idbPut(rec);
+        await queueOrSave('media', rec, rec.id);
+      }
+    }
+    async function dropRemovedMedia(ids) {
+      const list = ids || [];
+      for (let i = 0; i < list.length; i++) {
+        const id = list[i];
+        if (!id) continue;
+        if (window.DspMedia) await DspMedia.idbDel(id);
+        await queueOrSave('media-del', null, id);
+      }
+    }
+    function closeLightbox() {
+      const el = document.getElementById('dsp-lightbox');
+      if (el) el.remove();
+      document.body.classList.remove('dsp-lightbox-open');
+      state.lightbox = null;
+      document.removeEventListener('keydown', onLightboxKey);
+    }
+    function onLightboxKey(e) {
+      if (!state.lightbox) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
+    }
+    function stepLightbox(dir) {
+      if (!state.lightbox || !state.lightbox.ids.length) return;
+      const n = state.lightbox.ids.length;
+      state.lightbox.index = (state.lightbox.index + dir + n) % n;
+      paintLightbox();
+    }
+    function paintLightbox() {
+      const wrap = document.getElementById('dsp-lightbox');
+      if (!wrap || !state.lightbox) return;
+      const id = state.lightbox.ids[state.lightbox.index];
+      const img = wrap.querySelector('img');
+      const label = wrap.querySelector('.dsp-lightbox-count');
+      const cached = window.DspMedia ? DspMedia.cachedPhoto(id) : null;
+      if (img) {
+        img.alt = 'Dispatch photo';
+        if (cached && cached.data) img.src = cached.data;
+        else {
+          img.removeAttribute('src');
+          loadPhoto(id).then(rec => {
+            if (rec && rec.data && state.lightbox && state.lightbox.ids[state.lightbox.index] === id) img.src = rec.data;
+          });
+        }
+      }
+      if (label) label.textContent = state.lightbox.ids.length > 1 ? ((state.lightbox.index + 1) + ' / ' + state.lightbox.ids.length) : '';
+      const prev = wrap.querySelector('[data-lightbox="prev"]');
+      const next = wrap.querySelector('[data-lightbox="next"]');
+      if (prev) prev.hidden = state.lightbox.ids.length < 2;
+      if (next) next.hidden = state.lightbox.ids.length < 2;
+    }
+    function openLightbox(photoId, ids) {
+      const list = (ids && ids.length) ? ids.filter(Boolean) : [photoId];
+      if (!photoId || !list.length) return;
+      closeLightbox();
+      state.lightbox = { ids: list, index: Math.max(0, list.indexOf(photoId)) };
+      const wrap = document.createElement('div');
+      wrap.id = 'dsp-lightbox';
+      wrap.className = 'dsp-lightbox';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-modal', 'true');
+      wrap.setAttribute('aria-label', 'Photo');
+      wrap.innerHTML = `<button type="button" class="dsp-lightbox-close" data-lightbox="close" aria-label="Close">×</button>
+        <button type="button" class="dsp-lightbox-nav prev" data-lightbox="prev" aria-label="Previous photo">‹</button>
+        <img alt="Dispatch photo">
+        <button type="button" class="dsp-lightbox-nav next" data-lightbox="next" aria-label="Next photo">›</button>
+        <p class="dsp-lightbox-count"></p>`;
+      wrap.addEventListener('click', e => {
+        const act = e.target.closest && e.target.closest('[data-lightbox]');
+        if (e.target === wrap || (act && act.dataset.lightbox === 'close')) { closeLightbox(); return; }
+        if (act && act.dataset.lightbox === 'prev') { stepLightbox(-1); return; }
+        if (act && act.dataset.lightbox === 'next') { stepLightbox(1); }
+      });
+      document.body.appendChild(wrap);
+      document.body.classList.add('dsp-lightbox-open');
+      document.addEventListener('keydown', onLightboxKey);
+      paintLightbox();
+    }
+    function photosHtml(post, editing) {
+      const photos = editing ? (state.editPhotos || []) : ((window.DspMedia && DspMedia.coercePhotos(post && post.photos)) || []);
+      if (!photos.length) return '';
+      return `<div class="dsp-photo-strip">${photos.map(editing ? editPhotoThumbHtml : photoThumbHtml).join('')}</div>`;
+    }
+    function photoThumbHtml(photo) {
+      const id = dspEsc(photo.id);
+      const cached = window.DspMedia ? DspMedia.cachedPhoto(photo.id) : null;
+      const src = cached && cached.data ? ` src="${String(cached.data).replace(/"/g, '')}"` : '';
+      const w = photo.w || 80;
+      const h = photo.h || 80;
+      return `<button type="button" class="dsp-photo-thumb" data-photo-open="${id}" aria-label="View photo"><img alt="" data-photo-id="${id}"${src} width="${w}" height="${h}"></button>`;
+    }
+    function composePhotoThumbHtml(photo) {
+      return `<div class="dsp-photo-item">${photoThumbHtml(photo)}<button type="button" class="dsp-photo-remove" data-compose-photo-del="${dspEsc(photo.id)}" aria-label="Remove photo">×</button></div>`;
+    }
+    function editPhotoThumbHtml(photo) {
+      return `<div class="dsp-photo-item">${photoThumbHtml(photo)}<button type="button" class="dsp-photo-remove" data-act="photo-del" data-photo="${dspEsc(photo.id)}" aria-label="Remove photo">×</button></div>`;
     }
     function undoLocked(post) {
       return L.undoLocked(post, todayIso(), state.timeZone, state.nightEnds);
@@ -1514,10 +1748,16 @@ const DspUI = {
         cancelEdit();
         return;
       }
+      const photoBtn = e.target.closest && e.target.closest('[data-photo-open]');
+      if (photoBtn && wrap.contains(photoBtn) && !(e.target.closest && e.target.closest('[data-act="photo-del"]'))) {
+        e.preventDefault();
+        openLightbox(photoBtn.dataset.photoOpen, (state.editPhotos || []).map(p => p.id));
+        return;
+      }
       const btn = e.target.closest && e.target.closest('button');
       if (!btn || !wrap.contains(btn)) return;
       if (btn.closest('.dsp-suggest') || !btn.dataset.act) return;
-      onAct(state.editingId, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || '');
+      onAct(state.editingId, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || btn.dataset.photo || '');
     }
     function portalEditWindow() {
       if (!state.editingId) {
@@ -1575,6 +1815,9 @@ const DspUI = {
       if (!state.editingId) return;
       state.editingId = null;
       state.editSuggestHold = null;
+      state.editPhotos = [];
+      state.editMedia = [];
+      state.editRemoved = [];
       state.paused = false;
       state.frozenIds = null;
       renderFeed({ force: true });
@@ -2469,8 +2712,7 @@ const DspUI = {
         const post = state.posts.find(p => p.id === state.editingId);
         if (ta && post) {
           ta.value = post.text;
-          ta.setSelectionRange(0, 0);
-          ta.scrollTop = 0;
+          placeEditCaretAtEnd(ta);
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
@@ -2489,6 +2731,9 @@ const DspUI = {
         paintEditSuggest();
       }
       feed.scrollTop = y;
+      hydratePhotos(feed);
+      if (state.editingId) hydratePhotos(document.getElementById('dsp-edit-wrap'));
+      bindEditPhotoFile();
       if (!state.didScroll) {
         state.didScroll = true;
         if (state.posts.length) {
@@ -2503,9 +2748,7 @@ const DspUI = {
         const focusTa = editQuery('textarea.dsp-edit');
         if (focusTa) {
           focusTa.focus();
-          focusTa.setSelectionRange(0, 0);
-          focusTa.scrollTop = 0;
-          rememberEditCaret(focusTa);
+          placeEditCaretAtEnd(focusTa);
         }
       }
     }
@@ -2533,7 +2776,23 @@ const DspUI = {
         state.parkingId = null;
         state.editSuggestHold = null;
         state.editCaretPlaced = false;
+        state.editPhotos = window.DspMedia ? DspMedia.coercePhotos(post.photos) : [];
+        state.editMedia = [];
+        state.editRemoved = [];
         renderFeed({ force: true, keepFrozen: true, focusEdit: true });
+        return;
+      }
+      if (act === 'edit-photo') {
+        const input = editQuery('.dsp-edit-photo-file') || document.querySelector('#dsp-edit-wrap .dsp-edit-photo-file');
+        if (input) input.click();
+        return;
+      }
+      if (act === 'photo-del') {
+        const photoId = extra;
+        state.editPhotos = (state.editPhotos || []).filter(p => p.id !== photoId);
+        state.editMedia = (state.editMedia || []).filter(p => p.id !== photoId);
+        if (photoId && state.editRemoved.indexOf(photoId) < 0) state.editRemoved.push(photoId);
+        renderFeed({ force: true, keepFrozen: true });
         return;
       }
       if (act === 'edit-meet') {
@@ -2568,17 +2827,30 @@ const DspUI = {
         }
         state.editSuggestHold = null;
         if (next.done_via === 'reopened') next.done_via = '';
+        next.photos = window.DspMedia ? DspMedia.coercePhotos(state.editPhotos) : [];
+        if (!String(next.text || '').trim() && !next.photos.length) {
+          dspToast('Keep some text or a photo on this post.');
+          return;
+        }
         next = L.applyText(next, todayIso());
         if (L.isNote(post)) { next.is_note = true; next.kind = 'note'; next = L.applyText(next, todayIso()); }
+        const pendingMedia = (state.editMedia || []).filter(rec => next.photos.some(p => p.id === rec.id));
+        const removedKeep = window.DspMedia ? DspMedia.removedPhotoIds(post.photos, next.photos) : [];
         state.editingId = null;
+        state.editPhotos = [];
+        state.editMedia = [];
+        state.editRemoved = [];
         state.paused = false;
         state.frozenIds = null;
+        await savePendingMedia(pendingMedia);
         await commit(next);
+        await dropRemovedMedia(removedKeep);
         return;
       }
       if (act === 'del') {
         if (!confirm('Delete this post?')) return;
         const prev = state.posts.map(p => Object.assign({}, p));
+        const photoIds = window.DspMedia ? DspMedia.photoIds(post.photos) : [];
         state.posts = state.posts.filter(p => p.id !== id);
         state.editingId = null;
         state.paused = false;
@@ -2587,8 +2859,9 @@ const DspUI = {
         paintWallet();
         if (!state.storageOk) return;
         touchLocal(id, true);
-        try { await queueOrSave('post-del', null, id); dspToast('Deleted'); }
+        try { await queueOrSave('post-del', { id: id, photos: (post.photos || []).slice() }, id); dspToast('Deleted'); }
         catch (e) { state.posts = prev; renderFeed({ force: true }); dspToast('Could not delete that post.'); }
+        photoIds.forEach(photoId => { if (window.DspMedia) DspMedia.forgetPhoto(photoId); });
         return;
       }
       if (act === 'park') { openParkSheet(id); return; }
@@ -2611,6 +2884,20 @@ const DspUI = {
       catch (e) { dspToast('Select the text and copy it.'); }
     }
     feed.addEventListener('click', e => {
+      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link');
+      if (urlLink && feed.contains(urlLink)) {
+        e.stopPropagation();
+        return;
+      }
+      const photoBtn = e.target.closest('[data-photo-open]');
+      if (photoBtn && feed.contains(photoBtn)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const card = photoBtn.closest('[data-id]');
+        const post = card && state.posts.find(p => p.id === card.dataset.id);
+        openLightbox(photoBtn.dataset.photoOpen, window.DspMedia ? DspMedia.photoIds(post && post.photos) : [photoBtn.dataset.photoOpen]);
+        return;
+      }
       const link = e.target.closest('.dsp-cust-link');
       if (link && feed.contains(link)) {
         e.preventDefault();
@@ -2635,7 +2922,7 @@ const DspUI = {
         openUndoSheet(card.dataset.id);
         return;
       }
-      onAct(card.dataset.id, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || '');
+      onAct(card.dataset.id, btn.dataset.act, btn.dataset.outcome || btn.dataset.iso || btn.dataset.photo || '');
     });
     feed.addEventListener('change', e => {
       const card = e.target.closest('[data-id]');
@@ -2646,7 +2933,38 @@ const DspUI = {
     document.addEventListener('click', onClosePickDocClick);
     document.addEventListener('keydown', onClosePickKey);
 
-    text.addEventListener('focus', () => { pause(); rememberComposeCaret(); growComposer(); paintSuggest(); });
+    let composeHold = false;
+    let composeHoldTimer = null;
+    function markComposeHold(on) {
+      composeHold = !!on;
+      if (!on && composeHoldTimer) {
+        clearTimeout(composeHoldTimer);
+        composeHoldTimer = null;
+      }
+    }
+    function growComposerAfterHold() {
+      if (state.destroyed || composeHold) return;
+      if (document.activeElement === text || String(text.value || '').trim()) growComposer();
+    }
+    text.addEventListener('pointerdown', () => { markComposeHold(true); });
+    text.addEventListener('touchstart', () => { markComposeHold(true); }, { passive: true });
+    function releaseComposeHold(delayMs) {
+      markComposeHold(false);
+      composeHoldTimer = setTimeout(() => {
+        composeHoldTimer = null;
+        growComposerAfterHold();
+      }, delayMs || 0);
+    }
+    text.addEventListener('pointerup', () => { releaseComposeHold(0); });
+    text.addEventListener('pointercancel', () => { releaseComposeHold(480); });
+    text.addEventListener('touchend', () => { releaseComposeHold(0); });
+    text.addEventListener('touchcancel', () => { releaseComposeHold(480); });
+    text.addEventListener('focus', () => {
+      pause();
+      rememberComposeCaret();
+      paintSuggest();
+      if (!composeHold) growComposer();
+    });
     text.addEventListener('input', () => {
       state.suggestHold = null;
       rememberComposeCaret();
@@ -2663,7 +2981,7 @@ const DspUI = {
       rememberComposeCaret();
       resumeSoon();
       setTimeout(() => {
-        if (state.destroyed) return;
+        if (state.destroyed || composeHold) return;
         const active = document.activeElement;
         if (active && active.closest && active.closest('#dsp-compose, #dsp-sheet')) return;
         if (sheetLocked() || state.editingId) return;
@@ -2704,7 +3022,30 @@ const DspUI = {
     root.querySelector('#dsp-pick').onclick = () => { openPickCustomerSheet(); };
     root.querySelector('#dsp-meet').onclick = () => { openPickMeetSheet('compose'); };
     root.querySelector('#dsp-park').onclick = () => { openParkSheet(''); };
-    root.querySelector('#dsp-paste').onclick = async () => {
+    root.querySelector('#dsp-photo').onclick = () => openPhotoPicker('compose');
+    const photoFile = root.querySelector('#dsp-photo-file');
+    if (photoFile) photoFile.onchange = () => onPhotoFiles(photoFile.files, 'compose').finally(() => { photoFile.value = ''; });
+    root.querySelector('#dsp-compose-photos').addEventListener('click', e => {
+      const del = e.target.closest('[data-compose-photo-del]');
+      if (del) {
+        e.preventDefault();
+        const photoId = del.dataset.composePhotoDel;
+        state.composePhotos = state.composePhotos.filter(p => p.id !== photoId);
+        state.composeMedia = state.composeMedia.filter(p => p.id !== photoId);
+        if (window.DspMedia) DspMedia.forgetPhoto(photoId);
+        paintComposePhotos();
+        return;
+      }
+      const open = e.target.closest('[data-photo-open]');
+      if (open) {
+        e.preventDefault();
+        openLightbox(open.dataset.photoOpen, state.composePhotos.map(p => p.id));
+      }
+    });
+    async function pasteIntoComposer() {
+      const now = Date.now();
+      if (state.pasteLockUntil && now < state.pasteLockUntil) return;
+      state.pasteLockUntil = now + 500;
       try {
         const clip = await navigator.clipboard.readText();
         const start = text.selectionStart || 0;
@@ -2718,7 +3059,31 @@ const DspUI = {
         growComposer();
         saveDraft();
       } catch (e) { text.focus(); dspToast('Tap the box and paste.'); }
-    };
+    }
+    const pasteBtn = root.querySelector('#dsp-paste');
+    let pasteHold = null;
+    pasteBtn.addEventListener('pointerenter', e => { e.preventDefault(); });
+    pasteBtn.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      pasteHold = { x: e.clientX, y: e.clientY, at: Date.now(), moved: false };
+    });
+    pasteBtn.addEventListener('pointermove', e => {
+      if (!pasteHold) return;
+      if (Math.hypot(e.clientX - pasteHold.x, e.clientY - pasteHold.y) > 14) pasteHold.moved = true;
+    });
+    pasteBtn.addEventListener('pointerup', e => {
+      const hold = pasteHold;
+      pasteHold = null;
+      if (!hold || hold.moved) return;
+      if (Date.now() - hold.at < 380) return;
+      e.preventDefault();
+      pasteIntoComposer();
+    });
+    pasteBtn.addEventListener('pointercancel', () => { pasteHold = null; });
+    pasteBtn.addEventListener('click', e => {
+      e.preventDefault();
+      pasteIntoComposer();
+    });
     const setTime = root.querySelector('#dsp-set-time');
     if (setTime) {
       setTime.addEventListener('input', onSetTime);
@@ -2810,7 +3175,8 @@ const DspUI = {
     async function postNow() {
       if (state.saving) return;
       const value = text.value;
-      if (!String(value).trim()) { dspToast('Type or paste a post first.'); return; }
+      const photos = window.DspMedia ? DspMedia.coercePhotos(state.composePhotos) : [];
+      if (!String(value).trim() && !photos.length) { dspToast('Type, paste, or add a photo first.'); return; }
       state.saving = true;
       const now = nowDate();
       const iso = now.toISOString();
@@ -2829,25 +3195,31 @@ const DspUI = {
         kind: state.composeNote ? 'note' : '',
         is_note: !!state.composeNote,
         time_manual: !!state.composeAt,
+        photos: photos,
       });
       if (state.composeAt && L.looksCompleted(value)) post.completed_at = state.composeAt;
       post = L.applyText(post, partsNow(now).iso);
+      post.photos = photos;
       state.paused = false;
       state.frozenIds = null;
       state.editingId = null;
       try {
+        await savePendingMedia(state.composeMedia.filter(rec => photos.some(p => p.id === rec.id)));
         await commit(post);
         text.value = '';
         state.composeFirst = false;
         state.composePark = '';
         state.composeNote = false;
         state.composeAt = '';
+        state.composePhotos = [];
+        state.composeMedia = [];
         state.parkOpen = false;
         state.composeOpen = false;
         clearSavedDraft();
         paintFlags();
         paintParkChip();
         paintTimeChip();
+        paintComposePhotos();
         paintSuggest();
         shrinkComposer();
         if (text) text.blur();
@@ -3026,6 +3398,7 @@ const DspUI = {
         document.removeEventListener('keydown', onClosePickKey);
         closeClosePick({ keepPaused: true });
         closeSheet();
+        closeLightbox();
         unmountEditPortal();
         unbindEditViewport();
         unlockPageScroll();
@@ -3063,6 +3436,9 @@ function dspTeardown() {
   if (sheet) sheet.remove();
   const editWrap = document.getElementById('dsp-edit-wrap');
   if (editWrap) editWrap.remove();
+  const lightbox = document.getElementById('dsp-lightbox');
+  if (lightbox) lightbox.remove();
+  document.body.classList.remove('dsp-lightbox-open');
   if (dspHandle) { dspHandle.destroy(); dspHandle = null; }
   const row = document.getElementById('dsp-topclock');
   if (row) row.remove();
@@ -3133,6 +3509,9 @@ async function viewDispatch() {
   }, {
     persist: dspSave,
     remove: dspDelete,
+    saveMedia: dspSaveMedia,
+    loadMedia: dspLoadMedia,
+    removeMedia: dspDeleteMedia,
     pull: storageOk ? async () => {
       if (!dspOnline()) throw new Error('offline');
       const rows = await dspLoad();
