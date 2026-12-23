@@ -2,6 +2,7 @@
   "name": "Depot",
   "short_name": "Depot",
   "start_url": "./",
+  "id": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",

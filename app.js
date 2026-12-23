@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261223f';
+const APP_VERSION = 'v20261223g';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -42,9 +42,84 @@ function setHead(title, home = true) { document.getElementById('title').textCont
 let leaveGuard = null;
 let revertingHash = false;
 let routeHash = location.hash || '#/';
+const LAST_VIEW_KEY = 'depot.lastView';
+const LAST_DSP_TAB_KEY = 'depot.dsp.tab';
+function isBlankAppHash(hash) {
+  if (window.DspLogic && DspLogic.isBlankAppHash) return DspLogic.isBlankAppHash(hash);
+  const h = String(hash || '');
+  return !h || h === '#' || h === '#/';
+}
+function normalizeAppHash(hash) {
+  if (window.DspLogic && DspLogic.normalizeAppHash) return DspLogic.normalizeAppHash(hash);
+  let h = String(hash || '').trim();
+  if (!h || h === '#' || h === '#/') return '#/';
+  if (h.charAt(0) !== '#') h = '#' + h;
+  if (h === '#dispatch' || h.indexOf('#dispatch/') === 0) h = '#/' + h.slice(1);
+  return h;
+}
+function dispatchTabFromHash(hash) {
+  if (window.DspLogic && DspLogic.dispatchTabFromHash) return DspLogic.dispatchTabFromHash(hash);
+  const parts = normalizeAppHash(hash).replace(/^#\/?/, '').split('/');
+  if (parts[0] !== 'dispatch') return '';
+  const tab = String(parts[1] || '').split('?')[0];
+  return ['feed', 'map', 'customers', 'meets'].indexOf(tab) >= 0 ? tab : '';
+}
+function hashForDispatchTab(tab) {
+  if (window.DspLogic && DspLogic.hashForDispatchTab) return DspLogic.hashForDispatchTab(tab);
+  const id = tab === 'import' ? 'customers' : String(tab || 'feed');
+  if (!id || id === 'feed' || ['map', 'customers', 'meets'].indexOf(id) < 0) return '#/dispatch';
+  return '#/dispatch/' + id;
+}
+function readSavedView() {
+  try { return normalizeAppHash(localStorage.getItem(LAST_VIEW_KEY) || ''); } catch (e) { return '#/'; }
+}
+function persistViewStorage(hash, tab) {
+  const next = normalizeAppHash(hash);
+  try {
+    localStorage.setItem(LAST_VIEW_KEY, next);
+    if (next.indexOf('#/dispatch') === 0) {
+      const keepTab = tab || dispatchTabFromHash(next) || localStorage.getItem(LAST_DSP_TAB_KEY) || 'feed';
+      localStorage.setItem(LAST_DSP_TAB_KEY, keepTab === 'import' ? 'customers' : keepTab);
+    }
+  } catch (e) { /* private mode still keeps the hash for this open */ }
+  return next;
+}
+function persistViewHash(hash, tab) {
+  const next = persistViewStorage(hash, tab);
+  const want = next === '#/' ? '' : next;
+  const have = location.hash || '';
+  if ((want || '') !== have && !(next === '#/' && isBlankAppHash(have))) {
+    history.replaceState(null, '', location.pathname + location.search + want);
+  }
+  routeHash = next;
+  return next;
+}
+function persistDispatchTab(tab) {
+  const hash = hashForDispatchTab(tab);
+  return persistViewHash(hash, tab === 'import' ? 'customers' : (tab || 'feed'));
+}
+function restoreLastViewHash() {
+  const current = location.hash || '';
+  let saved = '#/';
+  try { saved = localStorage.getItem(LAST_VIEW_KEY) || ''; } catch (e) { saved = ''; }
+  const next = (window.DspLogic && DspLogic.restoreAppHash)
+    ? DspLogic.restoreAppHash(current, saved)
+    : ((!isBlankAppHash(current) && normalizeAppHash(current) !== '#/') ? normalizeAppHash(current) : ((saved && !isBlankAppHash(saved)) ? normalizeAppHash(saved) : '#/'));
+  if (next && next !== '#/' && isBlankAppHash(current)) {
+    history.replaceState(null, '', location.pathname + location.search + next);
+  } else if (!isBlankAppHash(current)) {
+    persistViewHash(current);
+  }
+  routeHash = location.hash || next || '#/';
+  return routeHash;
+}
+window.persistDispatchTab = persistDispatchTab;
+window.restoreLastViewHash = restoreLastViewHash;
+restoreLastViewHash();
 function go(h) {
   if (leaveGuard && !leaveGuard()) return false;
   leaveGuard = null;
+  persistViewStorage(h);
   location.hash = h;
   return true;
 }
@@ -149,6 +224,7 @@ function viewLogin() {
 // A Dispatcher or Driver login only gets the sections saved for them. Lee and Habeeb stay Full / Admin unless Access says otherwise.
 async function viewHome() {
   lastHomeRefresh = Date.now();
+  persistViewHash('#/');
   setHead('Depot', false);
   if (window.dspTeardown) dspTeardown();
   try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { /* home still opens */ }
@@ -2436,18 +2512,45 @@ async function sinceStartTotal() {
   return r2(d - o);
 }
 
+function dispatchOnScreen() {
+  return document.body.classList.contains('dsp-on') || !!document.getElementById('dsp-tabs');
+}
 async function route() {
+  restoreLastViewHash();
   routeHash = location.hash || '#/';
   if (!S.user) return viewLogin();
-  if (routeHash === '#dispatch') {
-    history.replaceState(null, '', location.pathname + location.search + '#/dispatch');
-    routeHash = '#/dispatch';
+  if (routeHash === '#dispatch' || String(routeHash).indexOf('#dispatch/') === 0) {
+    const tab = dispatchTabFromHash(routeHash);
+    const next = hashForDispatchTab(tab || 'feed');
+    history.replaceState(null, '', location.pathname + location.search + next);
+    routeHash = next;
   }
   const [, page, a, b] = (location.hash || '#/').split('/');
   const parts = (location.hash || '#/').split('/');
   if (window.dspTeardown && page !== 'dispatch') dspTeardown();
   window.scrollTo(0, 0);
   try {
+    if (page === 'dispatch') {
+      persistViewHash(location.hash || '#/dispatch', a);
+      // Paint Dispatch from the saved snapshot first. Home, product lists, and
+      // access checks can catch up after the feed is already on screen.
+      const drawn = viewDispatch(a);
+      Promise.resolve().then(async () => {
+        try { await loadRef(); } catch (e) { fail(e); }
+        try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { fail(e); }
+        if (window.DepotAccess && !DepotAccess.canSee('dispatch')) {
+          toast('That section is not on this login.');
+          persistViewHash('#/');
+          history.replaceState(null, '', location.pathname + location.search + '#/');
+          routeHash = '#/';
+          return viewHome();
+        }
+        const whoEl = document.getElementById('who');
+        if (whoEl) whoEl.textContent = S.name;
+      });
+      await drawn;
+      return;
+    }
     // Product display names (and the rest of the reference lists) can change on the server
     // while the app stays open; always reload them before drawing a page.
     try { await loadRef(); } catch (e) { fail(e); }
@@ -2455,10 +2558,12 @@ async function route() {
     const sec = window.DspLogic ? DspLogic.pageSection(page, a) : 'home';
     if (sec !== 'home' && window.DepotAccess && !DepotAccess.canSee(sec)) {
       toast('That section is not on this login.');
+      persistViewHash('#/');
       history.replaceState(null, '', location.pathname + location.search + '#/');
       routeHash = '#/';
       return viewHome();
     }
+    persistViewHash(location.hash || '#/');
     if (page === 'counted') await viewCounted(a, b);
     else if (page === 'count') await viewCount(a, b);
     else if (page === 'restock') await viewRestock(/^\d{4}-\d{2}-\d{2}$/.test(a || '') ? a : null);
@@ -2476,7 +2581,6 @@ async function route() {
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
-    else if (page === 'dispatch') await viewDispatch();
     else if (page === 'access') await viewAccess();
     else if (page === 'boxtiers') await viewBoxTiers(a);
     else if (page === 'nightend') await viewNightEnds(a);
@@ -2489,6 +2593,7 @@ async function route() {
   } catch (e) { fail(e); $app.innerHTML = `<p class="err">Could not load this page.</p><button class="big" onclick="location.reload()">Try again</button>`; }
 }
 async function start() {
+  restoreLastViewHash();
   const { data } = await sb.auth.getSession();
   S.user = data.session?.user || null;
   if (!S.user) return viewLogin();
@@ -2505,7 +2610,11 @@ window.addEventListener('hashchange', () => {
   routeHash = location.hash || '#/';
   route();
 });
-sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); } });
+sb.auth.onAuthStateChange((ev, session) => {
+  if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); return; }
+  // Token refresh and a resumed session must not reboot Home or remount the page.
+  if (session && session.user) S.user = session.user;
+});
 // Later scripts (accounts, box tiers, dispatch) still have to parse. Wait until the
 // document is ready so Dispatch is defined before the first route, including a reload
 // that opens #/dispatch directly.
@@ -2519,10 +2628,20 @@ async function checkAppVersion() {
     const r = await fetch('version.json?t=' + Date.now() + '-' + Math.random(), { cache: 'no-store' });
     if (!r.ok) return;
     const newV = (await r.json()).v;
-    if (!newV || newV === APP_VERSION) return;
-    if (sessionStorage.getItem('reloadedForVersion') === newV) return;
-    sessionStorage.setItem('reloadedForVersion', newV);
-    location.replace(location.pathname + '?v=' + encodeURIComponent(newV) + location.hash);
+    if (!newV || newV === APP_VERSION) {
+      try { localStorage.removeItem('depot.reloadedForVersion'); sessionStorage.removeItem('reloadedForVersion'); } catch (e) { /* keep going */ }
+      return;
+    }
+    let already = '';
+    try { already = localStorage.getItem('depot.reloadedForVersion') || sessionStorage.getItem('reloadedForVersion') || ''; } catch (e) { already = ''; }
+    if (already === newV) return;
+    try {
+      localStorage.setItem('depot.reloadedForVersion', newV);
+      sessionStorage.setItem('reloadedForVersion', newV);
+    } catch (e) { /* still try one reload */ }
+    restoreLastViewHash();
+    const hash = location.hash || (readSavedView() !== '#/' ? readSavedView() : '');
+    location.replace(location.pathname + '?v=' + encodeURIComponent(newV) + hash);
   } catch (e) { /* ignore; keep the loaded copy */ }
 }
 function isHomeHash() {
@@ -2532,6 +2651,12 @@ function isHomeHash() {
 let lastHomeRefresh = 0;
 async function refreshHomeIfForeground() {
   if (!S.user) return;
+  if (dispatchOnScreen()) return;
+  restoreLastViewHash();
+  if (dispatchOnScreen() || !isHomeHash()) {
+    const inv = location.hash === '#/inventory';
+    if (!inv) return;
+  }
   const inv = location.hash === '#/inventory';
   if (!isHomeHash() && !inv) return;
   const now = Date.now();
@@ -2539,6 +2664,7 @@ async function refreshHomeIfForeground() {
   try { await (inv ? viewInventoryMenu() : viewHome()); } catch (e) { fail(e); }
 }
 function onComeToFront() {
+  restoreLastViewHash();
   checkAppVersion();
   refreshHomeIfForeground();
 }

@@ -14,6 +14,19 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Depot</title>
 <meta name="apple-mobile-web-app-title" content="Depot">
+<script>
+(function () {
+  try {
+    var h = location.hash || '';
+    if (h && h !== '#' && h !== '#/') return;
+    var saved = localStorage.getItem('depot.lastView') || '';
+    if (!saved || saved === '#' || saved === '#/') return;
+    if (saved.charAt(0) !== '#') saved = '#' + saved;
+    if (saved === '#dispatch' || saved.indexOf('#dispatch/') === 0) saved = '#/' + saved.slice(1);
+    history.replaceState(null, '', location.pathname + location.search + saved);
+  } catch (e) { /* private mode still opens Home */ }
+})();
+</script>
 <style id="depot-core-css">
   /* Fallback layout if the external stylesheet is late or dropped on iPhone resume. */
   body { margin: 0; font: 18px/1.4 -apple-system, system-ui, Segoe UI, Roboto, sans-serif; color: #1b1b1b; background: #f8fbff; }
@@ -25,10 +38,10 @@
   .muted { color: #666; font-size: 15px; }
 </style>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=v20261223f" id="app-style">
+<link rel="stylesheet" href="style.css?v=v20261223g" id="app-style">
 <script>
 (function () {
-  var STYLE_HREF = 'style.css?v=v20261223f';
+  var STYLE_HREF = 'style.css?v=v20261223g';
   function cssApplied() {
     try {
       var mark = getComputedStyle(document.documentElement).getPropertyValue('--depot-css').trim();
@@ -74,20 +87,20 @@
 <div id="toast" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="config.js?v=v20261223f"></script>
-<script src="nightend-notes.js?v=v20261223f"></script>
-<script src="app.js?v=v20261223f"></script>
-<script src="accounts.js?v=v20261223f"></script>
-<script src="boxtiers.js?v=v20261223f"></script>
-<script src="dispatch-logic.js?v=v20261223f"></script>
-<script src="dispatch-contacts.js?v=v20261223f"></script>
-<script src="dispatch-map.js?v=v20261223f"></script>
-<script src="dispatch-sync.js?v=v20261223f"></script>
-<script src="dispatch-media.js?v=v20261223f"></script>
-<script src="dispatch-scan.js?v=v20261223f"></script>
-<script src="dispatch-directory.js?v=v20261223f"></script>
-<script src="dispatch-push.js?v=v20261223f"></script>
-<script src="dispatch.js?v=v20261223f"></script>
+<script src="config.js?v=v20261223g"></script>
+<script src="nightend-notes.js?v=v20261223g"></script>
+<script src="app.js?v=v20261223g"></script>
+<script src="accounts.js?v=v20261223g"></script>
+<script src="boxtiers.js?v=v20261223g"></script>
+<script src="dispatch-logic.js?v=v20261223g"></script>
+<script src="dispatch-contacts.js?v=v20261223g"></script>
+<script src="dispatch-map.js?v=v20261223g"></script>
+<script src="dispatch-sync.js?v=v20261223g"></script>
+<script src="dispatch-media.js?v=v20261223g"></script>
+<script src="dispatch-scan.js?v=v20261223g"></script>
+<script src="dispatch-directory.js?v=v20261223g"></script>
+<script src="dispatch-push.js?v=v20261223g"></script>
+<script src="dispatch.js?v=v20261223g"></script>
 <script>
 if (window.DspPush) DspPush.registerServiceWorker();
 </script>

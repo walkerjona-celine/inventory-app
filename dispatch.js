@@ -242,10 +242,33 @@ function dspOnline() {
 function dspCacheWrite(posts, customers, meets) {
   if (!window.DspSync) return;
   const bag = {};
-  if (posts) bag.posts = posts;
+  if (posts) bag.posts = window.DspSync.slimCachedPosts ? DspSync.slimCachedPosts(posts) : posts;
   if (customers) bag.customers = customers;
   if (meets) bag.meets = meets;
   DspSync.writeCache(bag);
+}
+function dspInitialTab(model) {
+  const fromModel = model && model.tab;
+  if (fromModel === 'import') return 'import';
+  if (fromModel && ['feed', 'map', 'customers', 'meets'].indexOf(fromModel) >= 0) return fromModel;
+  const fromHash = window.DspLogic && DspLogic.dispatchTabFromHash ? DspLogic.dispatchTabFromHash(location.hash) : '';
+  if (fromHash) return fromHash;
+  try {
+    const saved = localStorage.getItem('depot.dsp.tab') || '';
+    if (['feed', 'map', 'customers', 'meets'].indexOf(saved) >= 0) return saved;
+  } catch (e) { /* private mode opens Feed */ }
+  return 'feed';
+}
+function dspReadBootCache() {
+  const cached = window.DspSync ? DspSync.readCache() : { posts: [], customers: [], meets: [] };
+  let hadCache = false;
+  try { hadCache = localStorage.getItem('depot.dsp.posts') != null; } catch (e) { hadCache = false; }
+  return {
+    posts: cached.posts || [],
+    customers: cached.customers || [],
+    meets: cached.meets || [],
+    hadCache: hadCache || !!(window.DspSync && DspSync.cacheHasData(cached)),
+  };
 }
 async function dspLoad() {
   const rows = await q(sb.from('app_settings').select('key,value').like('key', 'dsp:%').limit(5000));
@@ -480,7 +503,7 @@ const DspUI = {
       smsTemplates: window.DspMap && DspMap.coerceSmsTemplates
         ? DspMap.coerceSmsTemplates(model.smsTemplates, { allowEmpty: true })
         : (Array.isArray(model.smsTemplates) ? model.smsTemplates.slice() : (window.DspMap && DspMap.defaultSmsTemplates ? DspMap.defaultSmsTemplates() : [])),
-      tab: 'feed',
+      tab: dspInitialTab(model),
       custQuery: '',
       meetQuery: '',
       meetPlace: { query: '', results: [], status: '', seq: 0, timer: null, target: '' },
@@ -1623,6 +1646,7 @@ const DspUI = {
     function paintTabs() {
       const wrap = root.querySelector('#dsp-tabs-wrap');
       if (wrap) wrap.innerHTML = DspDir.tabsHtml(state.tab);
+      if (typeof persistDispatchTab === 'function') persistDispatchTab(state.tab);
       const feedWrap = root.querySelector('#dsp-feed-wrap');
       const panel = root.querySelector('#dsp-panel');
       const onFeed = state.tab === 'feed';
@@ -4909,65 +4933,16 @@ if (typeof S !== 'undefined' && S.user && typeof isHomeHash === 'function' && is
   viewHome();
 }
 
-async function viewDispatch() {
-  dspTeardown();
-  document.body.classList.add('dsp-on');
-  if (window.DspPush) DspPush.markDispatchSeenAndClear();
-  if (typeof setHead === 'function') setHead('Dispatch');
-  const root = document.getElementById('app');
-  root.innerHTML = '<p class="muted">Loading dispatch…</p>';
-  let posts = [];
-  let customers = [];
-  let meets = [];
-  let smsTemplates = dspSmsTemplatesFallback();
-  let storageOk = true;
-  try {
-    if (!dspOnline()) throw new Error('offline');
-    posts = await dspLoad();
-    customers = await dspLoadCustomers();
-    meets = await dspLoadMeets();
-    meets = await dspEnsureMeetSeed(meets, true);
-    smsTemplates = await dspLoadSmsTemplates();
-    dspCacheWrite(posts, customers, meets);
-  }
-  catch (e) {
-    const cached = window.DspSync ? DspSync.readCache() : { posts: [], customers: [], meets: [] };
-    let hadCache = false;
-    try { hadCache = localStorage.getItem('depot.dsp.posts') != null; } catch (err) { hadCache = false; }
-    smsTemplates = dspSmsTemplatesFallback();
-    if (hadCache || (window.DspSync && DspSync.cacheHasData(cached))) {
-      posts = cached.posts || [];
-      customers = cached.customers || [];
-      meets = cached.meets || [];
-      storageOk = true;
-    } else {
-      storageOk = false;
-      if (!DSP_MISS(e) && typeof fail === 'function' && dspOnline()) fail(e);
-      meets = DspContacts.seedMeetSpots(meets, null).meets;
-    }
-  }
-  let nightEnds = [];
-  try { nightEnds = await dspLoadNightEnds(); } catch (e) { nightEnds = []; }
-  const today = DspLogic.zoneParts(new Date(), DspLogic.resolveZone({ intlZone: readBrowserZone() })).iso;
-  const surfaced = [];
-  posts = posts.map(p => {
-    const n = DspLogic.surfaceDue(p, today);
-    if (n !== p && n.status !== p.status) surfaced.push(n);
-    return n === p ? p : n;
-  });
-  if (storageOk) {
-    for (const p of surfaced) {
-      try { await dspSave(Object.assign({}, p, { updated_at: new Date().toISOString() })); } catch (e) { /* still show it as open */ }
-    }
-    await dspStripDonePhotos(posts);
-  }
+function dspMountHandle(root, bag) {
+  const storageOk = bag.storageOk !== false;
   dspHandle = window._dspHandle = DspUI.mount(root, {
-    posts,
-    customers,
-    meets,
-    smsTemplates,
-    nightEnds,
+    posts: bag.posts || [],
+    customers: bag.customers || [],
+    meets: bag.meets || [],
+    smsTemplates: bag.smsTemplates || dspSmsTemplatesFallback(),
+    nightEnds: bag.nightEnds || [],
     storageOk,
+    tab: bag.tab || dspInitialTab(bag),
     night: document.body.classList.contains('night'),
     me: (typeof S !== 'undefined' && S.name) || '',
     meId: (typeof S !== 'undefined' && S.user && S.user.id) || '',
@@ -4997,5 +4972,93 @@ async function viewDispatch() {
     removeCustomer: dspDeleteCustomer,
     removeMeet: dspDeleteMeet,
     now: () => (typeof window !== 'undefined' && window.__dspNow ? new Date(window.__dspNow) : new Date()),
+  });
+  return dspHandle;
+}
+async function dspRefreshMountedDispatch() {
+  const handle = dspHandle;
+  if (!handle || handle.getState().destroyed) return;
+  try {
+    if (handle.pull) await handle.pull();
+  } catch (e) { /* keep the cached feed on screen */ }
+  try {
+    const nightEnds = await dspLoadNightEnds();
+    if (dspHandle === handle && !handle.getState().destroyed) handle.getState().nightEnds = nightEnds;
+  } catch (e) { /* Night End days can retry on the next pull */ }
+}
+async function viewDispatch(tabHint) {
+  dspTeardown();
+  document.body.classList.add('dsp-on');
+  if (window.DspPush) DspPush.markDispatchSeenAndClear();
+  if (typeof setHead === 'function') setHead('Dispatch');
+  const root = document.getElementById('app');
+  const tab = dspInitialTab({ tab: tabHint });
+  if (typeof persistDispatchTab === 'function') persistDispatchTab(tab);
+  const boot = dspReadBootCache();
+  if (boot.hadCache) {
+    dspMountHandle(root, {
+      posts: boot.posts,
+      customers: boot.customers,
+      meets: boot.meets,
+      smsTemplates: (window.DspSync && DspSync.readSmsTemplatesCache && DspSync.readSmsTemplatesCache()) || dspSmsTemplatesFallback(),
+      nightEnds: [],
+      storageOk: true,
+      tab,
+    });
+    dspRefreshMountedDispatch();
+    return;
+  }
+  root.innerHTML = '<p class="muted">Loading dispatch…</p>';
+  let posts = [];
+  let customers = [];
+  let meets = [];
+  let smsTemplates = dspSmsTemplatesFallback();
+  let storageOk = true;
+  try {
+    if (!dspOnline()) throw new Error('offline');
+    posts = await dspLoad();
+    customers = await dspLoadCustomers();
+    meets = await dspLoadMeets();
+    meets = await dspEnsureMeetSeed(meets, true);
+    smsTemplates = await dspLoadSmsTemplates();
+    dspCacheWrite(posts, customers, meets);
+  }
+  catch (e) {
+    const cached = dspReadBootCache();
+    smsTemplates = dspSmsTemplatesFallback();
+    if (cached.hadCache) {
+      posts = cached.posts || [];
+      customers = cached.customers || [];
+      meets = cached.meets || [];
+      storageOk = true;
+    } else {
+      storageOk = false;
+      if (!DSP_MISS(e) && typeof fail === 'function' && dspOnline()) fail(e);
+      meets = DspContacts.seedMeetSpots(meets, null).meets;
+    }
+  }
+  let nightEnds = [];
+  try { nightEnds = await dspLoadNightEnds(); } catch (e) { nightEnds = []; }
+  const today = DspLogic.zoneParts(new Date(), DspLogic.resolveZone({ intlZone: readBrowserZone() })).iso;
+  const surfaced = [];
+  posts = posts.map(p => {
+    const n = DspLogic.surfaceDue(p, today);
+    if (n !== p && n.status !== p.status) surfaced.push(n);
+    return n === p ? p : n;
+  });
+  if (storageOk) {
+    for (const p of surfaced) {
+      try { await dspSave(Object.assign({}, p, { updated_at: new Date().toISOString() })); } catch (e) { /* still show it as open */ }
+    }
+    await dspStripDonePhotos(posts);
+  }
+  dspMountHandle(root, {
+    posts,
+    customers,
+    meets,
+    smsTemplates,
+    nightEnds,
+    storageOk,
+    tab,
   });
 }

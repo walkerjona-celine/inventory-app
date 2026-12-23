@@ -696,7 +696,7 @@ const mapStable = await page.evaluate(() => {
     id: canvas && canvas._leaflet_id,
     sameObj: window._dspHandle.getState().leaflet === window.__mapObj,
     eta: (document.querySelector('#dsp-map-stops .dsp-eta') || {}).textContent || '',
-    stored: /depot\.gps|driverLat|driverLng|gpsTrail|"driverFix"/.test(JSON.stringify(localStorage)),
+    stored: Object.keys(localStorage).some(k => k !== 'depot.dsp.geocode' && /52\.15|52\.16|52\.1400|52\.1500|52\.1600/.test(localStorage.getItem(k) || '')),
   };
 });
 if (!mapIds.id || mapStable.id !== mapIds.id || !mapStable.sameObj || !/min/.test(mapStable.eta) || mapStable.stored) fail('map stays intact across gps ticks', JSON.stringify({ mapIds, mapStable }));
