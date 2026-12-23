@@ -68,6 +68,18 @@ const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  const frozen = Date.parse('2026-12-23T20:00:00.000Z');
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(frozen);
+      else super(...args);
+    }
+    static now() { return frozen; }
+  }
+  window.Date = FakeDate;
+});
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
 try { fs.mkdirSync(ARTIFACTS, { recursive: true }); } catch (e) { /* artifacts folder may already exist */ }
