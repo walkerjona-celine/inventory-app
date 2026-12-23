@@ -196,6 +196,9 @@ body.dsp-on header #who { display: none; }
 .home-unread-badge[hidden] { display: none !important; }
 .dsp-head { position: relative; z-index: 4; background: var(--bg); padding: 4px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; }
 .dsp-count-it { flex: 0 0 auto; min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid #bfdbfe; background: #fff; color: var(--chrome); font-size: 13px; font-weight: 800; }
+.dsp-past-wrap { margin: 10px 0 4px; }
+.dsp-past-days { min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid #bfdbfe; background: #fff; color: #3d4c5c; font-size: 13px; font-weight: 800; }
+.dsp-past-day { margin: 10px 0 4px; font-size: 14px; color: #3d4c5c; }
 .dsp-push-alerts { flex: 0 0 auto; min-height: 36px; padding: 6px 10px; border-radius: 999px; border: 1px solid #bfdbfe; background: #fff; color: var(--chrome); font-size: 13px; font-weight: 800; }
 .dsp-bell { display: inline-flex; align-items: center; gap: 4px; min-width: 36px; min-height: 32px; padding: 4px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,.55); background: transparent; color: #fff; }
 .dsp-bell.on { background: #fff; color: #2563eb; border-color: #fff; }

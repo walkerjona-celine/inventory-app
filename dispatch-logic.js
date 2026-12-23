@@ -1030,10 +1030,28 @@
     return res;
   }
   function postDay(post, timeZone) {
-    const stamp = (post && (post.completed_at || post.created_at)) || '';
+    const stamp = (post && (post.completed_at || post.updated_at || post.created_at)) || '';
     if (!stamp) return '';
     const parts = zoneParts(stamp, timeZone || 'America/Regina');
     return (parts && parts.iso) || '';
+  }
+  function isPastDone(post, todayIso, timeZone) {
+    if (!post || !isDoneStatus(post.status)) return false;
+    const day = postDay(post, timeZone);
+    return !!(day && todayIso && day < todayIso);
+  }
+  function isTodayDone(post, todayIso, timeZone) {
+    return !!(post && isDoneStatus(post.status) && postDay(post, timeZone) === todayIso);
+  }
+  function todayFeedPosts(posts, todayIso, timeZone) {
+    return (posts || []).filter(p => !isPastDone(p, todayIso, timeZone));
+  }
+  function pastDonePosts(posts, todayIso, timeZone) {
+    return (posts || []).filter(p => isPastDone(p, todayIso, timeZone)).slice().sort((a, b) => {
+      const day = String(postDay(b, timeZone)).localeCompare(String(postDay(a, timeZone)));
+      if (day) return day;
+      return String(b.completed_at || b.updated_at || '').localeCompare(String(a.completed_at || a.updated_at || ''));
+    });
   }
   function closedDaySet(closedDays) {
     const days = [];
@@ -1179,7 +1197,7 @@
     isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
     normalizeMeetTime, meetMinutes, parseMeetTime, meetTimeOf, meetTimeInputValue, isClosedMeetPost, meetSpotLook,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
-    postDay, undoLocked, localStampValue, zonedIso, insertCreatedAt,
+    postDay, isPastDone, isTodayDone, todayFeedPosts, pastDonePosts, undoLocked, localStampValue, zonedIso, insertCreatedAt,
     parseMoney, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
   };

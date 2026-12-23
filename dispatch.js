@@ -491,6 +491,7 @@ const DspUI = {
       pendingPaid: null,
       meetPickPostId: '',
       tally: null,
+      pastDaysOpen: false,
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
@@ -3338,6 +3339,23 @@ const DspUI = {
         if (state.tab === 'feed') renderFeed({ force: true });
       });
     }
+    function pastDaysHtml(past) {
+      if (!past || !past.length) return '';
+      const groups = [];
+      past.forEach(post => {
+        const day = L.postDay(post, state.timeZone) || 'Earlier';
+        const last = groups[groups.length - 1];
+        if (!last || last.day !== day) groups.push({ day: day, posts: [post] });
+        else last.posts.push(post);
+      });
+      const body = state.pastDaysOpen
+        ? `<div id="dsp-past-list">${groups.map(group => `<h3 class="dsp-past-day">${dspEsc(L.dayLabel(group.day, todayIso()) || group.day)}</h3>${group.posts.map(cardHtml).join('')}`).join('')}</div>`
+        : '';
+      return `<div class="dsp-past-wrap">
+        <button type="button" class="dsp-past-days" id="dsp-past-days" data-act="past-days" aria-expanded="${state.pastDaysOpen ? 'true' : 'false'}">${state.pastDaysOpen ? 'Hide past days' : 'Past days'}</button>
+        ${body}
+      </div>`;
+    }
     function renderFeed(opts) {
       opts = opts || {};
       if (state.destroyed) return;
@@ -3346,7 +3364,10 @@ const DspUI = {
       if (!opts.force && (state.paused || state.editingId)) { state.dirty = true; return; }
       const now = partsNow();
       const frozen = opts.keepFrozen ? state.frozenIds : null;
-      const ordered = L.orderPosts(state.posts, now, frozen);
+      const today = todayIso();
+      const visible = L.todayFeedPosts(state.posts, today, state.timeZone);
+      const ordered = L.orderPosts(visible, now, frozen);
+      const past = L.pastDonePosts(state.posts, today, state.timeZone);
       const y = feed.scrollTop;
       const sections = [
         ['done', 'Done', 'dsp-done', ''],
@@ -3362,7 +3383,7 @@ const DspUI = {
         if (!items.length && !empty) return '';
         const count = band === 'active' ? items.filter(p => !L.isNote(p)).length : items.length;
         return `<h2 class="dsp-sec" id="${id}">${title}${count ? ' <span class="dsp-count">' + count + '</span>' : ''}</h2>` + (items.length ? items.map(cardHtml).join('') : empty);
-      }).join('');
+      }).join('') + pastDaysHtml(past);
       feed.dataset.ids = ordered.map(p => p.id).join(',');
       if (state.editingId) {
         const ta = feed.querySelector('textarea.dsp-edit');
@@ -3820,6 +3841,11 @@ const DspUI = {
       const btn = e.target.closest('button');
       if (!btn || !feed.contains(btn)) return;
       if (btn.closest('.dsp-suggest') || !btn.dataset.act) return;
+      if (btn.id === 'dsp-past-days' || btn.dataset.act === 'past-days') {
+        state.pastDaysOpen = !state.pastDaysOpen;
+        renderFeed({ force: true });
+        return;
+      }
       const card = btn.closest('[data-id]');
       if (!card) return;
       if (btn.dataset.act === 'more') {
@@ -4224,7 +4250,11 @@ const DspUI = {
       const parts = partsNow();
       const clock = document.getElementById('dsp-clock');
       if (clock) clock.textContent = L.clockShort(parts);
-      if (state.lastIso && state.lastIso !== parts.iso) pull();
+      if (state.lastIso && state.lastIso !== parts.iso) {
+        state.pastDaysOpen = false;
+        if (state.tab === 'feed' && !state.paused && !state.editingId && !sheetLocked()) renderFeed({ force: true });
+        pull();
+      }
       state.lastIso = parts.iso;
       stick();
     }
@@ -4351,6 +4381,7 @@ const DspUI = {
       },
       getOrder() { return feed.dataset.ids || ''; },
       getState() { return state; },
+      tick,
       applyLiveFix,
       pause,
     };
@@ -4477,6 +4508,6 @@ async function viewDispatch() {
     saveSmsTemplates: dspSaveSmsTemplates,
     removeCustomer: dspDeleteCustomer,
     removeMeet: dspDeleteMeet,
-    now: () => new Date(),
+    now: () => (typeof window !== 'undefined' && window.__dspNow ? new Date(window.__dspNow) : new Date()),
   });
 }
