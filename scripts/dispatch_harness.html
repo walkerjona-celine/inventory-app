@@ -35,7 +35,7 @@ window.supabase = {
   createClient() {
     return {
       auth: {
-        async getSession() { return { data: { session: window.__store.session } }; },
+        async getSession() { return { data: { session: window.__store.session ? { access_token: 'test-token', user: window.__store.session.user } : null } }; },
         onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
         async signOut() { window.__store.session = null; return { error: null }; },
         async signInWithPassword({ email, password }) {
@@ -108,6 +108,19 @@ function run(st) {
   st.filters.forEach(([col, val]) => { out = out.filter(r => r[col] === val); });
   return { data: out, error: null };
 }
+window.__dspWalletRefresh = async function (date) {
+  const tally = window.__store.nextTally || {
+    total: 120, cash: 80, etransfer: 40, pickups: 10, expenses: 5, boxes: 3,
+    updatedAt: new Date().toISOString(), questions: window.__store.nextQuestions || []
+  };
+  tally.updatedAt = tally.updatedAt || new Date().toISOString();
+  const key = 'dsp:tally:' + date;
+  const rows = window.__store.settings;
+  const i = rows.findIndex(r => r.key === key);
+  const row = { key: key, value: JSON.stringify(tally), updated_at: tally.updatedAt };
+  if (i >= 0) rows[i] = row; else rows.push(row);
+  return { ok: true, tally: tally };
+};
 </script>
 <script src="../nightend-notes.js"></script>
 <script src="../app.js"></script>

@@ -348,6 +348,17 @@
     return best == null ? null : { asap: false, min: best };
   }
 
+  function isMeetSpotPost(post) {
+    return !!(post && String(post.meet_spot_id || post.meetSpotId || '').trim());
+  }
+  function timeScore(min, nowMin) {
+    if (min == null) return 0;
+    const delta = min - nowMin;
+    if (delta <= 0) return 12000 + Math.min(240, -delta);
+    if (delta <= 60) return 8000 + (60 - delta);
+    if (delta <= 180) return 5000 + (180 - delta);
+    return 2000;
+  }
   function priorityScore(post, now) {
     const p = asParts(now);
     const nowMin = p.hour * 60 + p.minute;
@@ -356,13 +367,10 @@
     if (commit && commit.asap) s += 15000;
     if (post && post.first_time) s += 9000;
     if (post && (post.status === 'progress' || post.status === 'in_progress')) s += 800;
-    if (commit && commit.min != null) {
-      const delta = commit.min - nowMin;
-      if (delta <= 0) s += 12000 + Math.min(240, -delta);
-      else if (delta <= 60) s += 8000 + (60 - delta);
-      else if (delta <= 180) s += 5000 + (180 - delta);
-      else s += 2000;
-    }
+    const meetTimed = meetTimeOf(post, p);
+    const timedMin = (commit && commit.min != null) ? commit.min : (meetTimed ? meetTimed.min : null);
+    s += timeScore(timedMin, nowMin);
+    if (isMeetSpotPost(post) && !(commit && commit.asap) && timedMin == null) s += 6000;
     return s;
   }
   function rankNotes(post, now) {
@@ -603,6 +611,78 @@
     if (paid) return paid;
     if (gross) return gross;
     return 0;
+  }
+  function isPickupCash(text) {
+    return /\bpick\s*up\s*cash\b/i.test(String(text || ''));
+  }
+  function hasProductHint(text) {
+    const lines = postLines(text).map(s => s.trim()).filter(Boolean);
+    const body = lines.length > 1 ? lines.slice(1) : lines;
+    return body.some(line => {
+      if (/^\$/.test(line)) return false;
+      if (/\b(?:boxes?|cartons?|pcs?)\b/i.test(line)) return true;
+      if (/^\d+(?:\.\d+)?\s*[A-Za-z]/.test(line)) return true;
+      if (/^\d+(?:\.\d+)?\s*$/.test(line)) return true;
+      return false;
+    });
+  }
+  function hasPriceHint(text) {
+    if (saleAmount(text) > 0) return true;
+    return /\$\s*\d/.test(String(text || '')) || /\b(?:total|price)\b/i.test(String(text || ''));
+  }
+  function paidMissing(text) {
+    if (isPickupCash(text)) return [];
+    const missing = [];
+    if (!hasProductHint(text)) missing.push('product');
+    if (!hasPriceHint(text)) missing.push('price or total');
+    return missing;
+  }
+  function tallyKey(iso) {
+    return 'dsp:tally:' + String(iso || '');
+  }
+  function parseTally(value) {
+    let raw = value;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw); } catch (e) { return null; }
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const questions = Array.isArray(raw.questions) ? raw.questions.map((q, i) => {
+      const item = q && typeof q === 'object' ? q : { prompt: String(q || '') };
+      return {
+        id: String(item.id || ('q' + i)),
+        postId: String(item.postId || item.post_id || ''),
+        prompt: String(item.prompt || item.message || item.text || ''),
+        proposedText: String(item.proposedText || item.proposed_text || item.edit || ''),
+      };
+    }).filter(q => q.postId && q.proposedText) : [];
+    return {
+      total: Number(raw.total) || 0,
+      cash: Number(raw.cash) || 0,
+      etransfer: Number(raw.etransfer) || 0,
+      pickups: Number(raw.pickups) || 0,
+      expenses: Number(raw.expenses) || 0,
+      boxes: Number(raw.boxes) || 0,
+      updatedAt: String(raw.updatedAt || raw.updated_at || ''),
+      questions: questions,
+    };
+  }
+  function timeAlreadyShown(post, label, meetLook) {
+    const want = String(label || '').trim();
+    if (!want) return false;
+    if (meetLook && (meetLook.label === want || String(meetLook.badge || '').indexOf(want) >= 0)) return true;
+    const text = String((post && post.text) || '');
+    if (text.indexOf(want) >= 0) return true;
+    const compact = want.replace(/\s+/g, '').toLowerCase();
+    const hay = text.replace(/\s+/g, '').toLowerCase();
+    if (compact && hay.indexOf(compact) >= 0) return true;
+    const m = want.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (m) {
+      const hour = String(+m[1]);
+      const ap = m[3].toLowerCase();
+      const loose = new RegExp('\\b(?:by|before|at|@|around|after|meet)?\\s*' + hour + '(?::' + m[2] + ')?\\s*' + ap + '?\\b', 'i');
+      if (loose.test(text)) return true;
+    }
+    return false;
   }
 
   function blankPost(text) {
@@ -1095,6 +1175,7 @@
     SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS, CLOSE_OUTCOMES,
     pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, clockShort, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
+    isMeetSpotPost, isPickupCash, paidMissing, tallyKey, parseTally, timeAlreadyShown,
     isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
     normalizeMeetTime, meetMinutes, parseMeetTime, meetTimeOf, meetTimeInputValue, isClosedMeetPost, meetSpotLook,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,

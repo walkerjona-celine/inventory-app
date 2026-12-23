@@ -1007,6 +1007,67 @@
     const next = src.slice(0, token.wordStart) + name + src.slice(token.caret);
     return { text: next, caret: token.wordStart + name.length };
   }
+  function meetLineMatch(line, meets) {
+    const raw = String(line || '').trim();
+    if (!raw) return null;
+    let hit = null;
+    (meets || []).map(coerceMeet).forEach(meet => {
+      if (hit) return;
+      const labels = uniq([meet.name].concat(meet.aliases || []).concat(meet.address ? [meet.address] : []));
+      if (labels.some(label => normText(label) && (normText(raw) === normText(label) || normText(raw).indexOf(normText(label)) >= 0))) hit = meet;
+    });
+    return hit;
+  }
+  function customerAddressLineMatch(line, customer) {
+    if (!customer) return false;
+    const raw = String(line || '').trim();
+    if (!raw) return false;
+    return savedAddresses(customer).some(addr => {
+      const place = addressPlaceLine(addr) || addr.text || '';
+      return place && (normText(raw) === normText(place) || normText(raw).indexOf(normText(place)) === 0 || normText(place).indexOf(normText(raw)) === 0);
+    });
+  }
+  function replaceMeetSpotInText(text, meet, meets, customer) {
+    const src = String(text || '');
+    const name = String((meet && (meet.name || meet)) || '').trim();
+    if (!name) return { text: src, caret: src.length };
+    const lines = src.split('\n');
+    const kept = [];
+    let placed = false;
+    lines.forEach((line, idx) => {
+      if (idx === 0) { kept.push(line); return; }
+      const meetHit = meetLineMatch(line, meets);
+      const homeHit = customerAddressLineMatch(line, customer);
+      if (meetHit || homeHit) {
+        if (!placed) { kept.push(name); placed = true; }
+        return;
+      }
+      kept.push(line);
+    });
+    if (!placed) {
+      if (kept.length <= 1) kept.push(name);
+      else kept.splice(1, 0, name);
+    }
+    const next = kept.join('\n');
+    return { text: next, caret: next.length };
+  }
+  function clearMeetSpotFromText(text, meets, customer) {
+    const src = String(text || '');
+    const lines = src.split('\n');
+    const kept = [];
+    lines.forEach((line, idx) => {
+      if (idx === 0) { kept.push(line); return; }
+      if (meetLineMatch(line, meets)) return;
+      kept.push(line);
+    });
+    const home = customer ? (savedAddresses(customer)[0] ? addressPlaceLine(savedAddresses(customer)[0]) : '') : '';
+    if (home && !kept.some(line => customerAddressLineMatch(line, customer))) {
+      if (kept.length <= 1) kept.push(home);
+      else kept.splice(1, 0, home);
+    }
+    const next = kept.join('\n');
+    return { text: next, caret: next.length };
+  }
   function applyMeetSpotInsert(text, caret, insert, opts) {
     const src = String(text || '');
     const name = String(insert || '').trim();
@@ -1014,6 +1075,12 @@
     let at = caret == null ? src.length : Math.max(0, Math.min(src.length, Number(caret) || 0));
     if (!placed) at = src.length;
     if (!name) return { text: src, caret: at };
+    if (opts && opts.replace) {
+      const customer = opts.customer || null;
+      const meets = opts.meets || [];
+      const hasExisting = src.split('\n').some((line, idx) => idx > 0 && (meetLineMatch(line, meets) || customerAddressLineMatch(line, customer)));
+      if (hasExisting) return replaceMeetSpotInText(src, { name: name }, meets, customer);
+    }
     if (!src.trim()) return { text: name, caret: name.length };
 
     const firstBreak = src.indexOf('\n');
@@ -1098,6 +1165,12 @@
     if (kind === 'meet') return applyMeetSuggestInsert(text, caret, insert);
     const token = composerToken(text, caret);
     const src = String(text || '');
+    if (kind === 'customer' && token.lineIndex === 0) {
+      const breakAt = src.slice(token.lineStart).indexOf('\n');
+      const lineEnd = breakAt < 0 ? src.length : token.lineStart + breakAt;
+      const next = src.slice(0, token.lineStart) + insert + src.slice(lineEnd);
+      return { text: next, caret: token.lineStart + String(insert).length };
+    }
     const next = src.slice(0, token.wordStart) + insert + src.slice(token.caret);
     return { text: next, caret: token.wordStart + String(insert).length };
   }
@@ -1668,7 +1741,7 @@
 
   function isPostKey(key) {
     const k = String(key || '');
-    return k.indexOf('dsp:') === 0 && k.indexOf('dsp:cust:') !== 0 && k.indexOf('dsp:meet:') !== 0 && k.indexOf('dsp:meet-seed:') !== 0 && k.indexOf('dsp:push:') !== 0 && k.indexOf('media:') !== 0 && k !== 'dsp:sms_templates';
+    return k.indexOf('dsp:') === 0 && k.indexOf('dsp:cust:') !== 0 && k.indexOf('dsp:meet:') !== 0 && k.indexOf('dsp:meet-seed:') !== 0 && k.indexOf('dsp:push:') !== 0 && k.indexOf('dsp:tally:') !== 0 && k.indexOf('media:') !== 0 && k !== 'dsp:sms_templates';
   }
   function customerKey(id) { return 'dsp:cust:' + id; }
   function meetKey(id) { return 'dsp:meet:' + id; }
@@ -1682,7 +1755,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, postMeetSpot, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert, replaceMeetSpotInText, clearMeetSpotFromText, meetLineMatch, customerAddressLineMatch,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,

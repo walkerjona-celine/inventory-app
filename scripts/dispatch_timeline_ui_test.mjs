@@ -122,7 +122,7 @@ const aboveSlot = await page.evaluate(() => {
     drawer: document.getElementById('dsp-compose-drawer') && !document.getElementById('dsp-compose-drawer').hidden,
   };
 });
-if (!aboveSlot.between || !/Set time/.test(aboveSlot.chip) || aboveSlot.value !== aboveSlot.expected || !aboveSlot.drawer) fail('insert above preset', JSON.stringify(aboveSlot));
+if (!aboveSlot.between || !/Backdate Post/.test(aboveSlot.chip) || aboveSlot.value !== aboveSlot.expected || !aboveSlot.drawer) fail('insert above preset', JSON.stringify(aboveSlot));
 else ok('Insert post above presets a time between the neighboring posts');
 await post('Driver\n$15');
 
@@ -184,6 +184,8 @@ await page.evaluate(() => {
   opt.click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const paid = await page.evaluate(() => {
   const st = window._dspHandle.getState();
   const post = st.posts.find(p => p.text === 'Customer B early\n$7');
@@ -296,6 +298,8 @@ await page.evaluate(() => {
   [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid').click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const beforeNight = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer A\n$20');
   return { undo: !!(el && el.querySelector('button[data-act="reopen"]')) };

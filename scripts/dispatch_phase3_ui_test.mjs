@@ -154,14 +154,15 @@ const feedTools = await page.evaluate(() => {
   return {
     google: !!(sheet && [...sheet.querySelectorAll('a')].some(a => /Google Maps/.test(a.textContent) && /google\.com\/maps/.test(a.href))),
     apple: !!(sheet && [...sheet.querySelectorAll('a')].some(a => /Apple Maps/.test(a.textContent) && /maps\.apple\.com/.test(a.href))),
-    call: !!(sheet && [...sheet.querySelectorAll('a')].some(a => a.textContent.trim() === 'Call' && /^tel:/.test(a.getAttribute('href') || ''))),
-    text: !!(sheet && [...sheet.querySelectorAll('a')].some(a => a.textContent.trim() === 'Text' && /^sms:/.test(a.getAttribute('href') || ''))),
+    call: !!(sheet && [...sheet.querySelectorAll('a,button')].some(a => a.textContent.trim() === 'Call')),
+    text: !!(sheet && [...sheet.querySelectorAll('a,button')].some(a => a.textContent.trim() === 'Text')),
     five: !!(sheet && [...sheet.querySelectorAll('a')].some(a => a.textContent.trim() === '5 mins away' && /body=/.test(a.getAttribute('href') || ''))),
+    meet: !!(sheet && [...sheet.querySelectorAll('button')].some(b => /Meet Spot/.test(b.textContent))),
     faceMaps: [...document.querySelectorAll('#dsp-feed article a')].some(a => /Google Maps/.test(a.textContent)),
   };
 });
-if (!feedTools.google || !feedTools.apple || !feedTools.call || !feedTools.text || !feedTools.five || feedTools.faceMaps) fail('feed road tools', JSON.stringify(feedTools));
-else ok('More sheet offers Maps, Call, Text, and ETA chips');
+if (!feedTools.google || !feedTools.apple || feedTools.call || feedTools.text || !feedTools.five || !feedTools.meet || feedTools.faceMaps) fail('feed road tools', JSON.stringify(feedTools));
+else ok('More sheet offers Maps, ETA chips, and Meet Spot without Call or Text rows');
 await page.click('#sheet-close');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 await page.evaluate(() => {
@@ -218,6 +219,8 @@ await page.evaluate(() => {
   if (opt) opt.click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
 await page.waitForSelector('#dsp-map');
 const afterDone = await page.evaluate(() => [...document.querySelectorAll('.dsp-map-stop')].map(el => el.innerText).join('\n'));
