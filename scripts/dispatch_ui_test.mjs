@@ -118,7 +118,7 @@ if (emptyBlurH > 52) fail('empty blur shrinks composer', String(emptyBlurH));
 else ok('blurring an empty composer shrinks it back to the slim bar');
 await page.click('#dsp-plus');
 const drawerLabels = await page.$$eval('.dsp-compose-flags .chip', els => els.map(el => el.textContent.trim()));
-if (drawerLabels.join('|') !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste') fail('composer drawer labels', drawerLabels.join('|'));
+if (drawerLabels.join('|') !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post') fail('composer drawer labels', drawerLabels.join('|'));
 else ok('plus drawer shows New Customer, Pick Customer, Future Post, Meet Spot, and Paste');
 const composeBefore = await page.$eval('.dsp-compose', el => el.getBoundingClientRect().height);
 await page.click('#dsp-park');
@@ -272,6 +272,8 @@ await page.evaluate(() => {
   const opt = [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid');
   if (opt) opt.click();
 });
+await delay(50);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
 await delay(50);
 const delivered = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => (node.querySelector('.dsp-text') || {}).textContent === 'circle me');

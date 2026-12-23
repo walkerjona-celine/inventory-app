@@ -262,6 +262,8 @@ await page.evaluate(() => {
 await page.waitForSelector('#dsp-close-menu .dsp-close-opt');
 await page.click('#dsp-close-menu .dsp-close-opt.primary');
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const paid = await cardInfo('Customer D');
 if (!paid || !paid.done || paid.doneBadge !== 'Paid' || isGreen(paid.bg) || isGreen(paid.border) || isGreen(paid.doneBadgeBg) || isGreen(paid.statusBg)) fail('Paid post has no green surface', JSON.stringify(paid));
 else ok('a Paid post uses a muted slate surface with no green background, border, or Status button');
@@ -405,11 +407,14 @@ else ok('clearing Meet time leaves an open Meet Spot card blue with stripe and b
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer R/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  if (el) el.scrollIntoView({ block: 'center' });
   el.querySelector('button.dsp-status').click();
 });
 await page.waitForSelector('#dsp-close-menu .dsp-close-opt');
-await page.click('#dsp-close-menu .dsp-close-opt.primary');
+await page.evaluate(() => { document.querySelector('#dsp-close-menu .dsp-close-opt.primary').click(); });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const closed = await cardInfo('Customer R');
 if (!closed || closed.meet || closed.urgent || closed.badge || closed.banner || closed.stripeWidth >= 6) fail('closed Meet Spot returns to normal', JSON.stringify(closed));
 else ok('a completed Meet Spot post returns to normal styling');

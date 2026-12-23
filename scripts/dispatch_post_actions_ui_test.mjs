@@ -89,45 +89,50 @@ const layout = await page.evaluate(() => {
   const editAt = labels.indexOf('Edit');
   const maps = chips.find(c => c.text === 'Google Maps');
   const apple = chips.find(c => c.text === 'Apple Maps');
-  const call = chips.find(c => c.text === 'Call');
-  const text = chips.find(c => c.text === 'Text');
   const five = chips.find(c => c.text === '5 mins away');
+  const eta = chips.filter(c => /mins away|^Here$|^White Pick Up$/.test(c.text));
   return {
     labels,
     sheetW: sheetBox.width,
     chips,
+    eta,
     order: hereAt >= 0 && editAt > hereAt
       && labels.indexOf('Google Maps') < editAt
       && labels.indexOf('Apple Maps') < editAt
-      && labels.indexOf('Call') < editAt
-      && labels.indexOf('Text') < editAt
+      && labels.indexOf('Call') < 0
+      && labels.indexOf('Text') < 0
       && labels.indexOf('5 mins away') < editAt
       && labels.indexOf('10 mins away') < editAt
+      && labels.indexOf('White Pick Up') < editAt
+      && labels.indexOf('Set Meet Spot') > editAt
       && labels.indexOf('No Answer') > editAt
       && labels.indexOf('Future Post') > labels.indexOf('No Answer')
       && labels.indexOf('Claim') > labels.indexOf('Future Post')
       && labels.indexOf('New Customer') > labels.indexOf('Claim')
       && labels.indexOf('Copy') > labels.indexOf('New Customer')
       && labels.indexOf('Delete') > labels.indexOf('Copy'),
-    links: !!(maps && /google\.com\/maps/.test(maps.href) && apple && /maps\.apple\.com/.test(apple.href) && call && /^tel:/.test(call.href) && text && /^sms:/.test(text.href) && five && /body=/.test(five.href)),
+    links: !!(maps && /google\.com\/maps/.test(maps.href) && apple && /maps\.apple\.com/.test(apple.href) && five && /body=/.test(five.href)),
   };
 });
 
 if (!layout.order) fail('Post actions order', layout.labels.join('|'));
-else ok('Maps, Call, Text, and ETAs sit above Edit, No Answer, Future Post, Claim, and New Customer');
+else ok('Maps, ETA chips, and Meet Spot sit above Edit, No Answer, Future Post, Claim, and New Customer');
 if (!layout.links) fail('Post actions links', JSON.stringify(layout.chips.map(c => ({ text: c.text, href: c.href }))));
-else ok('Post actions keep Google Maps, Apple Maps, tel, and sms links');
+else ok('Post actions keep Google Maps, Apple Maps, and sms ETA links');
 
-const widths = layout.chips.map(c => c.w);
-const heights = layout.chips.map(c => c.h);
-const pads = [...new Set(layout.chips.map(c => c.pad))];
-const radii = [...new Set(layout.chips.map(c => c.radius))];
+const etaTops = [...new Set(layout.eta.map(c => Math.round(c.h) && 1))];
+const stacked = layout.chips.filter(c => !/mins away|^Here$|^White Pick Up$/.test(c.text));
+const widths = stacked.map(c => c.w);
+const heights = stacked.map(c => c.h);
+const pads = [...new Set(stacked.map(c => c.pad))];
+const radii = [...new Set(stacked.map(c => c.radius))];
 const widthSpread = Math.max(...widths) - Math.min(...widths);
 const heightSpread = Math.max(...heights) - Math.min(...heights);
-const fullWidth = layout.chips.every(c => Math.abs(c.w - layout.sheetW) <= 1);
-if (widthSpread > 0.5 || heightSpread > 0.5 || pads.length !== 1 || radii.length !== 1 || !fullWidth) {
-  fail('uniform Post actions buttons', JSON.stringify({ sheetW: layout.sheetW, widthSpread, heightSpread, pads, radii, chips: layout.chips.map(c => ({ text: c.text, w: Math.round(c.w), h: Math.round(c.h), pad: c.pad, radius: c.radius })) }));
-} else ok('every Post actions button is the same full width, height, padding, and pill shape');
+const fullWidth = stacked.every(c => Math.abs(c.w - layout.sheetW) <= 1);
+const etaRow = layout.eta.length === 4 && layout.eta.every(c => c.w < layout.sheetW * 0.55);
+if (widthSpread > 0.5 || heightSpread > 0.5 || pads.length !== 1 || radii.length !== 1 || !fullWidth || !etaRow) {
+  fail('uniform Post actions buttons', JSON.stringify({ sheetW: layout.sheetW, widthSpread, heightSpread, pads, radii, etaRow, chips: layout.chips.map(c => ({ text: c.text, w: Math.round(c.w), h: Math.round(c.h), pad: c.pad, radius: c.radius })) }));
+} else ok('Post actions rows stay full width and the four quick-text presets share a compact 2x2 grid');
 
 const offCenter = layout.chips.filter(c => c.dx > 2 || c.dy > 2);
 if (offCenter.length) fail('centered Post actions labels', JSON.stringify(offCenter.map(c => ({ text: c.text, dx: Number(c.dx.toFixed(2)), dy: Number(c.dy.toFixed(2)) }))));
@@ -143,10 +148,10 @@ await page.evaluate(() => {
 await page.waitForSelector('#dsp-sheet');
 const plain = await page.evaluate(() => {
   const labels = [...document.querySelectorAll('#dsp-sheet .dsp-post-sheet a.chip, #dsp-sheet .dsp-post-sheet button.chip')].map(el => el.textContent.trim());
-  return { labels, hasRoad: labels.some(t => /Google Maps|Apple Maps|Call|Text|mins away|^Here$/.test(t)) };
+  return { labels, hasRoad: labels.some(t => /Google Maps|Apple Maps|Call|Text|mins away|^Here$|White Pick Up/.test(t)) };
 });
-if (plain.hasRoad || plain.labels[0] !== 'Edit' || !plain.labels.includes('No Answer') || !plain.labels.includes('Copy')) fail('plain post hides missing road tools', JSON.stringify(plain));
-else ok('a post with no place or phone still opens Edit first and hides Maps, Call, Text, and ETAs');
+if (plain.hasRoad || plain.labels[0] !== 'Edit' || !plain.labels.includes('No Answer') || !plain.labels.includes('Copy') || !plain.labels.includes('Set Meet Spot')) fail('plain post hides missing road tools', JSON.stringify(plain));
+else ok('a post with no place or phone still opens Edit first and hides Maps and ETAs');
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');

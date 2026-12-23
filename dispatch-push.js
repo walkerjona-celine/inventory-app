@@ -267,10 +267,12 @@
     const el = btn || (typeof document !== 'undefined' ? document.getElementById('dsp-push-alerts') : null);
     if (!el) return alertsOn();
     const on = alertsOn();
-    el.textContent = on ? 'Alerts On' : 'Alerts';
     el.classList.toggle('on', on);
     el.setAttribute('aria-pressed', on ? 'true' : 'false');
     el.setAttribute('aria-label', on ? 'Alerts On' : 'Alerts');
+    el.innerHTML = on
+      ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 1 6 6v3.2l1.4 2.3A1 1 0 0 1 18.5 16h-13a1 1 0 0 1-.9-1.5L6 12.2V9a6 6 0 0 1 6-6zm0 18a2.5 2.5 0 0 0 2.4-2h-4.8A2.5 2.5 0 0 0 12 21z"/></svg><span class="dsp-bell-state">On</span>'
+      : '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M12 4a5.5 5.5 0 0 1 5.5 5.5v3.1l1.2 2A1 1 0 0 1 17.8 16H6.2a1 1 0 0 1-.9-1.4l1.2-2V9.5A5.5 5.5 0 0 1 12 4zm0 16.2a2.2 2.2 0 0 0 2.1-1.7H9.9A2.2 2.2 0 0 0 12 20.2z"/></svg><span class="dsp-bell-state">Off</span>';
     return on;
   }
 

@@ -6,7 +6,7 @@
 (function (root) {
   const C = root.DspContacts;
   const URBAN_KMH = 40;
-  const ETA_TEMPLATES = ['5 mins away', '10 mins away', 'Here'];
+  const ETA_TEMPLATES = ['5 mins away', '10 mins away', 'Here', 'White Pick Up'];
 
   function finitePin(lat, lng) {
     const y = Number(lat);
@@ -365,6 +365,7 @@
     '15 minutes',
     'Just pulled up / outside now',
     "I'm at the meet spot",
+    'White Pick Up',
   ];
   function telHref(phone) {
     const n = C ? C.digits(phone) : String(phone || '').replace(/\D+/g, '');
@@ -468,11 +469,15 @@
     const meetHit = C ? C.matchMeet(text, meets, customers, resolved) : { kind: 'none' };
     const pasted = parsePin(text);
     const cust = resolved && resolved.customer;
-    const meet = meetHit && meetHit.kind === 'match' ? meetHit.meet : null;
+    const savedMeet = C && C.postMeetSpot ? C.postMeetSpot(post, meets, customers) : null;
+    const meet = savedMeet || (meetHit && meetHit.kind === 'match' ? meetHit.meet : null);
     const explicit = C && C.explicitAddressInPost ? C.explicitAddressInPost(text) : '';
     let pin = pasted;
     let address = '';
-    if (explicit) {
+    if (savedMeet) {
+      address = savedMeet.address || savedMeet.name || '';
+      if (!pin && C.meetHasPin(savedMeet)) pin = finitePin(savedMeet.lat, savedMeet.lng);
+    } else if (explicit) {
       address = explicit;
       if (!pin) pin = pinForAddressText(explicit, customers, meets);
     } else if (meet) {

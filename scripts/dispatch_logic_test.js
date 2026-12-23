@@ -75,6 +75,11 @@ ok('a leftover rush flag does not change priority', L.priorityScore(leftoverRush
 ok('sooner time outranks later time', L.priorityScore(soon, afternoon) > L.priorityScore(later, afternoon));
 ok('past due outranks a later stop', L.priorityScore({ text: 'Sam by 1pm', status: 'open' }, afternoon) > L.priorityScore(later, afternoon));
 ok('asap outranks a new customer', L.priorityScore({ text: 'asap Sam', status: 'open' }, afternoon) > L.priorityScore(fresh, afternoon));
+ok('untimed Meet Spot outranks a plain stop', L.priorityScore({ text: 'Sam 2 boxes', status: 'open', meet_spot_id: 'sample-cafe' }, afternoon) > L.priorityScore(plain, afternoon));
+ok('meet_time feeds time-based ordering', L.priorityScore({ text: 'Sam 2 boxes', status: 'open', meet_spot_id: 'sample-cafe', meet_time: '15:00', meet_time_manual: true }, afternoon) > L.priorityScore({ text: 'Sam 2 boxes', status: 'open', meet_spot_id: 'sample-cafe', meet_time: '18:00', meet_time_manual: true }, afternoon));
+ok('Paid missing product and total', L.paidMissing('Sam').join(',') === 'product,price or total');
+ok('Pick up Cash skips the Paid missing check', L.paidMissing('Pick up Cash').length === 0);
+ok('complete Paid post has nothing missing', L.paidMissing('Sam\n2 boxes\n$40').length === 0);
 
 // Feed order: done, scheduled, no-answer, then open by priority.
 const feed = [
@@ -267,6 +272,12 @@ ok('Done before the local date rolls is locked', L.undoLocked(doneBeforeRollover
 ok('open posts are not locked', !L.undoLocked({ text: 'Customer A', status: 'open', created_at: '2026-12-20T18:00:00.000Z' }, TODAY, ZONE, []));
 ok('saved Night End locks that day', L.undoLocked(doneToday, TODAY, ZONE, [TODAY]));
 ok('Night End records can be objects', L.undoLocked(doneToday, TODAY, ZONE, [{ business_date: TODAY }]));
+ok('yesterday Done stays off today feed', L.todayFeedPosts([doneYesterday, doneToday], TODAY, ZONE).every(p => p !== doneYesterday) && L.pastDonePosts([doneYesterday, doneToday], TODAY, ZONE)[0] === doneYesterday);
+ok('today Done stays on today feed', L.isTodayDone(doneToday, TODAY, ZONE) && L.todayFeedPosts([doneToday], TODAY, ZONE).length === 1);
+ok('yesterday open post stays on today feed', L.todayFeedPosts([{ text: 'Sam open', status: 'open', created_at: '2026-12-20T18:00:00.000Z' }], TODAY, ZONE).length === 1);
+ok('carried-over post completed today counts as today Done', L.isTodayDone({ text: 'Sam', status: 'done', created_at: '2026-12-20T18:00:00.000Z', completed_at: '2026-12-21T18:30:00.000Z' }, TODAY, ZONE));
+ok('missing completed_at falls back to updated_at', L.postDay({ status: 'done', updated_at: '2026-12-21T18:30:00.000Z', created_at: '2026-12-20T18:00:00.000Z' }, ZONE) === TODAY);
+ok('feed rolls to the next local day', L.todayFeedPosts([doneToday], '2026-12-22', ZONE).length === 0 && L.pastDonePosts([doneToday], '2026-12-22', ZONE).length === 1);
 eq('local stamp in the dispatch zone', L.localStampValue('2026-12-21T18:05:00.000Z', ZONE), '2026-12-21T12:05');
 eq('set time converts back to UTC', L.zonedIso('2026-12-21T12:05', ZONE), '2026-12-21T18:05:00.000Z');
 

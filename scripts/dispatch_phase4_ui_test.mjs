@@ -97,7 +97,7 @@ const layout = await page.evaluate(() => {
     hint: !!hint,
     openBtn,
     pocket: !!document.getElementById('dsp-pocket'),
-    alerts: ((document.getElementById('dsp-push-alerts') || {}).textContent || '').trim(),
+    alerts: ((document.getElementById('dsp-push-alerts') || {}).getAttribute('aria-label') || ''),
     plus: (document.getElementById('dsp-plus') || {}).textContent || '',
     drawerDisplay: getComputedStyle(document.getElementById('dsp-compose-drawer')).display,
   };
@@ -109,7 +109,7 @@ else ok('Feed, Map, Customers, and Meet Spots stay uncut on one slim row');
 if (!/^\d{1,2}:\d{2} (AM|PM)$/.test(layout.clock.trim()) || layout.headerH > 56) fail('slim top bar clock', JSON.stringify(layout));
 else ok('Dispatch top bar stays slim with a compact clock');
 if (layout.pocket || layout.alerts !== 'Alerts' || layout.hint || layout.openBtn || layout.plus.trim() !== '+' || layout.drawerDisplay !== 'none') fail('telegram feed chrome', JSON.stringify(layout));
-else ok('Feed keeps a compact Alerts pill and slim composer without a Wallet bar');
+else ok('Feed keeps a compact Alerts bell and slim composer without a Wallet bar');
 if (layout.jumpText !== '↓ Active' || layout.jumpLabel !== '↓ Active' || layout.jumpTitle !== '↓ Active') fail('jump button label', JSON.stringify(layout));
 else ok('Feed jump button reads ↓ Active');
 
@@ -154,19 +154,20 @@ const alertsHead = await page.evaluate(() => {
   return {
     pocket: !!document.getElementById('dsp-pocket'),
     sheet: !!document.getElementById('dsp-sheet'),
-    alerts: alerts ? alerts.textContent.trim() : '',
-    rightAligned: !!(headBox && alertsBox && Math.abs(headBox.right - alertsBox.right) <= 2),
+    alerts: alerts ? (alerts.getAttribute('aria-label') || '') : '',
+    inHeader: !!(alerts && alerts.closest('header#top')),
+    countIt: !!document.getElementById('dsp-count-it'),
   };
 });
-if (alertsHead.pocket || alertsHead.sheet || alertsHead.alerts !== 'Alerts' || !alertsHead.rightAligned) fail('alerts toolbar', JSON.stringify(alertsHead));
-else ok('Alerts stays a compact right-aligned pill with no Wallet details sheet');
+if (alertsHead.pocket || alertsHead.sheet || alertsHead.alerts !== 'Alerts' || !alertsHead.inHeader || !alertsHead.countIt) fail('alerts toolbar', JSON.stringify(alertsHead));
+else ok('Alerts stays a compact header bell and Count It sits on the Dispatch strip');
 
 await page.click('#dsp-plus');
 const drawer = await page.evaluate(() => ({
   hidden: document.getElementById('dsp-compose-drawer').hidden,
   labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
 }));
-if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste') fail('plus drawer', JSON.stringify(drawer));
+if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post') fail('plus drawer', JSON.stringify(drawer));
 else ok('plus opens New Customer, Pick Customer, Future Post, Meet Spot, and Paste');
 
 async function post(text) {
@@ -612,7 +613,7 @@ const composerMeet = await page.evaluate(() => ({
   note: !!document.getElementById('dsp-note'),
   labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
 }));
-if (!composerMeet.meet || composerMeet.note || composerMeet.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste') fail('composer meet spot button', JSON.stringify(composerMeet));
+if (!composerMeet.meet || composerMeet.note || composerMeet.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post') fail('composer meet spot button', JSON.stringify(composerMeet));
 else ok('composer row has Meet Spot and no Note button');
 const notePost = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sample drop-off/.test((node.querySelector('.dsp-text') || {}).textContent || ''));

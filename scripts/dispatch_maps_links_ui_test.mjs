@@ -145,11 +145,11 @@ await delay(80);
 
 const feed = await page.evaluate(() => {
   const street = [...document.querySelectorAll('#dsp-feed article')].find(node => /101 Centennial Dr/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  const meet = [...document.querySelectorAll('#dsp-feed article')].find(node => /Cheese Toast/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const meet = [...document.querySelectorAll('#dsp-feed article')].find(node => /Cheesetoast Restaurant|Cheese Toast/.test(node.innerText || ''));
   const streetText = street && street.querySelector('.dsp-text');
   const meetText = meet && meet.querySelector('.dsp-text');
   const streetAddr = streetText && [...streetText.querySelectorAll('a.dsp-addr-link')].find(a => a.textContent.trim() === '101 Centennial Dr');
-  const meetAddr = meetText && [...meetText.querySelectorAll('a.dsp-addr-link')].find(a => a.textContent.trim() === 'Cheese Toast');
+  const meetAddr = meet && [...meet.querySelectorAll('.dsp-dest a.dsp-addr-link, a.dsp-addr-link')].find(a => /Cheesetoast Restaurant|Cheese Toast/.test(a.textContent.trim()));
   return {
     streetRaw: streetText && streetText.textContent,
     meetRaw: meetText && meetText.textContent,
@@ -162,13 +162,13 @@ const feed = await page.evaluate(() => {
 });
 if (feed.streetRaw !== 'Riley Cho\n101 Centennial Dr\n2 co\n$60') fail('street post stayed multi-line', JSON.stringify(feed.streetRaw));
 else ok('Feed street-address post keeps each line verbatim');
-if (feed.meetRaw !== 'Riley Cho\nCheese Toast\n1 r\n$120') fail('meet post stayed multi-line', JSON.stringify(feed.meetRaw));
-else ok('Feed Meet Spot post keeps each line verbatim');
+if (feed.meetRaw !== 'Riley Cho\n1 r\n$120') fail('meet post stayed multi-line', JSON.stringify(feed.meetRaw));
+else ok('Feed Meet Spot post keeps the remaining lines and shows the spot in the address slot');
 if (feed.name !== 'Riley Cho') fail('feed customer name link', JSON.stringify(feed));
 else ok('saved customer name on the Feed stays tappable');
 if (!mapsHref(feed.streetHref) || !/101%20Centennial%20Dr/.test(feed.streetHref || '')) fail('feed street maps link', feed.streetHref);
 else ok('Feed street address line opens Google Maps driving directions');
-if (!mapsHref(feed.meetHref) || !/52\.129867/.test(feed.meetHref || '')) fail('feed meet maps link', feed.meetHref);
+if (!mapsHref(feed.meetHref) || !/52\.129867/.test(feed.meetHref || '')) fail('feed meet maps link', JSON.stringify(feed));
 else ok('Feed Meet Spot line opens Google Maps driving directions to that spot');
 if (!feed.productPlain || !feed.pricePlain) fail('product or price became a map link', JSON.stringify(feed));
 else ok('product and price lines stay plain text');
@@ -202,6 +202,8 @@ await page.evaluate(() => {
   if (opt) opt.click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const delivered = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /101 Centennial Dr/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   const link = el && el.querySelector('.dsp-text a.dsp-addr-link');

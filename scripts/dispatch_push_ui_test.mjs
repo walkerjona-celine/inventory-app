@@ -86,8 +86,8 @@ const alertsOff = await page.$eval('#dsp-push-alerts', el => ({
   text: el.textContent.trim(),
   pressed: el.getAttribute('aria-pressed'),
 }));
-if (alertsOff.text !== 'Alerts' || alertsOff.pressed !== 'false') fail('alerts toggle starts off', JSON.stringify(alertsOff));
-else ok('Dispatch header shows a compact Alerts toggle');
+if (alertsOff.pressed !== 'false' || !/Off/.test(alertsOff.text)) fail('alerts toggle starts off', JSON.stringify(alertsOff));
+else ok('Dispatch header shows a compact Alerts bell');
 
 await page.evaluate(() => { window.__dspForceIosSafari = true; });
 await page.click('#dsp-push-alerts');
@@ -125,7 +125,7 @@ await page.evaluate(() => {
   });
 });
 await page.click('#dsp-push-alerts');
-await page.waitForFunction(() => (document.getElementById('dsp-push-alerts') || {}).textContent.trim() === 'Alerts On');
+await page.waitForFunction(() => (document.getElementById('dsp-push-alerts') || {}).getAttribute('aria-pressed') === 'true');
 const alertsOn = await page.evaluate(() => {
   const btn = document.getElementById('dsp-push-alerts');
   const row = (window.__store.settings || []).find(r => String(r.key || '').indexOf('dsp:push:') === 0);
@@ -141,18 +141,18 @@ const alertsOn = await page.evaluate(() => {
     hasSub: !!(rec && rec.subscription && rec.subscription.endpoint),
   };
 });
-if (alertsOn.text !== 'Alerts On' || alertsOn.pressed !== 'true' || alertsOn.stored !== '1' || !alertsOn.hasSub) {
+if (!/On/.test(alertsOn.text) || alertsOn.pressed !== 'true' || alertsOn.stored !== '1' || !alertsOn.hasSub) {
   fail('enabling alerts', JSON.stringify(alertsOn));
 } else ok('Alerts On saves the phone subscription');
 
 await page.click('#dsp-push-alerts');
-await page.waitForFunction(() => (document.getElementById('dsp-push-alerts') || {}).textContent.trim() === 'Alerts');
+await page.waitForFunction(() => (document.getElementById('dsp-push-alerts') || {}).getAttribute('aria-pressed') === 'false');
 const alertsCleared = await page.evaluate(() => ({
   text: (document.getElementById('dsp-push-alerts') || {}).textContent.trim(),
   stored: localStorage.getItem('depot.dsp.pushOn'),
   rows: (window.__store.settings || []).filter(r => String(r.key || '').indexOf('dsp:push:') === 0).length,
 }));
-if (alertsCleared.text !== 'Alerts' || alertsCleared.rows !== 0) fail('disabling alerts', JSON.stringify(alertsCleared));
+if (!/Off/.test(alertsCleared.text) || alertsCleared.rows !== 0) fail('disabling alerts', JSON.stringify(alertsCleared));
 else ok('turning Alerts off removes the saved subscription');
 
 await page.click('#homeBtn');

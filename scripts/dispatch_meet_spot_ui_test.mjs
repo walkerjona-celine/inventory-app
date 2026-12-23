@@ -113,7 +113,7 @@ await page.waitForSelector('#dsp-text');
 
 await page.click('#dsp-plus');
 const drawer = await page.$$eval('.dsp-compose-flags .chip', els => els.map(el => el.textContent.trim()));
-if (drawer.join('|') !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste' || drawer.indexOf('Note') >= 0) fail('composer row', drawer.join('|'));
+if (drawer.join('|') !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post' || drawer.indexOf('Note') >= 0) fail('composer row', drawer.join('|'));
 else ok('composer row has Meet Spot and no Note button');
 
 await page.evaluate(async () => {
@@ -203,8 +203,8 @@ await setField(page, '#dsp-text', 'Pat Ng\n2 CF\nCheese Toast\n$40');
 await page.click('#dsp-post');
 await delay(80);
 const postedMeet = await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Cheese Toast/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  const link = el && [...el.querySelectorAll('a.dsp-addr-link')].find(a => a.textContent.trim() === 'Cheese Toast');
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Pat Ng/.test(node.innerText || '') && /Cheesetoast Restaurant|Cheese Toast/.test(node.innerText || ''));
+  const link = el && [...el.querySelectorAll('a.dsp-addr-link')].find(a => /Cheesetoast Restaurant|Cheese Toast/.test(a.textContent.trim()));
   const stop = DspMap.resolveStop({ text: 'Pat Ng\n2 CF\nCheese Toast\n$40', status: 'open' }, window._dspHandle.getState().customers, window._dspHandle.getState().meets);
   return {
     text: el && el.querySelector('.dsp-text').textContent,
@@ -213,11 +213,11 @@ const postedMeet = await page.evaluate(() => {
     meet: stop && stop.meet && stop.meet.name,
   };
 });
-if (postedMeet.text !== 'Pat Ng\n2 CF\nCheese Toast\n$40' || !/52\.129867/.test(postedMeet.href || '') || postedMeet.lat !== 52.129867 || postedMeet.meet !== 'Cheesetoast Restaurant') fail('posted meet after product', JSON.stringify(postedMeet));
+if (postedMeet.text !== 'Pat Ng\n2 CF\n$40' || !/52\.129867/.test(postedMeet.href || '') || postedMeet.lat !== 52.129867 || postedMeet.meet !== 'Cheesetoast Restaurant') fail('posted meet after product', JSON.stringify(postedMeet));
 else ok('a Meet Spot after the product line still maps and opens directions');
 
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Pat Ng/.test((node.querySelector('.dsp-text') || {}).textContent || '') && /Cheese Toast/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Pat Ng/.test(node.innerText || '') && /Cheesetoast Restaurant|Cheese Toast/.test(node.innerText || ''));
   el.querySelector('button[data-act="more"]').click();
 });
 await page.waitForSelector('#dsp-sheet [data-act="edit"]');

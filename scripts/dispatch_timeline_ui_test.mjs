@@ -51,6 +51,8 @@ async function post(text) {
 }
 async function openMore(text) {
   await page.evaluate(needle => {
+    const pastBtn = document.getElementById('dsp-past-days');
+    if (pastBtn && pastBtn.getAttribute('aria-expanded') !== 'true' && /Store C old/.test(needle)) pastBtn.click();
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === needle);
     el.querySelector('button[data-act="more"]').click();
   }, text);
@@ -122,7 +124,7 @@ const aboveSlot = await page.evaluate(() => {
     drawer: document.getElementById('dsp-compose-drawer') && !document.getElementById('dsp-compose-drawer').hidden,
   };
 });
-if (!aboveSlot.between || !/Set time/.test(aboveSlot.chip) || aboveSlot.value !== aboveSlot.expected || !aboveSlot.drawer) fail('insert above preset', JSON.stringify(aboveSlot));
+if (!aboveSlot.between || !/Backdate Post/.test(aboveSlot.chip) || aboveSlot.value !== aboveSlot.expected || !aboveSlot.drawer) fail('insert above preset', JSON.stringify(aboveSlot));
 else ok('Insert post above presets a time between the neighboring posts');
 await post('Driver\n$15');
 
@@ -184,6 +186,8 @@ await page.evaluate(() => {
   opt.click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const paid = await page.evaluate(() => {
   const st = window._dspHandle.getState();
   const post = st.posts.find(p => p.text === 'Customer B early\n$7');
@@ -247,15 +251,19 @@ const yesterday = await page.evaluate(() => {
   st.posts.push(post);
   window.__store.settings.push({ key: 'dsp:old', value: JSON.stringify(post), updated_at: iso });
   window._dspHandle.softRender();
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Store C old/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const main = [...document.querySelectorAll('#dsp-feed article')].find(node => /Store C old/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const pastBtn = document.getElementById('dsp-past-days');
+  if (pastBtn) pastBtn.click();
+  const el = [...document.querySelectorAll('#dsp-past-list article')].find(node => /Store C old/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   return {
+    hiddenOnMain: !main,
     undo: !!(el && el.querySelector('button[data-act="reopen"]')),
     locked: !!(el && el.querySelector('.dsp-badge.locked')),
     band: el && el.dataset.band,
   };
 });
-if (yesterday.undo || !yesterday.locked || yesterday.band !== 'done') fail('past day lock', JSON.stringify(yesterday));
-else ok('A Done post from a previous day has no Undo and shows Locked');
+if (!yesterday.hiddenOnMain || yesterday.undo || !yesterday.locked || yesterday.band !== 'done') fail('past day lock', JSON.stringify(yesterday));
+else ok('A Done post from a previous day stays off today\'s feed and shows Locked in Past days');
 
 await openMore('Store C old\n$11');
 const lockedMenu = await page.evaluate(() => {
@@ -272,6 +280,8 @@ await page.evaluate(() => {
 });
 await delay(80);
 const editedOld = await page.evaluate(() => {
+  const pastBtn = document.getElementById('dsp-past-days');
+  if (pastBtn && pastBtn.getAttribute('aria-expanded') !== 'true') pastBtn.click();
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Store C old/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   const post = window._dspHandle.getState().posts.find(p => p.id === 'old');
   return {
@@ -296,6 +306,8 @@ await page.evaluate(() => {
   [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid').click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const beforeNight = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer A\n$20');
   return { undo: !!(el && el.querySelector('button[data-act="reopen"]')) };

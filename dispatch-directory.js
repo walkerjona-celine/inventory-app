@@ -153,26 +153,30 @@
     return `${g ? `<a class="chip dsp-nav" href="${esc(g)}" target="_blank" rel="noopener">Google Maps</a>` : ''}
       ${a ? `<a class="chip dsp-nav" href="${esc(a)}" target="_blank" rel="noopener">Apple Maps</a>` : ''}`;
   }
+  function etaPresetRow(stop) {
+    if (!stop || !stop.phone) return '';
+    const chips = M.ETA_TEMPLATES.map(label =>
+      `<a class="chip dsp-eta-chip" href="${esc(M.smsHref(stop.phone, label))}">${esc(label)}</a>`
+    ).join('');
+    return `<div class="dsp-eta-row">${chips}</div>`;
+  }
   function callTextButtons(stop) {
     if (!stop.phone) return '';
     const tel = M.telHref(stop.phone);
     const sms = M.smsHref(stop.phone);
-    const chips = M.ETA_TEMPLATES.map(label =>
-      `<a class="chip dsp-eta-chip" href="${esc(M.smsHref(stop.phone, label))}">${esc(label)}</a>`
-    ).join('');
     return `<div class="dsp-road">
       ${tel ? `<a class="chip" href="${esc(tel)}">Call</a>` : ''}
       ${sms ? `<a class="chip" href="${esc(sms)}">Text</a>` : ''}
-      ${chips}
-    </div>`;
+    </div>${etaPresetRow(stop)}`;
   }
-  function stopToolsHtml(stop, eta) {
+  function stopToolsHtml(stop, eta, opts) {
     if (!stop) return '';
+    const sheet = !!(opts && opts.sheet);
     const badge = eta ? `<span class="dsp-eta">${esc(M.etaLabel(eta))}</span>` : '';
     return `<div class="dsp-stop-tools">
       ${badge}
       <div class="dsp-road">${navButtons(stop)}</div>
-      ${callTextButtons(stop)}
+      ${sheet ? etaPresetRow(stop) : callTextButtons(stop)}
     </div>`;
   }
 
@@ -605,6 +609,10 @@
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="insert-above">Insert post above</button>`);
     rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="insert-below">Insert post below</button>`);
     if (band !== 'done') {
+      rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="meet-change">${o.hasMeet ? 'Change Meet Spot' : 'Set Meet Spot'}</button>`);
+      if (o.hasMeet) rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="meet-clear">Clear Meet Spot</button>`);
+    }
+    if (band !== 'done') {
       if (band === 'circle') rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="resume">Resume</button>`);
       else rows.push(`<button type="button" class="chip dsp-sheet-act" data-act="circle">No Answer</button>`);
       if (band === 'scheduled') {
@@ -959,15 +967,17 @@
         html: urlLinkHtml(link.label, link.href),
       });
     });
-    findActivePhones(raw).forEach(link => {
-      const overlap = ranges.some(r => link.start < r.end && link.end > r.start);
-      if (overlap) return;
-      ranges.push({
-        start: link.start,
-        end: link.end,
-        html: telLinkHtml(link.label, link.href),
+    if (!ctx.hidePhones) {
+      findActivePhones(raw).forEach(link => {
+        const overlap = ranges.some(r => link.start < r.end && link.end > r.start);
+        if (overlap) return;
+        ranges.push({
+          start: link.start,
+          end: link.end,
+          html: telLinkHtml(link.label, link.href),
+        });
       });
-    });
+    }
     if (!isPlainFeedLine(raw, ctx.linkName || (ctx.customer && ctx.customer.name) || '')) {
       const nav = navStopForFeedLine(raw, ctx.customer, ctx.meets);
       if (nav && nav.hit && nav.stop) {
@@ -992,20 +1002,173 @@
     out += esc(raw.slice(cursor));
     return out;
   }
-  function postTextHtml(post, customers, meets) {
+  function lineIsPhoneOnly(line) {
+    const t = String(line || '').trim();
+    if (!t) return false;
+    const phones = findActivePhones(t);
+    if (!phones.length) return false;
+    let rest = t;
+    phones.slice().reverse().forEach(p => { rest = rest.slice(0, p.start) + rest.slice(p.end); });
+    return !/[A-Za-z0-9]/.test(rest);
+  }
+  function stripPhonesFromLine(line) {
+    const raw = String(line || '');
+    const phones = findActivePhones(raw);
+    if (!phones.length) return raw;
+    let out = raw;
+    phones.slice().reverse().forEach(p => { out = out.slice(0, p.start) + out.slice(p.end); });
+    return out.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/g, '');
+  }
+  function cardDisplayLines(post, customers, meets) {
     const raw = String((post && post.text) || '');
     const customer = matchedFeedCustomer(post, customers);
-    const lines = raw.split('\n');
+    const meet = C.postMeetSpot(post, meets, customers);
+    return raw.split('\n').map((line, idx) => {
+      if (idx > 0 && lineIsPhoneOnly(line)) return null;
+      let next = idx > 0 ? stripPhonesFromLine(line) : line;
+      if (meet && idx > 0) {
+        if (C.customerAddressLineMatch && C.customerAddressLineMatch(next, customer)) return null;
+        if (C.meetLineMatch && C.meetLineMatch(next, [meet])) return null;
+      }
+      if (!String(next || '').trim() && idx > 0) return null;
+      return next;
+    }).filter(line => line != null);
+  }
+  function postTextHtml(post, customers, meets, opts) {
+    const card = !!(opts && opts.card);
+    const rawLines = card ? cardDisplayLines(post, customers, meets) : String((post && post.text) || '').split('\n');
+    const customer = matchedFeedCustomer(post, customers);
     const linkName = customer && customer.name ? customer.name : '';
-    const first = lines[0] || '';
+    const first = rawLines[0] || '';
     const nameOnFirst = !!(linkName && first.toLowerCase().indexOf(linkName.toLowerCase()) >= 0);
-    return lines.map((line, i) => feedLineHtml(line, {
-      customer: customer,
-      meets: meets || [],
-      isFirst: i === 0,
-      linkName: nameOnFirst ? linkName : '',
-      customerId: customer && customer.id,
-    })).join('\n');
+    return rawLines.map((line, i) => {
+      const html = feedLineHtml(line, {
+        customer: customer,
+        meets: meets || [],
+        isFirst: i === 0,
+        linkName: nameOnFirst ? linkName : '',
+        customerId: customer && customer.id,
+        hidePhones: card,
+      });
+      if (card && /dsp-addr-link/.test(html)) return '<span class="dsp-space-row dsp-addr-row">' + html + '</span>';
+      return html;
+    }).join('\n');
+  }
+  function cardDestHtml(post, customers, meets) {
+    const meet = C.postMeetSpot(post, meets, customers);
+    if (!meet || !(meet.name || meet.address)) return '';
+    const name = meet.name || 'Meet Spot';
+    const addr = meet.address || '';
+    const stop = {
+      lat: meet.lat,
+      lng: meet.lng,
+      address: addr || name,
+    };
+    const nameHtml = C.meetHasPlace(meet)
+      ? addrLinkHtml(name, { lat: meet.lat, lng: meet.lng, address: addr || name })
+      : esc(name);
+    const addrHtml = addr
+      ? `<div class="dsp-dest-addr">${C.meetHasPlace(meet) ? addrLinkHtml(addr, stop) : esc(addr)}</div>`
+      : '';
+    return `<div class="dsp-dest dsp-space-row"><div class="dsp-dest-name">${nameHtml}</div>${addrHtml}</div>`;
+  }
+  function collectPostPhones(post, customers) {
+    const seen = {};
+    const out = [];
+    const add = (raw, source) => {
+      const digits = C.digits(raw);
+      const key = digits.length === 11 && digits.charAt(0) === '1' ? digits.slice(1) : digits;
+      if (key.length !== 10 || seen[key]) return;
+      seen[key] = true;
+      out.push({ digits: key, display: (M.formatPhoneDisplay ? M.formatPhoneDisplay(key) : key), source: source });
+    };
+    findActivePhones(String((post && post.text) || '')).forEach(p => add(p.label, 'post'));
+    if (!out.length) {
+      const customer = matchedFeedCustomer(post, customers);
+      ((customer && customer.phones) || []).forEach(ph => add(C.phoneNumber(ph), 'profile'));
+    }
+    return out;
+  }
+  function cardPhoneIconsHtml(post, customers) {
+    const phones = collectPostPhones(post, customers);
+    if (!phones.length) return '';
+    const payload = esc(JSON.stringify(phones.map(p => p.digits)));
+    return `<div class="dsp-phone-icons" data-phones="${payload}">
+      <button type="button" class="dsp-phone-ico dsp-phone-text" data-phone-act="text" aria-label="Text">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="#2563eb" stroke-width="2" d="M5 6.5h14a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 16.5H9l-4 3v-3H5A1.5 1.5 0 0 1 3.5 15V8A1.5 1.5 0 0 1 5 6.5z"/></svg>
+      </button>
+      <button type="button" class="dsp-phone-ico dsp-phone-call" data-phone-act="call" aria-label="Call">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#fff" d="M7.2 3.8c.4-.4 1-.5 1.5-.3l2.2 1c.5.2.8.7.8 1.2v2.1c0 .4-.2.8-.6 1L9.8 10c.8 1.6 2.1 2.9 3.7 3.7l1.2-1.3c.3-.3.7-.5 1.1-.5h2.1c.5 0 1 .3 1.2.8l1 2.2c.2.5.1 1.1-.3 1.5l-1.3 1.3c-.4.4-1 .6-1.6.5C11.4 17.4 6.6 12.6 5.4 7.1c-.1-.6.1-1.2.5-1.6L7.2 3.8z"/></svg>
+      </button>
+    </div>`;
+  }
+  function phonePickSheetHtml(phones, act) {
+    const rows = (phones || []).map(digits => {
+      const display = M.formatPhoneDisplay ? M.formatPhoneDisplay(digits) : digits;
+      return `<button type="button" class="chip dsp-sheet-act" data-phone-pick="${esc(digits)}" data-phone-act="${esc(act)}">${esc(display)}</button>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="${act === 'call' ? 'Call' : 'Text'}">
+        ${sheetTop(act === 'call' ? 'Call' : 'Text')}
+        <div class="dsp-post-sheet">${rows}</div>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
+  }
+  function paidMissingSheetHtml(missing) {
+    const bits = (missing || []).map(item => item === 'product' ? 'product' : 'price or total');
+    const label = bits.length === 2 ? 'product and price or total' : (bits[0] || 'details');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet" role="dialog" aria-label="Missing ${esc(label)}">
+        ${sheetTop('Missing ' + label)}
+        <p class="dsp-undo-copy">This Paid post is missing the ${esc(label)}.</p>
+        <button type="button" class="big" id="dsp-paid-edit">Edit post</button>
+        <button type="button" class="big alt" id="dsp-paid-anyway">Mark Paid anyway</button>
+      </div>
+    </div>`;
+  }
+  function countItCardHtml(tally, opts) {
+    const t = tally || {};
+    const counting = !!(opts && opts.counting);
+    if (counting) {
+      return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+        <div class="dsp-sheet dsp-count-card" role="dialog" aria-label="Count It">
+          ${sheetTop('Count It')}
+          <p class="dsp-count-wait">Counting…</p>
+        </div>
+      </div>`;
+    }
+    const money = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
+    const questions = t.questions || [];
+    const qHtml = questions.length
+      ? `<button type="button" class="big" id="dsp-celine-q">Celine has a question</button>
+         <div id="dsp-celine-list" hidden>${questions.map((q, i) => `<article class="card dsp-celine-item" data-q="${esc(q.id)}">
+           <p>${esc(q.prompt || 'Proposed edit')}</p>
+           <pre class="dsp-text">${esc(q.proposedText)}</pre>
+           <button type="button" class="chip" data-celine-approve="${i}">Approve edit</button>
+           <button type="button" class="chip" data-celine-reply="${i}">Edit / Reply</button>
+           <div class="dsp-celine-reply" data-reply-box="${i}" hidden>
+             <textarea class="dsp-celine-edit" data-reply-text="${i}" rows="4">${esc(q.proposedText)}</textarea>
+             <button type="button" class="chip" data-celine-save="${i}">Save and recount</button>
+           </div>
+         </article>`).join('')}</div>`
+      : '';
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet dsp-count-card" role="dialog" aria-label="Count It">
+        ${sheetTop('Count It')}
+        <p class="dsp-count-total">${esc(money(t.total))}</p>
+        <ul class="dsp-count-break">
+          <li>Cash ${esc(money(t.cash))}</li>
+          <li>E-transfer ${esc(money(t.etransfer))}</li>
+          <li>Pickups ${esc(money(t.pickups))}</li>
+          <li>Expenses ${esc(money(t.expenses))}</li>
+          <li>Boxes ${esc(String(t.boxes || 0))}</li>
+        </ul>
+        <p class="muted">${esc(t.updatedAt || '')}</p>
+        ${qHtml}
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
+      </div>
+    </div>`;
   }
 
   async function shareFile(filename, text, mime) {
@@ -1033,7 +1196,7 @@
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, callTextSheetHtml, smsTemplatesEditorHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, meetPlaceResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
-    postTextHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
+    postTextHtml, cardDestHtml, cardPhoneIconsHtml, collectPostPhones, phonePickSheetHtml, paidMissingSheetHtml, countItCardHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
