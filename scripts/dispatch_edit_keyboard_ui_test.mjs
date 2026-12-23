@@ -106,7 +106,7 @@ const probe = await page.evaluate((view) => {
   const cancel = dialog && dialog.querySelector('.dsp-actions button[data-act="cancel"]');
   const header = document.querySelector('header#top');
   const tabs = document.querySelector('#dsp-tabs-wrap');
-  const wallet = document.querySelector('#dsp-pocket');
+  const alerts = document.querySelector('#dsp-push-alerts');
   const compose = document.getElementById('dsp-compose');
   const taBox = box(ta);
   const titleBox = box(title);
@@ -115,7 +115,7 @@ const probe = await page.evaluate((view) => {
   const cancelBox = box(cancel);
   const headerBox = box(header);
   const tabsBox = box(tabs);
-  const walletBox = box(wallet);
+  const alertsBox = box(alerts);
   const wrapBox = box(wrap);
   const hit = (x, y) => {
     const el = document.elementFromPoint(x, y);
@@ -129,7 +129,7 @@ const probe = await page.evaluate((view) => {
   const mid = r => r ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null;
   const headerMid = mid(headerBox);
   const tabsMid = mid(tabsBox);
-  const walletMid = mid(walletBox);
+  const alertsMid = mid(alertsBox);
   const style = ta ? getComputedStyle(ta) : null;
   return {
     parent: wrap ? wrap.parentNode && wrap.parentNode.nodeName : '',
@@ -143,7 +143,7 @@ const probe = await page.evaluate((view) => {
     cancelBox,
     headerBox,
     tabsBox,
-    walletBox,
+    alertsBox,
     titleVisible: inView(titleBox),
     closeVisible: inView(closeBox),
     taVisible: inView(taBox),
@@ -156,7 +156,7 @@ const probe = await page.evaluate((view) => {
     fontSize: style ? style.fontSize : '',
     headerHit: headerMid ? hit(headerMid.x, headerMid.y) : '',
     tabsHit: tabsMid ? hit(tabsMid.x, tabsMid.y) : '',
-    walletHit: walletMid ? hit(walletMid.x, walletMid.y) : '',
+    alertsHit: alertsMid ? hit(alertsMid.x, alertsMid.y) : '',
     titleHit: titleMid ? hit(titleMid.x, titleMid.y) : '',
     taHit: taTop ? hit(taTop.x, taTop.y) : '',
     composeHidden: !compose || compose.hidden || getComputedStyle(compose).display === 'none',
@@ -168,9 +168,9 @@ const probe = await page.evaluate((view) => {
 if (probe.parent !== 'BODY' || Number(probe.wrapZ) < 9999) fail('Edit post overlay is mounted on document.body above the page', JSON.stringify(probe));
 else ok('Edit post overlay is mounted on document.body with a high stacking order');
 
-if (probe.headerHit === 'header' || probe.tabsHit === '#dsp-tabs-wrap' || probe.walletHit === '#dsp-pocket' || probe.titleHit !== 'edit' || probe.taHit !== 'edit') {
-  fail('Dispatch header, tabs, and Wallet bar stay behind Edit post', JSON.stringify(probe));
-} else ok('Edit post covers the Dispatch header, tabs, and Wallet bar');
+if (probe.headerHit === 'header' || probe.tabsHit === '#dsp-tabs-wrap' || probe.alertsHit === '#dsp-push-alerts' || probe.titleHit !== 'edit' || probe.taHit !== 'edit') {
+  fail('Dispatch header, tabs, and Alerts pill stay behind Edit post', JSON.stringify(probe));
+} else ok('Edit post covers the Dispatch header, tabs, and Alerts pill');
 
 if (!probe.titleVisible || probe.title !== 'Edit post' || !probe.closeVisible || !probe.taVisible || probe.firstLine !== 'Customer A') {
   fail('Edit post title and textarea stay visible', JSON.stringify(probe));

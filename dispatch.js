@@ -9,16 +9,11 @@
 const DSP_MISS = e => /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
 function dspEsc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function dspToast(msg) { if (typeof toast === 'function') toast(msg, 5000); }
-function dspMoney(n) {
-  const v = DspLogic.r2(n);
-  const sign = v < 0 ? '-' : '';
-  return sign + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
 function applyNight(on) {
   document.body.classList.toggle('night', !!on);
   try { localStorage.setItem('depot.night', on ? '1' : '0'); } catch (e) { /* keep the toggle for this page */ }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', on ? '#161e2b' : '#1f242c');
+  if (meta) meta.setAttribute('content', on ? '#161e2b' : '#2563eb');
 }
 window.applyNight = applyNight;
 window.depotNightOn = function () { return document.body.classList.contains('night'); };
@@ -496,9 +491,8 @@ const DspUI = {
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
       <div class="dsp-head" id="dsp-head">
-        <button type="button" class="dsp-cash-strip" id="dsp-pocket" aria-label="Wallet details"></button>
-        <button type="button" class="dsp-push-alerts" id="dsp-push-alerts" aria-pressed="false" aria-label="Alerts">Alerts</button>
         <span class="dsp-sync-chip" id="dsp-sync-chip" hidden></span>
+        <button type="button" class="dsp-push-alerts" id="dsp-push-alerts" aria-pressed="false" aria-label="Alerts">Alerts</button>
       </div>
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
       <div id="dsp-feed"></div>
@@ -680,14 +674,6 @@ const DspUI = {
       const active = document.activeElement;
       if (active === text) paintSuggest();
       else if (active && active.classList && active.classList.contains('dsp-edit')) paintEditSuggest();
-    }
-    function paintWallet(posts) {
-      const tally = (L.walletToday || L.pocketToday)(posts || state.posts, todayIso(), state.timeZone);
-      const el = root.querySelector('#dsp-pocket');
-      if (!el) return;
-      const net = tally.wallet != null ? tally.wallet : tally.pocket;
-      el.innerHTML = `<span>Wallet ${dspMoney(net)} · E-tr ${dspMoney(tally.etransfer)}</span><span class="dsp-cash-more">Details</span>`;
-      el.setAttribute('aria-label', 'Wallet details');
     }
     function paintSyncChip() {
       const chip = root.querySelector('#dsp-sync-chip');
@@ -1167,7 +1153,6 @@ const DspUI = {
         state.frozenIds = null;
         if (state.held) { state.posts = state.held; state.held = null; }
         renderFeed({ force: true });
-        paintWallet();
       }, 400);
     }
     function statusPills(post, band) {
@@ -3345,7 +3330,6 @@ const DspUI = {
       else state.posts.push(post);
       touchLocal(post.id, post.updated_at);
       renderFeed({ force: true });
-      paintWallet();
       reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
       if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); rememberCache(); return; }
       await queueOrSave('post', post);
@@ -3488,7 +3472,6 @@ const DspUI = {
         state.paused = false;
         state.frozenIds = null;
         renderFeed({ force: true });
-        paintWallet();
         if (!state.storageOk) return;
         touchLocal(id, true);
         try { await queueOrSave('post-del', { id: id, photos: (post.photos || []).slice() }, id); dspToast('Deleted'); }
@@ -3739,29 +3722,7 @@ const DspUI = {
       const el = document.getElementById('dsp-active');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
-    root.querySelector('#dsp-pocket').onclick = () => openWalletSheet();
     feed.addEventListener('scroll', paintJump);
-    function openWalletSheet() {
-      closeSheet();
-      pause();
-      const tally = (L.walletToday || L.pocketToday)(state.posts, todayIso(), state.timeZone);
-      state.sheet = { kind: 'cash' };
-      mountSheet(DspDir.cashSheetHtml(tally, state.alertsMuted));
-      const wrap = document.getElementById('dsp-sheet');
-      if (!wrap) return;
-      bindSheetCard(wrap);
-      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
-      const closeBtn = document.getElementById('sheet-close');
-      const cancel = document.getElementById('sheet-cancel');
-      if (closeBtn) closeBtn.onclick = () => closeSheet();
-      if (cancel) cancel.onclick = () => closeSheet();
-      const alerts = document.getElementById('dsp-alerts-toggle');
-      if (alerts) alerts.onclick = () => {
-        state.alertsMuted = window.DspSync ? DspSync.setAlertsMuted(!state.alertsMuted) : !state.alertsMuted;
-        alerts.textContent = state.alertsMuted ? 'Alerts: Muted' : 'Alerts: On';
-        alerts.classList.toggle('on', !state.alertsMuted);
-      };
-    }
     function openGoogleSheet() {
       closeSheet();
       pause();
@@ -3944,7 +3905,6 @@ const DspUI = {
       } catch (e) { /* keep the templates already on this phone */ }
       if (state.paused || state.editingId || sheetLocked()) {
         state.held = mapped;
-        paintWallet(mapped);
         return;
       }
       state.posts = mapped;
@@ -3955,7 +3915,6 @@ const DspUI = {
       else if (state.importing && state.tab === 'import') paintPanel();
       else if (!typingDir && !sheetLocked()) paintTabs();
       pinMissingStops();
-      paintWallet();
       for (const p of surfaced) {
         try { if (state.storageOk) await queueOrSave('post', Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* it will try again */ }
       }
@@ -3986,7 +3945,6 @@ const DspUI = {
         return n;
       });
       if (!state.paused && !state.editingId && !sheetLocked()) renderFeed({ force: true });
-      paintWallet();
       tick();
       for (const p of surfaced) {
         try { if (state.storageOk && api.persist) await api.persist(Object.assign({}, p, { updated_at: nowDate().toISOString() })); } catch (e) { /* try again on the next pull */ }
@@ -4015,7 +3973,6 @@ const DspUI = {
     paintNight();
     paintFlags();
     paintMeetTimeChip();
-    paintWallet();
     paintSyncChip();
     bindTabs();
     paintTabs();

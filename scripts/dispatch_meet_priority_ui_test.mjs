@@ -74,20 +74,24 @@ try { fs.mkdirSync(ARTIFACTS, { recursive: true }); } catch (e) { /* artifacts f
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
 const homeChrome = await page.evaluate(() => {
   const header = getComputedStyle(document.querySelector('header'));
-  const tile = document.querySelector('button.big');
-  const tileStyle = tile ? getComputedStyle(tile) : null;
+  const tiles = [...document.querySelectorAll('button.big:not(.alt)')].map(tile => ({
+    label: tile.textContent.trim(),
+    bg: getComputedStyle(tile).backgroundColor,
+    color: getComputedStyle(tile).color,
+  }));
   return {
     headerBg: header.backgroundColor,
     headerColor: header.color,
-    tileBg: tileStyle ? tileStyle.backgroundColor : '',
-    tileColor: tileStyle ? tileStyle.color : '',
+    tiles,
+    charcoal: tiles.filter(t => t.bg === 'rgb(31, 36, 44)' || t.bg === 'rgb(39, 44, 53)'),
   };
 });
-if (homeChrome.headerBg !== 'rgb(31, 36, 44)' || homeChrome.headerColor !== 'rgb(255, 255, 255)'
-  || homeChrome.tileBg !== 'rgb(39, 44, 53)' || homeChrome.tileColor !== 'rgb(255, 255, 255)') {
-  fail('light home charcoal chrome', JSON.stringify(homeChrome));
-} else ok('light Home uses charcoal header and tile buttons with white text');
-await page.screenshot({ path: path.join(ARTIFACTS, 'home_charcoal_light_mobile.png') });
+if (homeChrome.headerBg !== 'rgb(37, 99, 235)' || homeChrome.headerColor !== 'rgb(255, 255, 255)'
+  || !homeChrome.tiles.length || homeChrome.tiles.some(t => t.bg !== 'rgb(37, 99, 235)' || t.color !== 'rgb(255, 255, 255)')
+  || homeChrome.charcoal.length) {
+  fail('light home blue chrome', JSON.stringify(homeChrome));
+} else ok('light Home uses #2563eb header and every primary Home button with white text');
+await page.screenshot({ path: path.join(ARTIFACTS, 'home_blue_light_mobile.png') });
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-text');
 
@@ -183,7 +187,7 @@ function readableOnBlue(info) {
   return !!(info && near(info.text, [27, 27, 27], 12) && near(info.meta, [30, 58, 95], 16)
     && info.status.indexOf('Status') >= 0 && near(info.statusColor, [255, 255, 255], 8)
     && near(info.statusBg, [37, 99, 235], 12)
-    && info.more && near(info.moreColor, [55, 65, 81], 16) && near(info.moreBg, [255, 255, 255], 8)
+    && info.more && near(info.moreColor, [37, 99, 235], 16) && near(info.moreBg, [255, 255, 255], 8)
     && (!info.link || near(info.link, [11, 61, 145], 16)));
 }
 
@@ -224,6 +228,7 @@ else ok('open Meet Spot within 15 minutes uses the red card, red side stripe, re
 const plain = await cardInfo('Customer P');
 if (!plainCard(plain)) fail('plain post stays normal with blue Status', JSON.stringify(plain));
 else ok('a standard post keeps a cool surface and a blue Status button with no green');
+await page.mouse.move(0, 0);
 const lightChrome = await page.evaluate(() => {
   const header = getComputedStyle(document.querySelector('header'));
   const feed = [...document.querySelectorAll('#dsp-tabs .chip')].find(el => el.textContent.trim() === 'Feed');
@@ -239,11 +244,11 @@ const lightChrome = await page.evaluate(() => {
     postColor: post ? getComputedStyle(post).color : '',
   };
 });
-if (lightChrome.headerBg !== 'rgb(31, 36, 44)' || lightChrome.feedBg !== 'rgb(39, 44, 53)' || lightChrome.feedColor !== 'rgb(255, 255, 255)'
-  || lightChrome.mapBorder !== 'rgb(55, 65, 81)' || lightChrome.mapColor !== 'rgb(55, 65, 81)'
-  || lightChrome.postBg !== 'rgb(39, 44, 53)' || lightChrome.postColor !== 'rgb(255, 255, 255)') {
-  fail('light Dispatch charcoal chrome', JSON.stringify(lightChrome));
-} else ok('light Dispatch header, Feed pill, tab borders, and Post button use charcoal chrome');
+if (lightChrome.headerBg !== 'rgb(37, 99, 235)' || lightChrome.feedBg !== 'rgb(37, 99, 235)' || lightChrome.feedColor !== 'rgb(255, 255, 255)'
+  || lightChrome.mapBorder !== 'rgb(37, 99, 235)' || lightChrome.mapColor !== 'rgb(37, 99, 235)'
+  || lightChrome.postBg !== 'rgb(37, 99, 235)' || lightChrome.postColor !== 'rgb(255, 255, 255)') {
+  fail('light Dispatch blue chrome', JSON.stringify(lightChrome));
+} else ok('light Dispatch header, Feed pill, tab borders, and Post button use #2563eb blue');
 
 const timed = await cardInfo('Customer T');
 if (!yellowCard(timed) || !timed.timed || timed.meet || !/^Meet Time · /.test(timed.badge)) fail('yellow timed post card', JSON.stringify(timed));

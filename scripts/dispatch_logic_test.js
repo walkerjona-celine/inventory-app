@@ -154,7 +154,7 @@ eq('undo reopens', L.setStatus(paidTap, 'reopen', '2026-12-21T22:11:00Z').status
 eq('undo clears Done outcome', L.setStatus(doneTap, 'reopen', '2026-12-21T22:11:30Z').outcome, '');
 eq('undo reopens a Done post', L.setStatus(doneTap, 'reopen', '2026-12-21T22:11:30Z').status, 'open');
 
-// Pocket cash: cash collected minus cash expenses. E-transfers stay separate.
+// Money parsing: cash, expenses, e-transfer, comma amounts, equations, deductions, unit rates, and partial pays.
 const money = L.parseMoney('Delivered $200 cash, gas $20, e-transfer $50');
 eq('cash parsed', money.cash, 200);
 eq('expense parsed', money.expense, 20);
@@ -164,48 +164,6 @@ eq('phone on line 3 does not become cash', L.parseMoney('Maya\n10 River\n306-555
 eq('labeled cash still parses with a phone on line 3', L.parseMoney('Maya\n10 River\n306-555-0144\n2 CF\n$40 cash').cash, 40);
 eq('phone on line 3 is not a schedule date', L.parseSchedule('Maya\n10 River\n306-555-0144\n2 boxes', TODAY), null);
 ok('phone on line 3 does not look completed', !L.looksCompleted('Maya\n10 River\n306-555-0144\n2 boxes'));
-const pocketPosts = [
-  { text: 'Delivered $200 cash', status: 'done', created_at: '2026-12-21T18:00:00Z' },
-  { text: 'gas $20', status: 'open', created_at: '2026-12-21T18:10:00Z' },
-  { text: 'Received $50 e-transfer', status: 'done', created_at: '2026-12-21T18:20:00Z' },
-  { text: 'Delivered $90 cash', status: 'done', created_at: '2026-12-20T18:00:00Z' },
-  { text: 'tomorrow $40 cash', status: 'scheduled', scheduled_for: '2026-12-22', created_at: '2026-12-21T18:30:00Z' },
-  { text: 'collect $30 cash', status: 'open', created_at: '2026-12-21T18:40:00Z' },
-];
-const pocket = L.pocketToday(pocketPosts, TODAY);
-eq('pocket cash in', pocket.cash, 200);
-eq('pocket expenses', pocket.expense, 20);
-eq('pocket net', pocket.pocket, 180);
-eq('pocket etransfer', pocket.etransfer, 50);
-const notePocket = L.pocketToday(pocketPosts.concat([
-  { text: 'Delivered $80 cash', status: 'done', kind: 'note', is_note: true, created_at: '2026-12-21T18:50:00Z' },
-  { text: 'Received $25 e-transfer', status: 'open', kind: 'note', is_note: true, created_at: '2026-12-21T18:55:00Z' },
-]), TODAY);
-eq('note cash stays out of pocket', notePocket.cash, 200);
-eq('note e-transfer stays out of pocket', notePocket.etransfer, 50);
-const outcomePocket = L.pocketToday([
-  { text: 'Sam\n$40', status: 'done', outcome: 'Paid', created_at: '2026-12-21T18:00:00Z' },
-  { text: 'Maya\n$25', status: 'done', outcome: 'Paid e-transfer', created_at: '2026-12-21T18:05:00Z' },
-  { text: 'Owes Sam\n$15', status: 'done', outcome: 'Delivered / Owes', created_at: '2026-12-21T18:10:00Z' },
-  { text: 'Account Sam\n$12', status: 'done', outcome: 'Received on Account', created_at: '2026-12-21T18:15:00Z' },
-  { text: 'Boxes Sam\n$18', status: 'done', outcome: 'Delivered / On Account', created_at: '2026-12-21T18:16:00Z' },
-  { text: 'Trade Sam\n$9', status: 'done', outcome: 'Exchanged', created_at: '2026-12-21T18:20:00Z' },
-  { text: 'Drop Sam\n$8', status: 'done', outcome: 'Delivered', created_at: '2026-12-21T18:25:00Z' },
-  { text: 'Memo Sam\n$22 cash', status: 'done', outcome: 'Done', created_at: '2026-12-21T18:26:00Z' },
-  { text: 'gas $5', status: 'open', created_at: '2026-12-21T18:30:00Z' },
-], TODAY);
-eq('Paid outcome counts Pocket Cash', outcomePocket.cash, 40);
-eq('Paid e-transfer outcome counts Pocket E-tr', outcomePocket.etransfer, 25);
-eq('non-cash outcomes stay out of Pocket', outcomePocket.pocket, 35);
-eq('Done outcome stays out of Pocket Cash', outcomePocket.cash, 40);
-eq('Done outcome stays out of Pocket E-tr', outcomePocket.etransfer, 25);
-const undonePocket = L.pocketToday([
-  { text: 'Sam\n$40', status: 'open', outcome: '', created_at: '2026-12-21T18:00:00Z' },
-], TODAY);
-eq('undo removes Paid cash from Pocket', undonePocket.cash, 0);
-
-// Wallet parsing: comma amounts, line-1 headers, equations, deductions, unit rates, partial pays, splits, and day filter.
-eq('walletToday aliases pocketToday cash', L.walletToday(pocketPosts, TODAY).cash, 200);
 eq('comma amount stays whole', L.amountsIn('$1,460.00')[0], 1460);
 eq('comma thousands stay whole', L.amountsIn('$7,500')[0], 7500);
 eq('comma cents stay whole', L.amountsIn('$12,345.50')[0], 12345.5);
@@ -238,34 +196,6 @@ eq('standalone gas is not a sale', L.saleAmount('Gas $40'), 0);
 eq('comma cash label parses', L.parseMoney('Customer A\n$1,460.00 cash').cash, 1460);
 eq('split labeled cash', L.parseMoney('Customer A\n$100 cash\n$50 e-transfer').cash, 100);
 eq('split labeled e-transfer', L.parseMoney('Customer A\n$100 cash\n$50 e-transfer').etransfer, 50);
-const walletPaid = (text, extra) => L.walletToday([Object.assign({
-  text: text, status: 'done', outcome: 'Paid', created_at: '2026-12-21T18:00:00Z',
-}, extra || {})], TODAY);
-eq('wallet line 1 plus body', walletPaid('Customer A $30\n$80').cash, 80);
-eq('wallet equation net', walletPaid('Customer A\n$1500 - $40 = $1,460.00').cash, 1460);
-eq('wallet commission and equation', walletPaid("Customer A\nRep A's $40 commission\n$1500 - $40 = $1,460.00").cash, 1460);
-eq('wallet gross and commission', walletPaid("Customer B\n$1500\nRep A's $40 commission").cash, 1460);
-eq('wallet comma thousands', walletPaid('Customer A\n$7,500').cash, 7500);
-eq('wallet unit rate plus total', walletPaid('Customer A\n2 item @ $40\n$80').cash, 80);
-eq('wallet paid owes clause', walletPaid('Customer A\nPaid $100, Owes $50').cash, 100);
-eq('wallet paid owes lines', walletPaid('Customer A\n$150\nPaid $100\nOwes $50').cash, 100);
-const splitWallet = L.walletToday([{
-  text: 'Customer A\n$100 cash\n$50 e-transfer', status: 'done', outcome: 'Paid', created_at: '2026-12-21T18:00:00Z',
-}], TODAY);
-eq('split post cash bucket', splitWallet.cash, 100);
-eq('split post e-transfer bucket', splitWallet.etransfer, 50);
-const gasWallet = L.walletToday([{ text: 'Gas $40', status: 'open', created_at: '2026-12-21T18:10:00Z' }], TODAY);
-eq('standalone gas counts as wallet expense', gasWallet.expense, 40);
-const lateWallet = L.walletToday([{
-  text: 'Customer A\n$80', status: 'done', outcome: 'Paid',
-  created_at: '2026-12-20T23:10:00Z', completed_at: '2026-12-21T08:15:00Z',
-}], TODAY);
-eq('created yesterday and completed today counts', lateWallet.cash, 80);
-eq('wallet details keep line-1 label', lateWallet.entries[0].label, 'Customer A');
-eq('wallet details keep parsed amount', lateWallet.entries[0].amount, 80);
-eq('received on account stays out of wallet', L.walletToday([{
-  text: 'Customer A\n$12 cash', status: 'done', outcome: 'Received on Account', created_at: '2026-12-21T18:00:00Z',
-}], TODAY).cash, 0);
 
 ok('note posts are detected', L.isNote({ kind: 'note', text: 'memo' }) && L.isNote({ is_note: true, text: 'memo' }));
 eq('note text with delivered stays a note', L.applyText({ text: 'Delivered sample', kind: 'note', is_note: true }, TODAY).status, 'open');
@@ -360,12 +290,6 @@ const backdated = L.setStatus({
   text: 'Customer A\n$40', status: 'open', outcome: '', time_manual: true, created_at: '2026-12-20T18:00:00.000Z',
 }, 'close', '2026-12-21T18:00:00.000Z', 'Paid');
 eq('backdated completion keeps the chosen time', backdated.completed_at, '2026-12-20T18:00:00.000Z');
-eq('backdated Paid counts on that day', L.walletToday([backdated], '2026-12-20', ZONE).cash, 40);
-eq('backdated Paid stays out of the later day', L.walletToday([backdated], TODAY, ZONE).cash, 0);
-const sameDay = L.setStatus({
-  text: 'Customer B\n$15', status: 'open', outcome: '', time_manual: true, created_at: '2026-12-21T17:00:00.000Z',
-}, 'close', '2026-12-21T20:00:00.000Z', 'Paid');
-eq('same-day backdate still counts today', L.walletToday([sameDay], TODAY, ZONE).cash, 15);
 const untouched = L.setStatus({
   text: 'Store C\n$8', status: 'open', created_at: '2026-12-20T18:00:00.000Z',
 }, 'close', '2026-12-21T18:00:00.000Z', 'Paid');

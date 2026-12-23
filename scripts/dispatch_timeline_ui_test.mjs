@@ -192,11 +192,10 @@ const paid = await page.evaluate(() => {
     outcome: post && post.outcome,
     day: DspLogic.postDay(post, st.timeZone),
     today: DspLogic.zoneParts(new Date(), st.timeZone).iso,
-    pocket: (document.getElementById('dsp-pocket') || {}).innerText.replace(/\s+/g, ' '),
   };
 });
-if (paid.status !== 'done' || paid.outcome !== 'Paid' || paid.day !== paid.today || !/Wallet\s*\$7\.00/.test(paid.pocket)) fail('Status Paid wallet', JSON.stringify(paid));
-else ok('Choosing Paid completes the post and adds it to today\'s Wallet');
+if (paid.status !== 'done' || paid.outcome !== 'Paid' || paid.day !== paid.today) fail('Status Paid', JSON.stringify(paid));
+else ok('Choosing Paid completes the post for today');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer B early\n$7');
@@ -215,9 +214,9 @@ await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 const stayed = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer B early\n$7');
   const post = window._dspHandle.getState().posts.find(p => p.text === 'Customer B early\n$7');
-  return { band: el && el.dataset.band, status: post && post.status, pocket: (document.getElementById('dsp-pocket') || {}).innerText };
+  return { band: el && el.dataset.band, status: post && post.status };
 });
-if (stayed.band !== 'done' || stayed.status !== 'done' || !/Wallet\s*\$7\.00/.test(stayed.pocket)) fail('undo cancel', JSON.stringify(stayed));
+if (stayed.band !== 'done' || stayed.status !== 'done') fail('undo cancel', JSON.stringify(stayed));
 else ok('Cancel keeps the post Done');
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer B early\n$7');
@@ -229,10 +228,10 @@ await delay(80);
 const reopened = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer B early\n$7');
   const post = window._dspHandle.getState().posts.find(p => p.text === 'Customer B early\n$7');
-  return { band: el && el.dataset.band, status: post && post.status, pocket: (document.getElementById('dsp-pocket') || {}).innerText.replace(/\s+/g, ' ') };
+  return { band: el && el.dataset.band, status: post && post.status };
 });
-if (reopened.band !== 'active' || reopened.status !== 'open' || !/Wallet\s*\$0\.00/.test(reopened.pocket)) fail('undo confirm', JSON.stringify(reopened));
-else ok('Send to Active returns the post and removes it from Wallet');
+if (reopened.band !== 'active' || reopened.status !== 'open') fail('undo confirm', JSON.stringify(reopened));
+else ok('Send to Active returns the post');
 
 const yesterday = await page.evaluate(() => {
   const L = DspLogic;
@@ -299,9 +298,9 @@ await page.evaluate(() => {
 await delay(80);
 const beforeNight = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer A\n$20');
-  return { undo: !!(el && el.querySelector('button[data-act="reopen"]')), pocket: (document.getElementById('dsp-pocket') || {}).innerText };
+  return { undo: !!(el && el.querySelector('button[data-act="reopen"]')) };
 });
-if (!beforeNight.undo || !/\$20\.00/.test(beforeNight.pocket)) fail('today done before night end', JSON.stringify(beforeNight));
+if (!beforeNight.undo) fail('today done before night end', JSON.stringify(beforeNight));
 else ok('A Done post from today can still be undone before Night End');
 await page.evaluate(async () => {
   const today = DspLogic.zoneParts(new Date(), window._dspHandle.getState().timeZone).iso;
@@ -312,15 +311,14 @@ await delay(80);
 const nightLocked = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Customer A\n$20');
   const post = window._dspHandle.getState().posts.find(p => p.text === 'Customer A\n$20');
-  const tally = DspLogic.walletToday(window._dspHandle.getState().posts, DspLogic.postDay(post, window._dspHandle.getState().timeZone), window._dspHandle.getState().timeZone);
   return {
     undo: !!(el && el.querySelector('button[data-act="reopen"]')),
     locked: !!(el && el.querySelector('.dsp-badge.locked')),
-    cash: tally.cash,
+    status: post && post.status,
   };
 });
-if (nightLocked.undo || !nightLocked.locked || nightLocked.cash !== 20) fail('night end lock', JSON.stringify(nightLocked));
-else ok('A saved Night End locks that day\'s Done posts and keeps the Wallet total');
+if (nightLocked.undo || !nightLocked.locked || nightLocked.status !== 'done') fail('night end lock', JSON.stringify(nightLocked));
+else ok('A saved Night End locks that day\'s Done posts');
 
 await openMore('Customer A\n$20');
 const nightMenu = await page.evaluate(() => [...document.querySelectorAll('#dsp-sheet .dsp-sheet-act')].map(el => el.textContent.trim()));

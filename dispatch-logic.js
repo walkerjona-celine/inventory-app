@@ -418,14 +418,6 @@
   function postLines(text) {
     return String(text || '').replace(/\r/g, '').split('\n');
   }
-  function firstLineLabel(text) {
-    const lines = postLines(text);
-    for (let i = 0; i < lines.length; i++) {
-      const s = lines[i].trim();
-      if (s) return s;
-    }
-    return '';
-  }
   function splitClauses(line) {
     return String(line || '').split(/;(?=\s)|\s+and\s+|,(?=\s)/i).map(s => s.trim()).filter(Boolean);
   }
@@ -1039,57 +1031,6 @@
     if (prevMs == null) return new Date(t - minute).toISOString();
     return midpointIso(prevMs, t);
   }
-  function walletDay(post, zone) {
-    const stamp = (post && (post.completed_at || post.created_at)) || 0;
-    return zoneParts(stamp, zone).iso;
-  }
-  function walletToday(posts, todayIso, timeZone) {
-    const zone = timeZone || 'America/Regina';
-    let cash = 0, etransfer = 0, expense = 0;
-    const entries = [];
-    (posts || []).forEach(p => {
-      if (isNote(p)) return;
-      if (walletDay(p, zone) !== todayIso) return;
-      const future = p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso;
-      if (future) return;
-      const money = parseMoney(p.text);
-      const label = firstLineLabel(p.text);
-      if (money.expense) {
-        expense = r2(expense + money.expense);
-        entries.push({ kind: 'expense', label: label, amount: money.expense });
-      }
-      const inhand = isDoneStatus(p.status) || looksCompleted(p.text);
-      if (!inhand) return;
-      const outcome = isCloseOutcome(p.outcome) ? p.outcome : '';
-      if (outcome && outcome !== 'Paid' && outcome !== 'Paid e-transfer') return;
-      const sale = saleAmount(p.text);
-      let addCash = 0, addEtr = 0;
-      if (money.cash > 0 && money.etransfer > 0) {
-        addCash = money.cash;
-        addEtr = money.etransfer;
-      } else if (outcome === 'Paid') {
-        addCash = money.cash || sale;
-      } else if (outcome === 'Paid e-transfer') {
-        addEtr = money.etransfer || sale;
-      } else if (!outcome) {
-        addCash = money.cash;
-        addEtr = money.etransfer;
-      }
-      if (addCash) {
-        cash = r2(cash + addCash);
-        entries.push({ kind: 'cash', label: label, amount: addCash });
-      }
-      if (addEtr) {
-        etransfer = r2(etransfer + addEtr);
-        entries.push({ kind: 'etransfer', label: label, amount: addEtr });
-      }
-    });
-    const net = r2(cash - expense);
-    return { cash, etransfer, expense, wallet: net, pocket: net, entries };
-  }
-  function pocketToday(posts, todayIso, timeZone) {
-    return walletToday(posts, todayIso, timeZone);
-  }
 
   function effectiveAccess(saved, email, knownEmails) {
     const known = (knownEmails || []).map(e => String(e || '').toLowerCase());
@@ -1158,7 +1099,7 @@
     normalizeMeetTime, meetMinutes, parseMeetTime, meetTimeOf, meetTimeInputValue, isClosedMeetPost, meetSpotLook,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     postDay, undoLocked, localStampValue, zonedIso, insertCreatedAt,
-    parseMoney, pocketToday, walletToday, amountsIn,
+    parseMoney, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
   };
   root.DspLogic = api;
