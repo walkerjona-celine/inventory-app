@@ -638,7 +638,107 @@
       outcome: '',
       time_manual: false,
       photos: [],
+      meet_time: '',
+      meet_time_manual: false,
+      meet_spot_id: '',
     };
+  }
+  function normalizeMeetTime(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const stamped = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (stamped) {
+      const h = +stamped[1];
+      const min = +stamped[2];
+      if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return pad(h) + ':' + pad(min);
+    }
+    const parsed = parseMeetTime(raw, null);
+    if (!parsed || parsed.min == null) return '';
+    return pad(Math.floor(parsed.min / 60)) + ':' + pad(parsed.min % 60);
+  }
+  function meetMinutes(hhmm) {
+    const norm = normalizeMeetTime(hhmm);
+    if (!norm) return null;
+    const [h, m] = norm.split(':').map(Number);
+    return h * 60 + m;
+  }
+  function maskMeetNoise(text) {
+    let t = String(text || '');
+    t = t.replace(/\$\s*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\$\s*\d+(?:\.\d{1,2})?/g, ' ');
+    t = t.replace(/(?:\+?1[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}/g, ' ');
+    t = t.replace(/\b\d{3,5}\s+(?:[A-Za-z0-9.'#-]+\s+){0,5}(?:st|street|ave|avenue|rd|road|blvd|boulevard|drive|dr|way|cres|crescent|lane|ln|hwy|highway|place|pl|court|ct|trail|tr|terrace|terr|circle|cir|gate|grove|bay|close|row)\b\.?/gi, ' ');
+    t = t.replace(/\b\d{3,}\b/g, ' ');
+    return t;
+  }
+  function meetTimeBlocked(after) {
+    const next = String(after || '');
+    if (/^\s*(?:boxes?|cartons?|pcs?|pc|x)\b/i.test(next)) return true;
+    if (/^\s*[A-Za-z]{2,4}\b/.test(next) && !/^\s*(?:am|pm|a\.m|p\.m)\b/i.test(next)) return true;
+    if (/^\s*(?:st|street|ave|avenue|rd|road|blvd|drive|dr|way|cres|lane|ln)\b/i.test(next)) return true;
+    return false;
+  }
+  function parseMeetTime(text, now) {
+    const masked = maskMeetNoise(text);
+    const nowMin = now ? (asParts(now).hour * 60 + asParts(now).minute) : null;
+    const re = /\b(?:meet(?:\s+at)?|at|@|by|before|around|after)\s*(\d{1,2})(?!\d)(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\b|\b(\d{1,2})(?!\d):(\d{2})\s*(a\.?m\.?|p\.?m\.?)?\b|\b(\d{1,2})(?!\d)\s*(a\.?m\.?|p\.?m\.?)\b/ig;
+    let m;
+    while ((m = re.exec(masked))) {
+      const after = masked.slice(m.index + m[0].length);
+      if (meetTimeBlocked(after)) continue;
+      let h, min, ap;
+      if (m[1] != null && m[1] !== '') { h = +m[1]; min = m[2] ? +m[2] : 0; ap = m[3]; }
+      else if (m[4] != null && m[4] !== '') { h = +m[4]; min = +m[5]; ap = m[6]; }
+      else { h = +m[7]; min = 0; ap = m[8]; }
+      if (ap) ap = ap.replace(/\./g, '').toLowerCase();
+      const mins = toMinutes(h, min, ap, nowMin);
+      if (mins == null) continue;
+      return { min: mins, hhmm: pad(Math.floor(mins / 60)) + ':' + pad(mins % 60), label: formatMin(mins) };
+    }
+    return null;
+  }
+  function meetTimeOf(post, now) {
+    if (!post) return null;
+    if (post.meet_time_manual) {
+      const mins = meetMinutes(post.meet_time);
+      if (mins == null) return null;
+      return { min: mins, hhmm: pad(Math.floor(mins / 60)) + ':' + pad(mins % 60), label: formatMin(mins), source: 'manual' };
+    }
+    const stored = meetMinutes(post.meet_time);
+    if (stored != null) {
+      return { min: stored, hhmm: pad(Math.floor(stored / 60)) + ':' + pad(stored % 60), label: formatMin(stored), source: 'stored' };
+    }
+    const parsed = parseMeetTime(post.text, now);
+    if (!parsed) return null;
+    parsed.source = 'auto';
+    return parsed;
+  }
+  function meetTimeInputValue(post, now) {
+    const hit = meetTimeOf(post, now);
+    return hit ? hit.hhmm : '';
+  }
+  function isClosedMeetPost(post) {
+    if (!post || isNote(post)) return true;
+    if (isDoneStatus(post.status)) return true;
+    if (post.done_via === 'reopened') return false;
+    return looksCompleted(post.text);
+  }
+  function meetSpotLook(post, now, isMeet) {
+    if (!isMeet || isClosedMeetPost(post)) return null;
+    const parts = asParts(now);
+    const nowMin = parts.hour * 60 + parts.minute;
+    const time = meetTimeOf(post, parts);
+    const futureDay = post.status === 'scheduled' && post.scheduled_for && post.scheduled_for > parts.iso;
+    if (!time) {
+      return { urgent: false, badge: 'Meet Spot', hhmm: '', label: '', delta: null };
+    }
+    const delta = time.min - nowMin;
+    if (futureDay || delta > 60) {
+      return { urgent: false, badge: 'Meet Spot · ' + time.label, hhmm: time.hhmm, label: time.label, delta: delta };
+    }
+    let head = 'Meet in ' + delta + 'm';
+    if (delta === 0) head = 'Meet now';
+    else if (delta < 0) head = 'Meet overdue';
+    return { urgent: true, badge: head + ' · ' + time.label, hhmm: time.hhmm, label: time.label, delta: delta };
   }
   function isNote(post) {
     return !!(post && (post.is_note || post.kind === 'note'));
@@ -1037,6 +1137,7 @@
     pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, clockShort, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
     isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
+    normalizeMeetTime, meetMinutes, parseMeetTime, meetTimeOf, meetTimeInputValue, isClosedMeetPost, meetSpotLook,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     postDay, undoLocked, localStampValue, zonedIso, insertCreatedAt,
     parseMoney, pocketToday, walletToday, amountsIn,
