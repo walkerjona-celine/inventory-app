@@ -108,6 +108,29 @@ function run(st) {
   st.filters.forEach(([col, val]) => { out = out.filter(r => r[col] === val); });
   return { data: out, error: null };
 }
+window.__dspPhotoScan = async function (scanId) {
+  const key = 'dsp:scan:' + scanId;
+  const rows = window.__store.settings;
+  const i = rows.findIndex(r => r.key === key);
+  let pending = {};
+  if (i >= 0) {
+    try { pending = JSON.parse(rows[i].value); } catch (e) { pending = {}; }
+  }
+  const next = window.__store.nextScan || {
+    status: 'done',
+    drafts: [{
+      label: 'Alex Park',
+      text: 'Alex Park\n412 Maple Ave\n2 red\n$80',
+      matched_customer_name: 'Alex Park',
+      matched_by: 'address',
+      note: 'Leave at the side door'
+    }]
+  };
+  const rec = Object.assign({}, pending, next, { status: next.status || 'done' });
+  const row = { key: key, value: JSON.stringify(rec), updated_at: new Date().toISOString() };
+  if (i >= 0) rows[i] = row; else rows.push(row);
+  return { ok: true, scanId: scanId };
+};
 window.__dspWalletRefresh = async function (date) {
   const tally = window.__store.nextTally || {
     total: 120, cash: 80, etransfer: 40, pickups: 10, expenses: 5, boxes: 3,
@@ -132,6 +155,7 @@ window.__dspWalletRefresh = async function (date) {
 <script src="../dispatch-map.js"></script>
 <script src="../dispatch-sync.js"></script>
 <script src="../dispatch-media.js"></script>
+<script src="../dispatch-scan.js"></script>
 <script src="../dispatch-directory.js"></script>
 <script src="../dispatch-push.js"></script>
 <script src="../dispatch.js"></script>

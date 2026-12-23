@@ -167,7 +167,7 @@ const drawer = await page.evaluate(() => ({
   hidden: document.getElementById('dsp-compose-drawer').hidden,
   labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
 }));
-if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post') fail('plus drawer', JSON.stringify(drawer));
+if (drawer.hidden || drawer.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Scan Photo|Backdate Post') fail('plus drawer', JSON.stringify(drawer));
 else ok('plus opens New Customer, Pick Customer, Future Post, Meet Spot, and Paste');
 
 async function post(text) {
@@ -613,7 +613,7 @@ const composerMeet = await page.evaluate(() => ({
   note: !!document.getElementById('dsp-note'),
   labels: [...document.querySelectorAll('.dsp-compose-flags .chip')].map(el => el.textContent.trim()).join('|'),
 }));
-if (!composerMeet.meet || composerMeet.note || composerMeet.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post') fail('composer meet spot button', JSON.stringify(composerMeet));
+if (!composerMeet.meet || composerMeet.note || composerMeet.labels !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Scan Photo|Backdate Post') fail('composer meet spot button', JSON.stringify(composerMeet));
 else ok('composer row has Meet Spot and no Note button');
 const notePost = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sample drop-off/.test((node.querySelector('.dsp-text') || {}).textContent || ''));

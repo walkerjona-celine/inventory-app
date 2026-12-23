@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Dispatch-Webhook-Secret': webhookSecret,
+        'Authorization': 'Bearer ' + webhookSecret,
       },
       body: JSON.stringify({ date: date, requestedBy: userData.user.id }),
     });

@@ -47,6 +47,8 @@ const claimed = L.setStatus(kept, 'circle', '2026-12-22T18:00:00.000Z');
 eq('status change keeps photo refs', claimed.photos[0].id, 'ph1');
 const parked = L.parkPost(kept, '2026-12-23', '2026-12-22', '2026-12-22T18:00:00.000Z');
 eq('future post keeps photo refs', parked.photos[0].id, 'ph1');
+const finished = L.setStatus(kept, 'close', '2026-12-22T18:05:00.000Z', 'Paid');
+eq('Done strips photo refs', finished.photos.length, 0);
 
 const mem = {};
 global.localStorage = {
