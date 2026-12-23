@@ -79,16 +79,39 @@
     } catch (e) { return false; }
   }
 
+  function slimPhotoRef(item) {
+    if (!item) return null;
+    if (typeof item === 'string') {
+      const id = String(item).trim();
+      if (!id || id.indexOf('data:') === 0 || id.length > 180) return null;
+      return { id: id, w: 0, h: 0 };
+    }
+    if (typeof item !== 'object') return null;
+    const id = String(item.id || '').trim();
+    if (!id || id.indexOf('data:') === 0) return null;
+    return { id: id, w: Math.max(0, Math.round(Number(item.w) || 0)), h: Math.max(0, Math.round(Number(item.h) || 0)) };
+  }
+  function slimCachedPosts(posts) {
+    return (Array.isArray(posts) ? posts : []).map(post => {
+      if (!post || typeof post !== 'object') return post;
+      const next = Object.assign({}, post);
+      if (next.photos) next.photos = (Array.isArray(next.photos) ? next.photos : []).map(slimPhotoRef).filter(Boolean);
+      ['data', 'base64', 'photoData', 'image', 'thumb', 'blob'].forEach(key => {
+        if (typeof next[key] === 'string' && next[key].length > 180) delete next[key];
+      });
+      return next;
+    });
+  }
   function readCache() {
     return {
-      posts: readJson(CACHE_POSTS, []),
+      posts: slimCachedPosts(readJson(CACHE_POSTS, [])),
       customers: readJson(CACHE_CUSTOMERS, []),
       meets: readJson(CACHE_MEETS, []),
     };
   }
   function writeCache(bag) {
     const next = bag || {};
-    if (next.posts) writeJson(CACHE_POSTS, next.posts);
+    if (next.posts) writeJson(CACHE_POSTS, slimCachedPosts(next.posts));
     if (next.customers) writeJson(CACHE_CUSTOMERS, next.customers);
     if (next.meets) writeJson(CACHE_MEETS, next.meets);
     return readCache();
@@ -328,7 +351,7 @@
   const api = {
     CACHE_POSTS, CACHE_CUSTOMERS, CACHE_MEETS, QUEUE_KEY, MAP_STYLE_KEY, ALERTS_KEY, GOOGLE_CLIENT_KEY, DRAFT_KEY, SMS_TEMPLATES_CACHE,
     UNCLAIMED_PIN, CLAIM_COLORS, MAP_STYLES,
-    readCache, writeCache, cacheHasData, readSmsTemplatesCache, writeSmsTemplatesCache, readDraft, writeDraft, clearDraft,
+    slimCachedPosts, readCache, writeCache, cacheHasData, readSmsTemplatesCache, writeSmsTemplatesCache, readDraft, writeDraft, clearDraft,
     readQueue, writeQueue, enqueue, compactQueue, queueCount, statusLabel,
     detectAlerts, isNotePost, isOpenStop, claimLabel, claimColor, applyClaim, claimedDrivers,
     savedMapStyle, defaultMapStyle, resolveMapStyle, saveMapStyle, mapStyle,

@@ -1199,6 +1199,37 @@
     if (role === 'driver') return { role: 'driver', sections: ['dispatch'] };
     return { role: 'custom', sections: SECTIONS.filter(s => (sections || []).indexOf(s) >= 0) };
   }
+  const DISPATCH_TABS = ['feed', 'map', 'customers', 'meets'];
+  function isBlankAppHash(hash) {
+    const h = String(hash || '');
+    return !h || h === '#' || h === '#/';
+  }
+  function normalizeAppHash(hash) {
+    let h = String(hash || '').trim();
+    if (!h || h === '#' || h === '#/') return '#/';
+    if (h.charAt(0) !== '#') h = '#' + h;
+    if (h === '#dispatch' || h.indexOf('#dispatch/') === 0) h = '#/' + h.slice(1);
+    return h;
+  }
+  function dispatchTabFromHash(hash) {
+    const h = normalizeAppHash(hash);
+    const parts = h.replace(/^#\/?/, '').split('/');
+    if (parts[0] !== 'dispatch') return '';
+    const tab = String(parts[1] || '').split('?')[0];
+    return DISPATCH_TABS.indexOf(tab) >= 0 ? tab : '';
+  }
+  function hashForDispatchTab(tab) {
+    const id = tab === 'import' ? 'customers' : String(tab || 'feed');
+    if (!id || id === 'feed' || DISPATCH_TABS.indexOf(id) < 0) return '#/dispatch';
+    return '#/dispatch/' + id;
+  }
+  function restoreAppHash(currentHash, savedHash) {
+    const current = normalizeAppHash(currentHash);
+    if (!isBlankAppHash(currentHash) && current !== '#/') return current;
+    const saved = normalizeAppHash(savedHash);
+    if (saved && saved !== '#/') return saved;
+    return '#/';
+  }
 
   const api = {
     SECTIONS, HOME_BUTTONS, SECTION_LABELS, BANDS, CLOSE_OUTCOMES,
@@ -1211,6 +1242,7 @@
     postDay, isPastDone, isTodayDone, todayFeedPosts, pastDonePosts, undoLocked, localStampValue, zonedIso, insertCreatedAt,
     parseMoney, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
+    DISPATCH_TABS, isBlankAppHash, normalizeAppHash, dispatchTabFromHash, hashForDispatchTab, restoreAppHash,
   };
   root.DspLogic = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
