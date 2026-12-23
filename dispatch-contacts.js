@@ -636,6 +636,18 @@
     }
     return { kind: 'none', masked: hay };
   }
+  function postMeetSpot(post, meets, customers) {
+    if (!post) return null;
+    const id = String(post.meet_spot_id || post.meetSpotId || '').trim();
+    if (id) {
+      const found = (meets || []).map(coerceMeet).find(m => m && m.id === id);
+      if (found) return found;
+      return { id: id, name: '', aliases: [], address: '', lat: null, lng: null };
+    }
+    const hit = matchMeet(post.text, meets, customers);
+    if (hit && hit.kind === 'match' && hit.meet) return hit.meet;
+    return null;
+  }
 
   function composerToken(text, caret) {
     const src = String(text || '');
@@ -1669,7 +1681,7 @@
     blankAddress, coerceAddress, uniqAddresses, addressPlaceLine, addressTypeOf, blankCustomer, coerceCustomer, usualMeetIdOf,
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
-    blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, usualMeetFor,
+    blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, postMeetSpot, usualMeetFor,
     postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,

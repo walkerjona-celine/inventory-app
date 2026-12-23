@@ -235,6 +235,9 @@ function dspCoerce(p) {
   b.is_note = !!(p.is_note || p.kind === 'note');
   b.time_manual = !!p.time_manual;
   b.photos = window.DspMedia ? DspMedia.coercePhotos(p.photos) : [];
+  b.meet_time = DspLogic.normalizeMeetTime(p.meet_time);
+  b.meet_time_manual = !!p.meet_time_manual;
+  b.meet_spot_id = String(p.meet_spot_id || p.meetSpotId || '');
   return b;
 }
 function dspOnline() {
@@ -384,6 +387,8 @@ const DspUI = {
       composePark: '',
       composeNote: false,
       composeAt: '',
+      composeMeetTime: '',
+      editMeetTimeCleared: false,
       nightEnds: Array.isArray(model.nightEnds) ? model.nightEnds.slice() : [],
       pickQuery: '',
       meetPickQuery: '',
@@ -472,9 +477,13 @@ const DspUI = {
           <label class="dsp-time-field" for="dsp-set-time">Set time
             <input type="datetime-local" id="dsp-set-time" aria-label="Set time">
           </label>
+          <label class="dsp-time-field dsp-meet-time-field" for="dsp-meet-time">Meet time
+            <input type="time" id="dsp-meet-time" aria-label="Meet time">
+          </label>
         </div>
         <div id="dsp-park-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-time-chip" class="dsp-park-chip" hidden></div>
+        <div id="dsp-meet-time-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-note-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-compose-photos" class="dsp-photo-strip" hidden></div>
         <div class="dsp-compose-row">
@@ -528,6 +537,7 @@ const DspUI = {
         park: state.composePark || '',
         note: !!state.composeNote,
         at: state.composeAt || '',
+        meetTime: state.composeMeetTime || '',
       };
     }
     function saveDraft() {
@@ -546,11 +556,13 @@ const DspUI = {
       state.composePark = draft.park || '';
       state.composeNote = !!draft.note;
       state.composeAt = draft.at || '';
+      state.composeMeetTime = L.normalizeMeetTime(draft.meetTime);
       state.composeCaret = String(draft.text || '').length;
       state.composeCaretPlaced = false;
       paintFlags();
       paintParkChip();
       paintTimeChip();
+      paintMeetTimeChip();
       growComposer();
     }
     function snapshotHold(el) {
@@ -847,6 +859,37 @@ const DspUI = {
       pause();
       saveDraft();
     }
+    function paintMeetTimeChip() {
+      const chip = root.querySelector('#dsp-meet-time-chip');
+      const input = root.querySelector('#dsp-meet-time');
+      if (input && document.activeElement !== input) {
+        const next = state.composeMeetTime || '';
+        if (input.value !== next) input.value = next;
+      }
+      if (!chip) return;
+      if (!state.composeMeetTime) {
+        chip.hidden = true;
+        chip.innerHTML = '';
+        return;
+      }
+      chip.hidden = false;
+      const label = L.formatMin(L.meetMinutes(state.composeMeetTime));
+      chip.innerHTML = `<button type="button" class="chip on" id="dsp-meet-time-chip-btn" aria-label="Clear meet time">Meet time · ${dspEsc(label)} ✕</button>`;
+      const btn = chip.querySelector('#dsp-meet-time-chip-btn');
+      if (btn) btn.onclick = () => {
+        state.composeMeetTime = '';
+        paintMeetTimeChip();
+        saveDraft();
+      };
+    }
+    function onComposeMeetTime() {
+      const input = root.querySelector('#dsp-meet-time');
+      if (!input) return;
+      state.composeMeetTime = L.normalizeMeetTime(input.value);
+      paintMeetTimeChip();
+      pause();
+      saveDraft();
+    }
     function parkChipLabel(iso) {
       if (!iso) return '';
       const today = todayIso();
@@ -940,12 +983,15 @@ const DspUI = {
       if (!state.editingId) return null;
       const ta = editQuery('textarea.dsp-edit');
       const time = editQuery('.dsp-edit-time');
-      if (!ta && !time) return null;
+      const meetTime = editQuery('.dsp-edit-meet-time');
+      if (!ta && !time && !meetTime) return null;
       return {
         text: ta ? ta.value : null,
         start: ta ? ta.selectionStart : 0,
         end: ta ? ta.selectionEnd : 0,
         time: time ? time.value : null,
+        meetTime: meetTime ? meetTime.value : null,
+        meetTimeCleared: !!state.editMeetTimeCleared,
       };
     }
     function paintParkChip() {
@@ -1108,6 +1154,9 @@ const DspUI = {
       const editing = state.editingId === post.id;
       const who = [post.by || '', when].filter(Boolean).join(' · ');
       const editTime = dspEsc(L.localStampValue(post.created_at, state.timeZone));
+      const meetHit = (!editing && window.DspContacts) ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;
+      const meetLook = meetHit ? L.meetSpotLook(post, partsNow(), true) : null;
+      const editMeetTime = dspEsc(state.editMeetTimeCleared && editing ? '' : L.meetTimeInputValue(post, partsNow()));
       const body = editing
         ? `<div class="dsp-edit-top">
              <h2>Edit post</h2>
@@ -1125,6 +1174,10 @@ const DspUI = {
              <label class="dsp-time-field dsp-edit-time-field"><span class="dsp-edit-time-label">Set time</span>
                <input type="datetime-local" class="dsp-edit-time" aria-label="Set time" value="${editTime}">
              </label>
+             <label class="dsp-time-field dsp-edit-meet-time-field"><span class="dsp-edit-time-label">Meet time</span>
+               <input type="time" class="dsp-edit-meet-time" aria-label="Meet time" value="${editMeetTime}">
+               <button type="button" class="chip dsp-meet-time-clear" data-act="edit-meet-time-clear">Clear</button>
+             </label>
            </div>
            ${editParkBoxHtml(post)}
            </div>
@@ -1132,13 +1185,15 @@ const DspUI = {
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
            </div>`
-        : `<pre class="dsp-text">${postTextHtml(post)}</pre>
+        : `${meetLook ? `<div class="dsp-card-top"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : ''}
+           <pre class="dsp-text">${postTextHtml(post)}</pre>
            ${photosHtml(post, false)}
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
       const dialog = editing ? ' id="dsp-edit-dialog" role="dialog" aria-modal="true" aria-label="Edit post"' : '';
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}${editing ? ' dsp-editing' : ''}"${dialog} data-id="${dspEsc(post.id)}" data-band="${band}">
+      const meetClass = meetLook ? (' meet-spot' + (meetLook.urgent ? ' meet-urgent' : '')) : '';
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}${editing ? ' dsp-editing' : ''}${meetClass}"${dialog} data-id="${dspEsc(post.id)}" data-band="${band}"${meetLook ? ' data-meet="1"' : ''}${meetLook && meetLook.urgent ? ' data-meet-urgent="1"' : ''}>
         ${body}
       </article>`;
     }
@@ -1934,6 +1989,7 @@ const DspUI = {
       state.editPhotos = [];
       state.editMedia = [];
       state.editRemoved = [];
+      state.editMeetTimeCleared = false;
       resetEditPark();
       state.paused = false;
       state.frozenIds = null;
@@ -3067,6 +3123,13 @@ const DspUI = {
           }
           const timeInput = feed.querySelector('.dsp-edit-time');
           if (timeInput && editDraft && editDraft.time) timeInput.value = editDraft.time;
+          const meetTimeInput = feed.querySelector('.dsp-edit-meet-time') || (document.getElementById('dsp-edit-wrap') && document.querySelector('#dsp-edit-wrap .dsp-edit-meet-time'));
+          if (meetTimeInput && editDraft && editDraft.meetTime != null) meetTimeInput.value = editDraft.meetTime;
+          if (editDraft && editDraft.meetTimeCleared) state.editMeetTimeCleared = true;
+          if (meetTimeInput) {
+            meetTimeInput.addEventListener('input', () => { if (meetTimeInput.value) state.editMeetTimeCleared = false; });
+            meetTimeInput.addEventListener('change', () => { state.editMeetTimeCleared = !meetTimeInput.value; });
+          }
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
@@ -3136,6 +3199,7 @@ const DspUI = {
         state.editPark = postParkIso(post);
         state.editParkOrig = state.editPark;
         state.editParkOpen = false;
+        state.editMeetTimeCleared = false;
         renderFeed({ force: true, keepFrozen: true, focusEdit: true });
         return;
       }
@@ -3154,6 +3218,12 @@ const DspUI = {
       }
       if (act === 'edit-meet') {
         openPickMeetSheet('edit');
+        return;
+      }
+      if (act === 'edit-meet-time-clear') {
+        state.editMeetTimeCleared = true;
+        const meetInput = editQuery('.dsp-edit-meet-time');
+        if (meetInput) meetInput.value = '';
         return;
       }
       if (act === 'edit-park') {
@@ -3195,6 +3265,23 @@ const DspUI = {
             }
           }
         }
+        const meetTimeInput = editQuery('.dsp-edit-meet-time');
+        if (meetTimeInput) {
+          const chosenMeet = L.normalizeMeetTime(meetTimeInput.value);
+          const shownMeet = L.meetTimeInputValue(post, partsNow());
+          if (state.editMeetTimeCleared || (!chosenMeet && shownMeet && post.meet_time_manual)) {
+            next.meet_time = '';
+            next.meet_time_manual = true;
+          } else if (chosenMeet && chosenMeet !== shownMeet) {
+            next.meet_time = chosenMeet;
+            next.meet_time_manual = true;
+          } else if (chosenMeet && post.meet_time_manual) {
+            next.meet_time = chosenMeet;
+            next.meet_time_manual = true;
+          }
+        }
+        const meetHit = window.DspContacts ? DspContacts.postMeetSpot(next, state.meets, state.customers) : null;
+        next.meet_spot_id = meetHit && meetHit.id ? meetHit.id : '';
         state.editSuggestHold = null;
         if (next.done_via === 'reopened') next.done_via = '';
         next.photos = window.DspMedia ? DspMedia.coercePhotos(state.editPhotos) : [];
@@ -3213,6 +3300,7 @@ const DspUI = {
         state.editPhotos = [];
         state.editMedia = [];
         state.editRemoved = [];
+        state.editMeetTimeCleared = false;
         resetEditPark();
         state.paused = false;
         state.frozenIds = null;
@@ -3464,6 +3552,11 @@ const DspUI = {
       setTime.addEventListener('input', onSetTime);
       setTime.addEventListener('change', onSetTime);
     }
+    const meetTime = root.querySelector('#dsp-meet-time');
+    if (meetTime) {
+      meetTime.addEventListener('input', onComposeMeetTime);
+      meetTime.addEventListener('change', onComposeMeetTime);
+    }
     root.querySelector('#dsp-post').onclick = () => postNow();
     root.querySelector('#dsp-jump').onclick = () => {
       const el = document.getElementById('dsp-active');
@@ -3571,10 +3664,14 @@ const DspUI = {
         is_note: !!state.composeNote,
         time_manual: !!state.composeAt,
         photos: photos,
+        meet_time: state.composeMeetTime || '',
+        meet_time_manual: !!state.composeMeetTime,
       });
       if (state.composeAt && L.looksCompleted(value)) post.completed_at = state.composeAt;
       post = L.applyText(post, partsNow(now).iso);
       post.photos = photos;
+      const postedMeet = window.DspContacts ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;
+      post.meet_spot_id = postedMeet && postedMeet.id ? postedMeet.id : '';
       state.paused = false;
       state.frozenIds = null;
       state.editingId = null;
@@ -3586,6 +3683,7 @@ const DspUI = {
         state.composePark = '';
         state.composeNote = false;
         state.composeAt = '';
+        state.composeMeetTime = '';
         state.composePhotos = [];
         state.composeMedia = [];
         state.parkOpen = false;
@@ -3594,6 +3692,7 @@ const DspUI = {
         paintFlags();
         paintParkChip();
         paintTimeChip();
+        paintMeetTimeChip();
         paintComposePhotos();
         paintSuggest();
         shrinkComposer();
@@ -3730,6 +3829,7 @@ const DspUI = {
 
     paintNight();
     paintFlags();
+    paintMeetTimeChip();
     paintWallet();
     paintSyncChip();
     bindTabs();
@@ -3744,6 +3844,11 @@ const DspUI = {
     if (clockEl) clockEl.title = state.timeZone;
     state.clock = setInterval(tick, 1000);
     state.poll = setInterval(pull, 4000);
+    state.meetClock = setInterval(() => {
+      if (state.destroyed || state.tab !== 'feed') return;
+      if (state.paused || state.editingId || sheetLocked()) return;
+      renderFeed({ force: true });
+    }, 60000);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -3773,6 +3878,7 @@ const DspUI = {
         state.editingId = null;
         clearInterval(state.clock);
         clearInterval(state.poll);
+        clearInterval(state.meetClock);
         clearTimeout(state.resumeTimer);
         if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
