@@ -159,7 +159,7 @@ table.bt-table td.bt-left { font-weight: 700; color: #1f3a5f; }
 .invtot .invgrand { font-size: 22px; }
 .invtot .invcats { text-align: right; font-weight: 600; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
 
-/* Dispatch feed and access (v20261222f) */
+/* Dispatch feed and access (v20261222h) */
 body.dsp-on header#top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
 body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
@@ -398,7 +398,7 @@ body.night .danger { background: #1D2127; color: #ff8a80; border-color: #ff8a80;
 body.night .memo, body.night .pop, body.night .tscroll, body.night table.ledger, body.night table.sheet, body.night table.acl td { background: #1D2127; color: #ECEFF4; }
 body.night table.acl thead th, body.night table.acl thead th.pin { background: #1A1E24; color: #ECEFF4; }
 
-/* Dispatch customers, meet spots, nudges, and sheets (v20261222f) */
+/* Dispatch customers, meet spots, nudges, and sheets (v20261222h) */
 #dsp-tabs-wrap { position: relative; z-index: 5; background: #f4f6f8; padding: 4px 0; flex: 0 0 auto; }
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
@@ -439,7 +439,7 @@ body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Phase 3 map, composer suggestions, typed phones (v20261222f) */
+/* Phase 3 map, composer suggestions, typed phones (v20261222h) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
 .dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-suggest-product { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -529,13 +529,17 @@ body.night .dsp-sheet-extra { border-top-color: #2F3640; }
 body.night .dsp-badge, body.night .flagtag { background: #223142; color: #9CC4EC; border-color: #2F3640; }
 body.night .home-foot .chip { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
-/* Meet Spot priority cards (v20261222f) */
-.dsp-card.meet-spot { background: #fff6d8; border: 2px solid #c48a00; color: #1b1b1b; }
-.dsp-card.meet-spot.meet-urgent { background: #fdecea; border-color: #c62828; }
+/* Meet Spot priority cards (v20261222h) */
+.dsp-card.meet-spot {
+  background: #dbeafe; border: 2px solid #60a5fa; border-left: 8px solid #2563eb;
+  color: #1b1b1b; overflow: hidden; padding-left: 12px;
+}
+.dsp-card.meet-spot.meet-urgent { background: #fdecea; border-color: #c62828; border-left-color: #c62828; }
+.dsp-card.meet-spot.first { box-shadow: none; }
 .dsp-card.meet-spot .dsp-text,
 .dsp-card.meet-spot .dsp-meta,
 .dsp-card.meet-spot .dsp-notes { color: #1b1b1b; }
-.dsp-card.meet-spot .dsp-meta { color: #3d4c5c; }
+.dsp-card.meet-spot .dsp-meta { color: #1e3a5f; }
 .dsp-card.meet-spot .dsp-addr-link,
 .dsp-card.meet-spot .dsp-url-link,
 .dsp-card.meet-spot .dsp-tel,
@@ -543,14 +547,26 @@ body.night .home-foot .chip { background: #1D2127; color: #ECEFF4; border-color:
 .dsp-card.meet-spot .dsp-actions button { background: #fff; color: #1f3a5f; border-color: #1f3a5f; }
 .dsp-card.meet-spot .dsp-actions .go-done { background: #146c2e; color: #fff; border-color: #146c2e; }
 .dsp-card.meet-spot .dsp-close-pick { background: #146c2e; color: #fff; border-color: #146c2e; }
-.dsp-badge.meet { background: #f0c14b; color: #5c3b00; }
-.dsp-badge.meet.urgent { background: #c62828; color: #fff; }
+.dsp-meet-banner {
+  display: flex; align-items: center; width: auto;
+  margin: -8px -10px 8px -12px; padding: 8px 12px 8px 14px;
+  background: #2563eb; color: #fff; border-radius: 6px 12px 0 0;
+}
+.dsp-meet-banner.urgent { background: #c62828; color: #fff; }
+.dsp-badge.meet {
+  background: transparent; color: inherit; padding: 0; border-radius: 0;
+  font-size: 15px; font-weight: 800; letter-spacing: .03em; text-transform: uppercase;
+}
+.dsp-badge.meet.urgent { background: transparent; color: #fff; }
 .dsp-edit-meet-time-field { flex: 1 1 100%; margin: 0; flex-direction: row; align-items: center; gap: 6px; }
 .dsp-edit-meet-time-field input { width: auto; flex: 1 1 auto; min-width: 0; min-height: 40px; font-size: 16px; }
 .dsp-meet-time-clear { flex: 0 0 auto; min-height: 40px; }
 .dsp-card.dsp-editing .dsp-edit-meet-time-field { flex: 1 1 100%; }
-body.night .dsp-card.meet-spot { background: #3a3218; border-color: #e0b44a; color: #ECEFF4; }
-body.night .dsp-card.meet-spot.meet-urgent { background: #3a1f1f; border-color: #ff8a80; }
+body.night .dsp-card.meet-spot {
+  background: #1e3a5f; border: 2px solid #3b82f6; border-left: 8px solid #60a5fa; color: #ECEFF4;
+}
+body.night .dsp-card.meet-spot.meet-urgent { background: #3a1f1f; border-color: #ff8a80; border-left-color: #ff8a80; }
+body.night .dsp-card.meet-spot.first { box-shadow: none; }
 body.night .dsp-card.meet-spot .dsp-text,
 body.night .dsp-card.meet-spot .dsp-meta,
 body.night .dsp-card.meet-spot .dsp-notes { color: #ECEFF4; }
@@ -561,5 +577,7 @@ body.night .dsp-card.meet-spot .dsp-cust-link { color: #9CC4EC; }
 body.night .dsp-card.meet-spot .dsp-actions button { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 body.night .dsp-card.meet-spot .dsp-actions .go-done,
 body.night .dsp-card.meet-spot .dsp-close-pick { background: #1A2F27; color: #7FD6B2; border-color: #7FD6B2; }
-body.night .dsp-badge.meet { background: #5c4a16; color: #ffe08a; }
-body.night .dsp-badge.meet.urgent { background: #8b1e1e; color: #ffd6d6; }
+body.night .dsp-meet-banner { background: #2563eb; color: #fff; }
+body.night .dsp-meet-banner.urgent { background: #c62828; color: #fff; }
+body.night .dsp-badge.meet { background: transparent; color: inherit; }
+body.night .dsp-badge.meet.urgent { background: transparent; color: #fff; }

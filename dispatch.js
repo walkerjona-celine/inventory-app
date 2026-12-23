@@ -1186,7 +1186,7 @@ const DspUI = {
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
            </div>`
-        : `${meetLook ? `<div class="dsp-card-top"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : ''}
+        : `${meetLook ? `<div class="dsp-meet-banner${meetLook.urgent ? ' urgent' : ''}"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : ''}
            <pre class="dsp-text">${postTextHtml(post)}</pre>
            ${photosHtml(post, false)}
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}

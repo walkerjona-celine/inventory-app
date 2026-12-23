@@ -32,12 +32,13 @@ eq('blank post has meet fields', L.blankPost('').meet_time, '');
 
 const meets = [C.coerceMeet({ id: 'sample-cafe', name: 'Sample Cafe', aliases: ['Sample Spot'], address: '100 Example Ave' })];
 ok('text match finds the saved Meet Spot', C.postMeetSpot({ text: 'Customer A\nSample Cafe\n$20' }, meets, []).id === 'sample-cafe');
+ok('alias match finds the saved Meet Spot', C.postMeetSpot({ text: 'Customer A\nSample Spot\n$20' }, meets, []).id === 'sample-cafe');
 ok('meet_spot_id finds the saved Meet Spot', C.postMeetSpot({ text: 'Customer A\n$20', meet_spot_id: 'sample-cafe' }, meets, []).id === 'sample-cafe');
 ok('plain post is not a Meet Spot', !C.postMeetSpot({ text: 'Customer A\n$20' }, meets, []));
 
 const openFar = { text: 'Customer A\nSample Cafe\n8:30 PM', status: 'open', meet_spot_id: 'sample-cafe' };
 const farLook = L.meetSpotLook(openFar, afternoon, true);
-ok('open Meet Spot more than 60m away stays amber', farLook && !farLook.urgent && farLook.badge === 'Meet Spot · 8:30 PM');
+ok('open Meet Spot more than 60m away stays blue', farLook && !farLook.urgent && farLook.badge === 'Meet Spot · 8:30 PM');
 
 const openSoon = { text: 'Customer A\nSample Cafe', status: 'open', meet_time: '19:30', meet_time_manual: true };
 const soonLook = L.meetSpotLook(openSoon, evening, true);
@@ -50,10 +51,19 @@ const overdue = { text: 'Customer A\nSample Cafe', status: 'open', meet_time: '1
 eq('overdue badge', L.meetSpotLook(overdue, evening, true).badge, 'Meet overdue · 6:00 PM');
 
 const noTime = { text: 'Customer A\nSample Cafe', status: 'open' };
-eq('no meet time stays amber', L.meetSpotLook(noTime, afternoon, true).badge, 'Meet Spot');
+eq('no meet time stays blue', L.meetSpotLook(noTime, afternoon, true).badge, 'Meet Spot');
+ok('no meet time is not urgent', L.meetSpotLook(noTime, afternoon, true) && !L.meetSpotLook(noTime, afternoon, true).urgent);
+
+const noTimeById = { text: 'Customer A\n$20', status: 'open', meet_spot_id: 'sample-cafe' };
+ok('meet_spot_id with no time is a Meet Spot', !!C.postMeetSpot(noTimeById, meets, []));
+eq('meet_spot_id with no time stays blue', L.meetSpotLook(noTimeById, afternoon, true).badge, 'Meet Spot');
+
+const noTimeByAlias = { text: 'Customer A\nSample Spot\n$20', status: 'open' };
+ok('alias match with no time is a Meet Spot', !!C.postMeetSpot(noTimeByAlias, meets, []));
+eq('alias match with no time stays blue', L.meetSpotLook(noTimeByAlias, afternoon, true).badge, 'Meet Spot');
 
 const future = { text: 'Customer A\nSample Cafe', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '19:10', meet_time_manual: true };
-ok('future-day Meet Spot stays amber', L.meetSpotLook(future, evening, true) && !L.meetSpotLook(future, evening, true).urgent);
+ok('future-day Meet Spot stays blue', L.meetSpotLook(future, evening, true) && !L.meetSpotLook(future, evening, true).urgent);
 
 ok('done Meet Spot returns to normal', L.meetSpotLook({ text: 'Customer A\nSample Cafe', status: 'done', outcome: 'Paid' }, evening, true) == null);
 ok('delivered text returns to normal', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) == null);
