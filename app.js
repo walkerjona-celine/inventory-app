@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261222j';
+const APP_VERSION = 'v20261222k';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -163,11 +163,14 @@ async function viewHome() {
   ];
   const showAccess = window.DepotAccess && DepotAccess.canSee('access');
   const showPassword = window.DepotAccess && !DepotAccess.canSee('inventory');
-  $app.innerHTML = buttons.map(b => `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
+  $app.innerHTML = buttons.map(b => b.hash === '#/dispatch'
+      ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>`
+      : `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
     + (showAccess ? '<button class="big alt" data-h="#/access">Access</button>' : '')
     + (showPassword ? '<button class="big alt" data-h="#/password">Change Password</button>' : '')
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  if (window.DspPush && DspPush.refreshHomeUnread) DspPush.refreshHomeUnread();
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
   paintHomeNight();
   const nightBtn = document.getElementById('home-night');
@@ -2436,6 +2439,10 @@ async function sinceStartTotal() {
 async function route() {
   routeHash = location.hash || '#/';
   if (!S.user) return viewLogin();
+  if (routeHash === '#dispatch') {
+    history.replaceState(null, '', location.pathname + location.search + '#/dispatch');
+    routeHash = '#/dispatch';
+  }
   const [, page, a, b] = (location.hash || '#/').split('/');
   const parts = (location.hash || '#/').split('/');
   if (window.dspTeardown && page !== 'dispatch') dspTeardown();

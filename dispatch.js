@@ -497,6 +497,7 @@ const DspUI = {
       <div id="dsp-feed-wrap">
       <div class="dsp-head" id="dsp-head">
         <button type="button" class="dsp-cash-strip" id="dsp-pocket" aria-label="Wallet details"></button>
+        <button type="button" class="dsp-push-alerts" id="dsp-push-alerts" aria-pressed="false" aria-label="Alerts">Alerts</button>
         <span class="dsp-sync-chip" id="dsp-sync-chip" hidden></span>
       </div>
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
@@ -3733,6 +3734,7 @@ const DspUI = {
       meetTime.addEventListener('change', onComposeMeetTime);
     }
     root.querySelector('#dsp-post').onclick = () => postNow();
+    if (window.DspPush) DspPush.bindAlertsButton(root.querySelector('#dsp-push-alerts'));
     root.querySelector('#dsp-jump').onclick = () => {
       const el = document.getElementById('dsp-active');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3853,6 +3855,10 @@ const DspUI = {
       try {
         await savePendingMedia(state.composeMedia.filter(rec => photos.some(p => p.id === rec.id)));
         await commit(post);
+        if (window.DspPush) {
+          DspPush.markDispatchSeen();
+          DspPush.fireDispatchPush(post);
+        }
         text.value = '';
         state.composeFirst = false;
         state.composePark = '';
@@ -4133,6 +4139,7 @@ if (typeof S !== 'undefined' && S.user && typeof isHomeHash === 'function' && is
 async function viewDispatch() {
   dspTeardown();
   document.body.classList.add('dsp-on');
+  if (window.DspPush) DspPush.markDispatchSeenAndClear();
   if (typeof setHead === 'function') setHead('Dispatch');
   const root = document.getElementById('app');
   root.innerHTML = '<p class="muted">Loading dispatch…</p>';
