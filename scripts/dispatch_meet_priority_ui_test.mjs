@@ -114,6 +114,10 @@ function cardInfo(match) {
       stripeWidth: parseFloat(style.borderLeftWidth) || 0,
       text: getComputedStyle(el.querySelector('.dsp-text') || el).color,
       meta: getComputedStyle(el.querySelector('.dsp-meta') || el).color,
+      done: el.classList.contains('done'),
+      doneBadge: (el.querySelector('.dsp-badge.done') || {}).textContent || '',
+      doneBadgeBg: el.querySelector('.dsp-badge.done') ? getComputedStyle(el.querySelector('.dsp-badge.done')).backgroundColor : '',
+      doneBadgeColor: el.querySelector('.dsp-badge.done') ? getComputedStyle(el.querySelector('.dsp-badge.done')).color : '',
       status: (statusBtn || {}).textContent || '',
       statusColor: statusBtn ? getComputedStyle(statusBtn).color : '',
       statusBg: statusBtn ? getComputedStyle(statusBtn).backgroundColor : '',
@@ -207,8 +211,20 @@ const timed = await cardInfo('Customer T');
 if (!yellowCard(timed) || !timed.timed || timed.meet || !/^Meet Time · /.test(timed.badge)) fail('yellow timed post card', JSON.stringify(timed));
 else ok('a regular post with a meet time uses the yellow thick-border banner card');
 
+await post('Customer D\n$22');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer D/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button.dsp-status').click();
+});
+await page.waitForSelector('#dsp-close-menu .dsp-close-opt');
+await page.click('#dsp-close-menu .dsp-close-opt.primary');
+await delay(80);
+const paid = await cardInfo('Customer D');
+if (!paid || !paid.done || paid.doneBadge !== 'Paid' || isGreen(paid.bg) || isGreen(paid.border) || isGreen(paid.doneBadgeBg) || isGreen(paid.statusBg)) fail('Paid post has no green surface', JSON.stringify(paid));
+else ok('a Paid post uses a muted slate surface with no green background, border, or Status button');
+
 try { fs.mkdirSync(ARTIFACTS, { recursive: true }); } catch (e) { /* artifacts folder may already exist */ }
-await page.setViewport({ width: 375, height: 1100, isMobile: true, hasTouch: true });
+await page.setViewport({ width: 375, height: 1280, isMobile: true, hasTouch: true });
 await delay(40);
 await page.evaluate(() => {
   const feed = document.getElementById('dsp-feed');
@@ -232,7 +248,7 @@ await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_red_card_mobile.pn
 
 await page.evaluate(() => { if (window.applyNight) window.applyNight(true); });
 await delay(80);
-await page.setViewport({ width: 375, height: 1100, isMobile: true, hasTouch: true });
+await page.setViewport({ width: 375, height: 1280, isMobile: true, hasTouch: true });
 await page.evaluate(() => {
   const feed = document.getElementById('dsp-feed');
   if (feed) feed.scrollTop = 0;
@@ -243,6 +259,12 @@ await page.screenshot({ path: path.join(ARTIFACTS, 'dispatch_theme_dark_mobile.p
 const darkPlain = await cardInfo('Customer P');
 if (!darkPlain || isGreen(darkPlain.statusBg) || isGreen(darkPlain.bg)) fail('dark standard Status stays blue', JSON.stringify(darkPlain));
 else ok('dark mode standard Status button stays blue with no green');
+const darkPaid = await cardInfo('Customer D');
+if (!darkPaid || !darkPaid.done || isGreen(darkPaid.bg) || isGreen(darkPaid.border) || isGreen(darkPaid.doneBadgeBg)) fail('dark Paid post has no green surface', JSON.stringify(darkPaid));
+else ok('dark mode Paid post uses a muted slate surface with no green background or border');
+const darkCanvas = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+if (darkCanvas !== 'rgb(22, 30, 43)') fail('dark canvas is lifted charcoal-slate', darkCanvas);
+else ok('dark mode canvas uses the lifted charcoal-slate background');
 const darkBlue = await cardInfo('Customer N');
 if (!darkBlue || darkBlue.tone !== 'blue' || darkBlue.stripeWidth < 6 || isGreen(darkBlue.statusBg)) fail('dark blue Meet Spot', JSON.stringify(darkBlue));
 else ok('dark mode keeps the blue Meet Spot stripe, banner, and Status');

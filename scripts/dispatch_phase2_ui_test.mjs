@@ -319,9 +319,9 @@ const night = await page.evaluate(() => {
     yellow: /#ffe14a|#ffb020/i.test(getComputedStyle(document.body).backgroundColor),
   };
 });
-if (!night.on || night.bg !== 'rgb(18, 20, 23)' || night.color !== 'rgb(236, 239, 244)') fail('Charcoal Steel on customers', JSON.stringify(night));
+if (!night.on || night.bg !== 'rgb(22, 30, 43)' || night.color !== 'rgb(236, 239, 244)') fail('Charcoal Steel on customers', JSON.stringify(night));
 else ok('Charcoal Steel dark mode reaches Customers');
-if (night.cardBg !== 'rgb(26, 35, 50)' || night.stored !== '1') fail('customers dark card tokens', JSON.stringify(night));
+if (night.cardBg !== 'rgb(31, 41, 55)' || night.stored !== '1') fail('customers dark card tokens', JSON.stringify(night));
 else ok('dark customer cards use Charcoal Steel surfaces');
 await page.click('#homeBtn');
 await page.waitForSelector('#home-night');
@@ -332,7 +332,7 @@ const customersBack = await page.evaluate(() => ({
   bg: getComputedStyle(document.body).backgroundColor,
   stored: localStorage.getItem('depot.night'),
 }));
-if (customersBack.label !== 'Dark' || customersBack.night || customersBack.bg === 'rgb(18, 20, 23)' || customersBack.stored !== '0') fail('tapping Light on home switches to the light screen', JSON.stringify(customersBack));
+if (customersBack.label !== 'Dark' || customersBack.night || customersBack.bg === 'rgb(22, 30, 43)' || customersBack.stored !== '0') fail('tapping Light on home switches to the light screen', JSON.stringify(customersBack));
 else ok('tapping Light on home switches to the light screen');
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-tabs');

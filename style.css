@@ -206,7 +206,7 @@ body.dsp-on header #who { display: none; }
 .dsp-card.progress { border-color: #1f3a5f; }
 .dsp-card.circle { background: #fef9c3; border-color: #eab308; }
 .dsp-card.scheduled { background: #f3f7ff; border-color: #1f3a5f; }
-.dsp-card.done { background: #f8fbff; border-color: #93c5fd; }
+.dsp-card.done { background: #e8eef5; border-color: #94a3b8; }
 .dsp-card-top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .dsp-badge { display: inline-block; border-radius: 8px; padding: 2px 8px; font-size: 13px; font-weight: 800; }
 .dsp-badge.new { background: #d6e6ff; color: #0b3d91; }
@@ -365,8 +365,8 @@ body.dsp-on.dsp-dir #dsp-panel { flex: 1; min-height: 0; }
 .access-sections { margin: 8px 0; }
 
 /* Charcoal Steel dark mode (Palette B). */
-body.night { background: #121417; color: #ECEFF4; color-scheme: dark; --bg: #121417; --surface: #1a2332; --card: #1a2332; }
-body.night header { background: #1A1E24; color: #ECEFF4; border-bottom: 1px solid #2F3640; }
+body.night { background: #161e2b; color: #ECEFF4; color-scheme: dark; --bg: #161e2b; --surface: #1f2937; --card: #1f2937; }
+body.night header { background: #1c2636; color: #ECEFF4; border-bottom: 1px solid #3d4b61; }
 body.night button.link { color: #ECEFF4; }
 body.night .muted, body.night .dsp-hint, body.night .dsp-count, body.night .dsp-when, body.night .dsp-meta, body.night .dsp-notes, body.night .dsp-cash-more, body.night .dsp-sync-chip { color: #9AA4B2; }
 body.night h2, body.night h3 { color: #ECEFF4; }
@@ -376,29 +376,29 @@ body.night .big.counted { background: #223142; color: #9CC4EC; }
 body.night .chip { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 body.night .chip.on { background: #4F8AC9; color: #FFFFFF; border-color: #4F8AC9; }
 body.night input, body.night textarea, body.night select { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
-body.night .card, body.night .grid, body.night .dsp-card, body.night .dsp-cash-strip, body.night .dsp-cash-grid div { background: #1a2332; color: #ECEFF4; border: 1px solid #2F3640; }
+body.night .card, body.night .grid, body.night .dsp-card, body.night .dsp-cash-strip, body.night .dsp-cash-grid div { background: #1f2937; color: #ECEFF4; border: 1px solid #3d4b61; }
 body.night .dsp-wallet-row { border-bottom-color: #2F3640; }
 body.night .grid th, body.night .grid td { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 body.night .grid th { background: #1A1E24; }
-body.night .dsp-head, body.night #dsp-tabs-wrap { background: #121417; }
+body.night .dsp-head, body.night #dsp-tabs-wrap { background: #161e2b; }
 body.night .dsp-card.first { box-shadow: inset 6px 0 0 #4F8AC9; }
 body.night .dsp-card.circle { background: #1D2127; border-color: #4F8AC9; }
 body.night .dsp-card.scheduled { border-color: #4F8AC9; }
-body.night .dsp-card.done { background: #1a2332; border-color: #3b82f6; }
+body.night .dsp-card.done { background: #243042; border-color: #64748b; }
 body.night .dsp-banner-line { color: #9CC4EC; }
 body.night .dsp-badge.new, body.night .dsp-badge.prog { background: #223142; color: #9CC4EC; }
-body.night .dsp-actions button, body.night .dsp-plus, body.night .dsp-more { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .dsp-actions button, body.night .dsp-plus, body.night .dsp-more { background: #243042; color: #ECEFF4; border-color: #3d4b61; }
 body.night .dsp-jump { background: #4F8AC9; color: #FFFFFF; }
 body.night .dsp-actions button.on, body.night .dsp-actions .go-resume { background: #4F8AC9; color: #FFFFFF; border-color: #4F8AC9; }
 body.night .dsp-actions .go-done, body.night .dsp-actions .go-save { background: #2563eb; color: #fff; border-color: #2563eb; }
 body.night .dsp-close-pick { background: #2563eb; color: #fff; border-color: #2563eb; border-left-color: #2563eb; }
 body.night .dsp-close-menu { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
-body.night .dsp-close-opt { background: #1a2332; color: #dbeafe; border-color: #3b82f6; }
+body.night .dsp-close-opt { background: #243042; color: #dbeafe; border-color: #3b82f6; }
 body.night .dsp-close-opt.primary { background: #2563eb; color: #fff; border-color: #3b82f6; }
 body.night .dsp-badge.locked { background: #223142; color: #9AA4B2; }
 body.night .dsp-time-field { color: #9AA4B2; }
 body.night .dsp-actions .go-circle { background: #223142; color: #9CC4EC; border-color: #2F3640; }
-body.night .dsp-compose { background: #1A1E24; border-top-color: #2F3640; }
+body.night .dsp-compose { background: #1c2636; border-top-color: #3d4b61; }
 body.night .dsp-photo-btn, body.night .dsp-photo-thumb { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 body.night .dsp-photo-remove { background: #4F8AC9; color: #FFFFFF; }
 body.night .dsp-url-link { color: #9CC4EC; }
@@ -431,7 +431,7 @@ body.night table.acl thead th, body.night table.acl thead th.pin { background: #
 .dsp-import-status { margin: 0 0 8px; font-weight: 700; }
 .dsp-import-acts { display: flex; gap: 8px; }
 .dsp-import-acts .big { flex: 1 1 0; margin: 0; text-align: center; }
-body.night .dsp-import-bar { background: #121417; }
+body.night .dsp-import-bar { background: #161e2b; }
 .dsp-cust h2, .dsp-meet h2, .dsp-import-row h2 { margin-top: 0; }
 .dsp-tel { color: #1f3a5f; font-weight: 800; }
 .dsp-addr-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
@@ -513,7 +513,7 @@ body.night .dsp-place-hit .muted { color: #9AA4B2; }
 .dsp-badge.claim { background: #e8edf3; color: #1f3a5f; }
 .dsp-badge.circle { background: #fef9c3; color: #422006; }
 .dsp-badge.future { background: #e8edf3; color: #1f3a5f; }
-.dsp-badge.done { background: #d9f2e1; color: #146c2e; }
+.dsp-badge.done { background: #dbeafe; color: #1e3a5f; }
 .dsp-badge.alert { background: #223142; color: #9CC4EC; }
 .dsp-post-sheet { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
 .dsp-post-sheet .chip, .dsp-post-sheet .dsp-stop-tools, .dsp-post-sheet .dsp-save-pin, .dsp-post-sheet .dsp-road { width: 100%; }
@@ -686,7 +686,7 @@ body.night .dsp-card.tone-red .dsp-url-link,
 body.night .dsp-card.tone-red .dsp-tel,
 body.night .dsp-card.tone-red .dsp-cust-link { color: #fecaca; }
 body.night .dsp-card.meet-spot .dsp-actions button,
-body.night .dsp-card.meet-time .dsp-actions button { background: #1a2332; color: #ECEFF4; border-color: #2F3640; }
+body.night .dsp-card.meet-time .dsp-actions button { background: #243042; color: #ECEFF4; border-color: #3d4b61; }
 body.night .dsp-card.tone-blue .dsp-actions .go-done,
 body.night .dsp-card.tone-blue .dsp-actions .dsp-status,
 body.night .dsp-card.meet-spot:not(.tone-yellow):not(.tone-red) .dsp-actions .go-done,

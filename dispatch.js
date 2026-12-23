@@ -18,7 +18,7 @@ function applyNight(on) {
   document.body.classList.toggle('night', !!on);
   try { localStorage.setItem('depot.night', on ? '1' : '0'); } catch (e) { /* keep the toggle for this page */ }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', on ? '#121417' : '#1f3a5f');
+  if (meta) meta.setAttribute('content', on ? '#161e2b' : '#1f3a5f');
 }
 window.applyNight = applyNight;
 window.depotNightOn = function () { return document.body.classList.contains('night'); };
