@@ -321,7 +321,7 @@ const night = await page.evaluate(() => {
 });
 if (!night.on || night.bg !== 'rgb(18, 20, 23)' || night.color !== 'rgb(236, 239, 244)') fail('Charcoal Steel on customers', JSON.stringify(night));
 else ok('Charcoal Steel dark mode reaches Customers');
-if (night.cardBg !== 'rgb(29, 33, 39)' || night.stored !== '1') fail('customers dark card tokens', JSON.stringify(night));
+if (night.cardBg !== 'rgb(26, 35, 50)' || night.stored !== '1') fail('customers dark card tokens', JSON.stringify(night));
 else ok('dark customer cards use Charcoal Steel surfaces');
 await page.click('#homeBtn');
 await page.waitForSelector('#home-night');

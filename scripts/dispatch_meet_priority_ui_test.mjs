@@ -1,4 +1,4 @@
-/* Browser checks for Meet Spot priority colors, meet time edit, and countdown badges. */
+/* Browser checks for Blue / Yellow / Red priority cards, Status colors, meet time edit, and countdown banners. */
 import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -47,6 +47,16 @@ function near(actual, expected, slack) {
   if (!a) return false;
   return a.every((n, i) => Math.abs(n - expected[i]) <= (slack == null ? 8 : slack));
 }
+function isGreen(value) {
+  const a = rgb(value);
+  if (!a) return false;
+  return a[1] > a[0] + 20 && a[1] > a[2] + 10;
+}
+function isOrange(value) {
+  const a = rgb(value);
+  if (!a) return false;
+  return a[0] > 180 && a[1] > 80 && a[1] < 170 && a[2] < 80;
+}
 
 await waitServer();
 const browser = await puppeteer.launch({
@@ -82,9 +92,15 @@ function cardInfo(match) {
     const banner = el.querySelector('.dsp-meet-banner');
     const style = getComputedStyle(el);
     const bannerStyle = banner ? getComputedStyle(banner) : null;
+    const statusBtn = el.querySelector('button.dsp-status');
     return {
       meet: el.classList.contains('meet-spot'),
+      timed: el.classList.contains('meet-time'),
       urgent: el.classList.contains('meet-urgent'),
+      tone: el.getAttribute('data-tone') || '',
+      yellow: el.classList.contains('tone-yellow'),
+      blue: el.classList.contains('tone-blue') || (el.classList.contains('meet-spot') && !el.classList.contains('tone-yellow') && !el.classList.contains('tone-red')),
+      red: el.classList.contains('tone-red'),
       badge: badge ? badge.textContent.trim() : '',
       banner: banner ? banner.textContent.trim() : '',
       bannerUrgent: !!(banner && banner.classList.contains('urgent')),
@@ -98,9 +114,9 @@ function cardInfo(match) {
       stripeWidth: parseFloat(style.borderLeftWidth) || 0,
       text: getComputedStyle(el.querySelector('.dsp-text') || el).color,
       meta: getComputedStyle(el.querySelector('.dsp-meta') || el).color,
-      status: (el.querySelector('button.dsp-status') || {}).textContent || '',
-      statusColor: el.querySelector('button.dsp-status') ? getComputedStyle(el.querySelector('button.dsp-status')).color : '',
-      statusBg: el.querySelector('button.dsp-status') ? getComputedStyle(el.querySelector('button.dsp-status')).backgroundColor : '',
+      status: (statusBtn || {}).textContent || '',
+      statusColor: statusBtn ? getComputedStyle(statusBtn).color : '',
+      statusBg: statusBtn ? getComputedStyle(statusBtn).backgroundColor : '',
       more: !!(el.querySelector('button[data-act="more"]')),
       moreColor: el.querySelector('button[data-act="more"]') ? getComputedStyle(el.querySelector('button[data-act="more"]')).color : '',
       moreBg: el.querySelector('button[data-act="more"]') ? getComputedStyle(el.querySelector('button[data-act="more"]')).backgroundColor : '',
@@ -110,64 +126,96 @@ function cardInfo(match) {
 }
 
 function blueCard(info) {
-  return !!(info && info.meet && !info.urgent && info.stripeWidth >= 6
+  return !!(info && info.meet && !info.urgent && info.tone === 'blue' && info.stripeWidth >= 6
     && near(info.bg, [219, 234, 254]) && near(info.border, [96, 165, 250])
     && near(info.stripe, [37, 99, 235])
     && info.banner && !info.bannerUrgent && near(info.bannerBg, [37, 99, 235])
     && near(info.bannerColor, [255, 255, 255])
-    && info.bannerWidth >= info.cardWidth - 24);
+    && info.bannerWidth >= info.cardWidth - 24
+    && near(info.statusBg, [37, 99, 235]) && near(info.statusColor, [255, 255, 255])
+    && !isGreen(info.statusBg) && !isOrange(info.bg) && !isOrange(info.bannerBg));
+}
+function yellowCard(info) {
+  return !!(info && !info.urgent && info.tone === 'yellow' && info.stripeWidth >= 6
+    && near(info.bg, [254, 249, 195]) && near(info.stripe, [234, 179, 8])
+    && info.banner && near(info.bannerBg, [234, 179, 8])
+    && near(info.bannerColor, [66, 32, 6], 12)
+    && info.bannerWidth >= info.cardWidth - 24
+    && near(info.statusBg, [234, 179, 8], 12) && near(info.statusColor, [66, 32, 6], 12)
+    && !isOrange(info.bg) && !isOrange(info.bannerBg) && !isOrange(info.statusBg) && !isGreen(info.statusBg));
+}
+function redCard(info) {
+  return !!(info && info.urgent && info.tone === 'red' && info.stripeWidth >= 6
+    && near(info.bg, [254, 226, 226]) && near(info.stripe, [220, 38, 38])
+    && info.banner && info.bannerUrgent && near(info.bannerBg, [220, 38, 38])
+    && near(info.statusBg, [220, 38, 38]) && near(info.statusColor, [255, 255, 255])
+    && !isGreen(info.statusBg));
+}
+function plainCard(info) {
+  return !!(info && !info.meet && !info.timed && !info.urgent && !info.badge && !info.banner && info.stripeWidth < 6
+    && info.status.indexOf('Status') >= 0
+    && near(info.statusBg, [37, 99, 235]) && near(info.statusColor, [255, 255, 255])
+    && !isGreen(info.statusBg) && !isGreen(info.bg));
 }
 function readableOnBlue(info) {
   return !!(info && near(info.text, [27, 27, 27], 12) && near(info.meta, [30, 58, 95], 16)
     && info.status.indexOf('Status') >= 0 && near(info.statusColor, [255, 255, 255], 8)
-    && near(info.statusBg, [20, 108, 46], 12)
+    && near(info.statusBg, [37, 99, 235], 12)
     && info.more && near(info.moreColor, [31, 58, 95], 16) && near(info.moreBg, [255, 255, 255], 8)
     && (!info.link || near(info.link, [11, 61, 145], 16)));
-}
-function redCard(info) {
-  return !!(info && info.meet && info.urgent && info.stripeWidth >= 6
-    && near(info.bg, [253, 236, 234]) && near(info.stripe, [198, 40, 40])
-    && info.banner && info.bannerUrgent && near(info.bannerBg, [198, 40, 40])
-    && /^Meet in \d+m · /.test(info.badge));
-}
-function plainCard(info) {
-  return !!(info && !info.meet && !info.urgent && !info.badge && !info.banner && info.stripeWidth < 6);
 }
 
 const far = await hhmmFromNow(page, 180);
 const soon = await hhmmFromNow(page, 25);
+const imminent = await hhmmFromNow(page, 10);
 await post('Customer N\nSample Cafe\n$20');
 await post('Customer U\nSample Cafe');
 await post('Customer P\n$15');
+await post('Customer T\n$18');
+await post('Customer R\nSample Cafe');
 
-await page.evaluate(soonTime => {
+await page.evaluate(({ soonTime, farTime, imminentTime }) => {
   const posts = window._dspHandle.getState().posts;
-  const urgent = posts.find(p => /Customer U/.test(p.text || ''));
-  if (urgent) { urgent.meet_time = soonTime; urgent.meet_time_manual = true; urgent.meet_spot_id = 'sample-cafe'; }
+  const by = needle => posts.find(p => new RegExp(needle).test(p.text || ''));
+  const approaching = by('Customer U');
+  const timed = by('Customer T');
+  const urgent = by('Customer R');
+  if (approaching) { approaching.meet_time = soonTime; approaching.meet_time_manual = true; approaching.meet_spot_id = 'sample-cafe'; }
+  if (timed) { timed.meet_time = farTime; timed.meet_time_manual = true; }
+  if (urgent) { urgent.meet_time = imminentTime; urgent.meet_time_manual = true; urgent.meet_spot_id = 'sample-cafe'; }
   window._dspHandle.softRender();
-}, soon);
+}, { soonTime: soon, farTime: far, imminentTime: imminent });
 await delay(40);
 
 const noTimeName = await cardInfo('Customer N');
 if (!blueCard(noTimeName) || noTimeName.badge !== 'Meet Spot') fail('no-time name-match Meet Spot', JSON.stringify(noTimeName));
-else ok('open Meet Spot with no time from a saved name keeps blue fill, bold side stripe, and banner');
+else ok('open Meet Spot with no time from a saved name keeps blue fill, bold side stripe, banner, and blue Status');
 
-const red = await cardInfo('Customer U');
-if (!redCard(red)) fail('red Meet Spot card', JSON.stringify(red));
-else ok('open Meet Spot within 60 minutes uses the red card, red side stripe, and red countdown banner');
+const yellowMeet = await cardInfo('Customer U');
+if (!yellowCard(yellowMeet) || !yellowMeet.meet || !/^Meet Spot · In \d+ min · /.test(yellowMeet.badge)) fail('yellow approaching Meet Spot card', JSON.stringify(yellowMeet));
+else ok('open Meet Spot 16-60 minutes away uses the yellow card, stripe, banner, and yellow Status');
+
+const red = await cardInfo('Customer R');
+if (!redCard(red) || !red.meet || !/^Meet Spot · In \d+ min · /.test(red.badge)) fail('red Meet Spot card', JSON.stringify(red));
+else ok('open Meet Spot within 15 minutes uses the red card, red side stripe, red countdown banner, and red Status');
 
 const plain = await cardInfo('Customer P');
-if (!plainCard(plain)) fail('plain post stays normal', JSON.stringify(plain));
-else ok('a post without a Meet Spot keeps normal styling');
+if (!plainCard(plain)) fail('plain post stays normal with blue Status', JSON.stringify(plain));
+else ok('a standard post keeps a cool surface and a blue Status button with no green');
+
+const timed = await cardInfo('Customer T');
+if (!yellowCard(timed) || !timed.timed || timed.meet || !/^Meet Time · /.test(timed.badge)) fail('yellow timed post card', JSON.stringify(timed));
+else ok('a regular post with a meet time uses the yellow thick-border banner card');
 
 try { fs.mkdirSync(ARTIFACTS, { recursive: true }); } catch (e) { /* artifacts folder may already exist */ }
-await page.setViewport({ width: 375, height: 980, isMobile: true, hasTouch: true });
+await page.setViewport({ width: 375, height: 1100, isMobile: true, hasTouch: true });
 await delay(40);
 await page.evaluate(() => {
   const feed = document.getElementById('dsp-feed');
   if (feed) feed.scrollTop = 0;
 });
 await delay(40);
+await page.screenshot({ path: path.join(ARTIFACTS, 'dispatch_theme_light_mobile.png') });
 await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_feed_three_cards_mobile.png') });
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer N/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
@@ -176,11 +224,37 @@ await page.evaluate(() => {
 await delay(40);
 await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_blue_card_mobile.png') });
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer U/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer R/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   if (el) el.scrollIntoView({ block: 'center' });
 });
 await delay(40);
 await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_red_card_mobile.png') });
+
+await page.evaluate(() => { if (window.applyNight) window.applyNight(true); });
+await delay(80);
+await page.setViewport({ width: 375, height: 1100, isMobile: true, hasTouch: true });
+await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  if (feed) feed.scrollTop = 0;
+});
+await delay(40);
+await page.screenshot({ path: path.join(ARTIFACTS, 'dispatch_theme_dark_mobile.png') });
+
+const darkPlain = await cardInfo('Customer P');
+if (!darkPlain || isGreen(darkPlain.statusBg) || isGreen(darkPlain.bg)) fail('dark standard Status stays blue', JSON.stringify(darkPlain));
+else ok('dark mode standard Status button stays blue with no green');
+const darkBlue = await cardInfo('Customer N');
+if (!darkBlue || darkBlue.tone !== 'blue' || darkBlue.stripeWidth < 6 || isGreen(darkBlue.statusBg)) fail('dark blue Meet Spot', JSON.stringify(darkBlue));
+else ok('dark mode keeps the blue Meet Spot stripe, banner, and Status');
+const darkYellow = await cardInfo('Customer U');
+if (!darkYellow || darkYellow.tone !== 'yellow' || isOrange(darkYellow.bg) || isOrange(darkYellow.bannerBg) || isOrange(darkYellow.statusBg)) fail('dark yellow approaching card', JSON.stringify(darkYellow));
+else ok('dark mode approaching Meet Spot stays yellow with zero orange');
+const darkRed = await cardInfo('Customer R');
+if (!darkRed || darkRed.tone !== 'red' || !darkRed.urgent) fail('dark red urgent card', JSON.stringify(darkRed));
+else ok('dark mode imminent Meet Spot stays red');
+
+await page.evaluate(() => { if (window.applyNight) window.applyNight(false); });
+await delay(40);
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
 
 await post('Customer I\n$18');
@@ -245,8 +319,8 @@ const afterSet = await page.evaluate(() => window._dspHandle.getState().posts.fi
 if (!afterSet || afterSet.meet_time !== soon || !afterSet.meet_time_manual) fail('setting Meet time stores HH:MM', JSON.stringify(afterSet));
 else ok('Edit post can set a Meet time');
 const afterSetCard = await cardInfo('Customer A');
-if (!afterSetCard || !afterSetCard.urgent || afterSetCard.stripeWidth < 6 || !afterSetCard.bannerUrgent) fail('saved Meet time within the hour turns red', JSON.stringify(afterSetCard));
-else ok('saving a Meet time within the hour switches the card to red');
+if (!yellowCard(afterSetCard) || !afterSetCard.meet) fail('saved Meet time within the hour turns yellow', JSON.stringify(afterSetCard));
+else ok('saving a Meet time 16-60 minutes away switches the card to yellow');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer A/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
@@ -266,13 +340,13 @@ if (!blueCard(afterClearCard) || afterClearCard.badge !== 'Meet Spot') fail('cle
 else ok('clearing Meet time leaves an open Meet Spot card blue with stripe and banner');
 
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer U/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer R/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   el.querySelector('button.dsp-status').click();
 });
 await page.waitForSelector('#dsp-close-menu .dsp-close-opt');
 await page.click('#dsp-close-menu .dsp-close-opt.primary');
 await delay(80);
-const closed = await cardInfo('Customer U');
+const closed = await cardInfo('Customer R');
 if (!closed || closed.meet || closed.urgent || closed.badge || closed.banner || closed.stripeWidth >= 6) fail('closed Meet Spot returns to normal', JSON.stringify(closed));
 else ok('a completed Meet Spot post returns to normal styling');
 

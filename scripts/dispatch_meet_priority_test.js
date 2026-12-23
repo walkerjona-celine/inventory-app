@@ -1,4 +1,4 @@
-/* Meet Spot time parsing and priority look. Run: node scripts/dispatch_meet_priority_test.js */
+/* Meet Spot time parsing and Blue / Yellow / Red priority look. Run: node scripts/dispatch_meet_priority_test.js */
 const L = require('../dispatch-logic.js');
 const C = require('../dispatch-contacts.js');
 
@@ -38,20 +38,27 @@ ok('plain post is not a Meet Spot', !C.postMeetSpot({ text: 'Customer A\n$20' },
 
 const openFar = { text: 'Customer A\nSample Cafe\n8:30 PM', status: 'open', meet_spot_id: 'sample-cafe' };
 const farLook = L.meetSpotLook(openFar, afternoon, true);
-ok('open Meet Spot more than 60m away stays blue', farLook && !farLook.urgent && farLook.badge === 'Meet Spot · 8:30 PM');
+ok('open Meet Spot more than 60m away stays blue', farLook && farLook.tone === 'blue' && !farLook.urgent && farLook.badge === 'Meet Spot · 8:30 PM');
 
 const openSoon = { text: 'Customer A\nSample Cafe', status: 'open', meet_time: '19:30', meet_time_manual: true };
 const soonLook = L.meetSpotLook(openSoon, evening, true);
-ok('open Meet Spot within 60m turns red', soonLook && soonLook.urgent && soonLook.badge === 'Meet in 30m · 7:30 PM');
+ok('open Meet Spot 16-60m away turns yellow', soonLook && soonLook.tone === 'yellow' && !soonLook.urgent && soonLook.badge === 'Meet Spot · In 30 min · 7:30 PM');
+
+const openClose = { text: 'Customer A\nSample Cafe', status: 'open', meet_time: '19:12', meet_time_manual: true };
+const closeLook = L.meetSpotLook(openClose, evening, true);
+ok('open Meet Spot within 15m turns red', closeLook && closeLook.tone === 'red' && closeLook.urgent && closeLook.badge === 'Meet Spot · In 12 min · 7:12 PM');
 
 const openNow = { text: 'Customer A\nSample Cafe', status: 'open', meet_time: '19:00', meet_time_manual: true };
-eq('meet now badge', L.meetSpotLook(openNow, evening, true).badge, 'Meet now · 7:00 PM');
+eq('meet now badge', L.meetSpotLook(openNow, evening, true).badge, 'Meet Spot · Now · 7:00 PM');
+eq('meet now is red', L.meetSpotLook(openNow, evening, true).tone, 'red');
 
 const overdue = { text: 'Customer A\nSample Cafe', status: 'open', meet_time: '18:00', meet_time_manual: true };
-eq('overdue badge', L.meetSpotLook(overdue, evening, true).badge, 'Meet overdue · 6:00 PM');
+eq('overdue badge', L.meetSpotLook(overdue, evening, true).badge, 'Meet Spot · Overdue · 6:00 PM');
+eq('overdue is red', L.meetSpotLook(overdue, evening, true).tone, 'red');
 
 const noTime = { text: 'Customer A\nSample Cafe', status: 'open' };
 eq('no meet time stays blue', L.meetSpotLook(noTime, afternoon, true).badge, 'Meet Spot');
+eq('no meet time tone is blue', L.meetSpotLook(noTime, afternoon, true).tone, 'blue');
 ok('no meet time is not urgent', L.meetSpotLook(noTime, afternoon, true) && !L.meetSpotLook(noTime, afternoon, true).urgent);
 
 const noTimeById = { text: 'Customer A\n$20', status: 'open', meet_spot_id: 'sample-cafe' };
@@ -63,11 +70,25 @@ ok('alias match with no time is a Meet Spot', !!C.postMeetSpot(noTimeByAlias, me
 eq('alias match with no time stays blue', L.meetSpotLook(noTimeByAlias, afternoon, true).badge, 'Meet Spot');
 
 const future = { text: 'Customer A\nSample Cafe', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '19:10', meet_time_manual: true };
-ok('future-day Meet Spot stays blue', L.meetSpotLook(future, evening, true) && !L.meetSpotLook(future, evening, true).urgent);
+ok('future-day Meet Spot stays blue', L.meetSpotLook(future, evening, true) && L.meetSpotLook(future, evening, true).tone === 'blue' && !L.meetSpotLook(future, evening, true).urgent);
 
 ok('done Meet Spot returns to normal', L.meetSpotLook({ text: 'Customer A\nSample Cafe', status: 'done', outcome: 'Paid' }, evening, true) == null);
 ok('delivered text returns to normal', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) == null);
-ok('non Meet Spot has no look', L.meetSpotLook(openSoon, evening, false) == null);
+
+const timedFar = { text: 'Customer B\n$15', status: 'open', meet_time: '17:00', meet_time_manual: true };
+const timedFarLook = L.meetSpotLook(timedFar, afternoon, false);
+ok('timed post more than 60m away is yellow', timedFarLook && timedFarLook.tone === 'yellow' && !timedFarLook.meet && timedFarLook.badge === 'Meet Time · 5:00 PM');
+
+const timedSoon = { text: 'Customer B\n$15', status: 'open', meet_time: '19:42', meet_time_manual: true };
+const timedSoonLook = L.meetSpotLook(timedSoon, evening, false);
+ok('timed post within 60m counts down in yellow', timedSoonLook && timedSoonLook.tone === 'yellow' && timedSoonLook.badge === 'In 42 min · 7:42 PM');
+
+const timedClose = { text: 'Customer B\n$15', status: 'open', meet_time: '19:10', meet_time_manual: true };
+const timedCloseLook = L.meetSpotLook(timedClose, evening, false);
+ok('timed post within 15m turns red', timedCloseLook && timedCloseLook.tone === 'red' && timedCloseLook.urgent && timedCloseLook.badge === 'In 10 min · 7:10 PM');
+
+ok('plain post has no look', L.meetSpotLook({ text: 'Customer B\n$15', status: 'open' }, evening, false) == null);
+ok('non Meet Spot with a meet time gets a timed look', L.meetSpotLook(openSoon, evening, false) && L.meetSpotLook(openSoon, evening, false).tone === 'yellow');
 
 const cleared = { text: 'Customer A\nSample Cafe\n7:30pm', status: 'open', meet_time: '', meet_time_manual: true };
 eq('cleared meet time ignores body time', L.meetTimeOf(cleared, afternoon), null);
