@@ -357,5 +357,27 @@ ok('a phone line on line 3 still leaves product suggestions open', C.suggestComp
 ok('fallback catalog includes repo product codes', C.productCatalog([]).some(p => p.abbrev === 'CF') && C.productCatalog([]).some(p => p.abbrev === 'NL'));
 ok('live catalog prefers the app product list', C.productCatalog([{ code: 'CF', display_name: 'CF', active: true }]).length === 1);
 
+// Product-context suggestion rows stay product-only.
+const laterQtyC = 'Sam Lee\n44 Pine\n3 c';
+const laterQtyCSug = C.suggestComposer(laterQtyC, [samCard], seedMeets, laterQtyC.length);
+ok('3 c on a later line returns only product bubbles', laterQtyCSug.length > 0 && laterQtyCSug.every(s => s.kind === 'product') && laterQtyCSug.some(s => s.abbrev === 'CF' || s.abbrev === 'CL' || s.abbrev === 'CO'));
+ok('3 c on a later line has no meet spots or customer names', laterQtyCSug.every(s => s.kind !== 'meet' && s.kind !== 'customer'));
+const laterQtyCo = 'Sam Lee\n44 Pine\n3 co';
+const laterQtyCoSug = C.suggestComposer(laterQtyCo, [samCard], seedMeets, laterQtyCo.length);
+ok('3 co on a later line returns only product bubbles', laterQtyCoSug.length > 0 && laterQtyCoSug.every(s => s.kind === 'product') && laterQtyCoSug.some(s => s.abbrev === 'CO'));
+ok('3 co on a later line has no meet spots or customer names', laterQtyCoSug.every(s => s.kind !== 'meet' && s.kind !== 'customer'));
+const laterBareCo = 'Sam Lee\n44 Pine\nco';
+const laterBareCoSug = C.suggestComposer(laterBareCo, [samCard], seedMeets, laterBareCo.length);
+ok('co on a non-first line returns only product bubbles', laterBareCoSug.length > 0 && laterBareCoSug.every(s => s.kind === 'product') && laterBareCoSug.some(s => s.abbrev === 'CO'));
+ok('co on a non-first line has no meet spots or customer names', laterBareCoSug.every(s => s.kind !== 'meet' && s.kind !== 'customer'));
+const line1Partial = C.suggestComposer('Sam', [samCard], seedMeets, 3);
+ok('partial customer name on Line 1 still returns customer suggestions', line1Partial.some(s => s.kind === 'customer' && /Sam Lee/.test(s.label)));
+eq('tapping a Line 1 customer suggestion still replaces the typed partial', C.applyComposerInsert('Sam', 3, line1Partial.find(s => s.kind === 'customer').insert, 'customer').text, 'Sam Lee\n44 Pine\n');
+const meetNameLine = 'Sam Lee\nSask';
+const meetNameSug = C.suggestComposer(meetNameLine, [samCard], seedMeets, meetNameLine.length);
+ok('typing a meet spot name still offers meet spots', meetNameSug.some(s => s.kind === 'meet' && /Saskatoon Inn/.test(s.label)));
+ok('meet spot typing does not switch the row to product-only', meetNameSug.every(s => s.kind !== 'product'));
+eq('tapping a product bubble still completes the code after a quantity', C.applyComposerInsert(laterQtyC, laterQtyC.length, 'CF', 'product').text, 'Sam Lee\n44 Pine\n3 CF');
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
