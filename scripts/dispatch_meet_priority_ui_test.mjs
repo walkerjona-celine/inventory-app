@@ -89,23 +89,40 @@ function cardInfo(match) {
       banner: banner ? banner.textContent.trim() : '',
       bannerUrgent: !!(banner && banner.classList.contains('urgent')),
       bannerBg: bannerStyle ? bannerStyle.backgroundColor : '',
+      bannerColor: bannerStyle ? bannerStyle.color : '',
       bannerWidth: banner ? banner.getBoundingClientRect().width : 0,
       cardWidth: el.getBoundingClientRect().width,
       bg: style.backgroundColor,
       border: style.borderTopColor,
       stripe: style.borderLeftColor,
       stripeWidth: parseFloat(style.borderLeftWidth) || 0,
+      text: getComputedStyle(el.querySelector('.dsp-text') || el).color,
+      meta: getComputedStyle(el.querySelector('.dsp-meta') || el).color,
       status: (el.querySelector('button.dsp-status') || {}).textContent || '',
+      statusColor: el.querySelector('button.dsp-status') ? getComputedStyle(el.querySelector('button.dsp-status')).color : '',
+      statusBg: el.querySelector('button.dsp-status') ? getComputedStyle(el.querySelector('button.dsp-status')).backgroundColor : '',
       more: !!(el.querySelector('button[data-act="more"]')),
+      moreColor: el.querySelector('button[data-act="more"]') ? getComputedStyle(el.querySelector('button[data-act="more"]')).color : '',
+      moreBg: el.querySelector('button[data-act="more"]') ? getComputedStyle(el.querySelector('button[data-act="more"]')).backgroundColor : '',
+      link: el.querySelector('.dsp-addr-link, .dsp-cust-link, .dsp-tel') ? getComputedStyle(el.querySelector('.dsp-addr-link, .dsp-cust-link, .dsp-tel')).color : '',
     };
   }, match);
 }
 
-function amberCard(info) {
+function blueCard(info) {
   return !!(info && info.meet && !info.urgent && info.stripeWidth >= 6
-    && near(info.bg, [255, 246, 216]) && near(info.stripe, [196, 138, 0])
-    && info.banner && !info.bannerUrgent && near(info.bannerBg, [196, 138, 0])
+    && near(info.bg, [219, 234, 254]) && near(info.border, [96, 165, 250])
+    && near(info.stripe, [37, 99, 235])
+    && info.banner && !info.bannerUrgent && near(info.bannerBg, [37, 99, 235])
+    && near(info.bannerColor, [255, 255, 255])
     && info.bannerWidth >= info.cardWidth - 24);
+}
+function readableOnBlue(info) {
+  return !!(info && near(info.text, [27, 27, 27], 12) && near(info.meta, [30, 58, 95], 16)
+    && info.status.indexOf('Status') >= 0 && near(info.statusColor, [255, 255, 255], 8)
+    && near(info.statusBg, [20, 108, 46], 12)
+    && info.more && near(info.moreColor, [31, 58, 95], 16) && near(info.moreBg, [255, 255, 255], 8)
+    && (!info.link || near(info.link, [11, 61, 145], 16)));
 }
 function redCard(info) {
   return !!(info && info.meet && info.urgent && info.stripeWidth >= 6
@@ -132,8 +149,8 @@ await page.evaluate(soonTime => {
 await delay(40);
 
 const noTimeName = await cardInfo('Customer N');
-if (!amberCard(noTimeName) || noTimeName.badge !== 'Meet Spot') fail('no-time name-match Meet Spot', JSON.stringify(noTimeName));
-else ok('open Meet Spot with no time from a saved name keeps amber fill, bold side stripe, and banner');
+if (!blueCard(noTimeName) || noTimeName.badge !== 'Meet Spot') fail('no-time name-match Meet Spot', JSON.stringify(noTimeName));
+else ok('open Meet Spot with no time from a saved name keeps blue fill, bold side stripe, and banner');
 
 const red = await cardInfo('Customer U');
 if (!redCard(red)) fail('red Meet Spot card', JSON.stringify(red));
@@ -157,7 +174,7 @@ await page.evaluate(() => {
   if (el) el.scrollIntoView({ block: 'center' });
 });
 await delay(40);
-await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_amber_card_mobile.png') });
+await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_blue_card_mobile.png') });
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer U/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   if (el) el.scrollIntoView({ block: 'center' });
@@ -181,19 +198,19 @@ await page.evaluate(farTime => {
 await delay(40);
 
 const noTimeId = await cardInfo('Customer I');
-if (!amberCard(noTimeId) || noTimeId.badge !== 'Meet Spot') fail('no-time meet_spot_id Meet Spot', JSON.stringify(noTimeId));
-else ok('open Meet Spot with no time from meet_spot_id keeps amber fill, bold side stripe, and banner');
+if (!blueCard(noTimeId) || noTimeId.badge !== 'Meet Spot') fail('no-time meet_spot_id Meet Spot', JSON.stringify(noTimeId));
+else ok('open Meet Spot with no time from meet_spot_id keeps blue fill, bold side stripe, and banner');
 
 const noTimeAlias = await cardInfo('Customer L');
-if (!amberCard(noTimeAlias) || noTimeAlias.badge !== 'Meet Spot') fail('no-time alias-match Meet Spot', JSON.stringify(noTimeAlias));
-else ok('open Meet Spot with no time from a saved alias keeps amber fill, bold side stripe, and banner');
+if (!blueCard(noTimeAlias) || noTimeAlias.badge !== 'Meet Spot') fail('no-time alias-match Meet Spot', JSON.stringify(noTimeAlias));
+else ok('open Meet Spot with no time from a saved alias keeps blue fill, bold side stripe, and banner');
 
-const amber = await cardInfo('Customer A');
-if (!amberCard(amber) || !/^Meet Spot · /.test(amber.badge)) fail('amber Meet Spot card', JSON.stringify(amber));
-else ok('open Meet Spot more than 60 minutes away uses the amber card, stripe, and banner');
+const blue = await cardInfo('Customer A');
+if (!blueCard(blue) || !/^Meet Spot · /.test(blue.badge)) fail('blue Meet Spot card', JSON.stringify(blue));
+else ok('open Meet Spot more than 60 minutes away uses the blue card, stripe, and banner');
 
-if (amber && amber.status.indexOf('Status') < 0) fail('Status stays readable on amber card', JSON.stringify(amber));
-else ok('Status and menu stay on the tinted Meet Spot card');
+if (!readableOnBlue(blue) || !readableOnBlue(noTimeName)) fail('Status stays readable on blue card', JSON.stringify({ blue, noTimeName }));
+else ok('Status, menu, text, and timestamps stay sharp on the light-blue Meet Spot card');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer A/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
@@ -245,8 +262,8 @@ const afterClear = await page.evaluate(() => window._dspHandle.getState().posts.
 if (!afterClear || afterClear.meet_time || !afterClear.meet_time_manual) fail('clearing Meet time', JSON.stringify(afterClear));
 else ok('Edit post can clear a Meet time');
 const afterClearCard = await cardInfo('Customer A');
-if (!amberCard(afterClearCard) || afterClearCard.badge !== 'Meet Spot') fail('cleared Meet time returns amber', JSON.stringify(afterClearCard));
-else ok('clearing Meet time leaves an open Meet Spot card amber with stripe and banner');
+if (!blueCard(afterClearCard) || afterClearCard.badge !== 'Meet Spot') fail('cleared Meet time returns blue', JSON.stringify(afterClearCard));
+else ok('clearing Meet time leaves an open Meet Spot card blue with stripe and banner');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer U/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
