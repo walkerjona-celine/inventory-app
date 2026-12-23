@@ -18,6 +18,7 @@ const DEFAULTS = [
   '15 minutes',
   'Just pulled up / outside now',
   "I'm at the meet spot",
+  'White Pick Up',
 ];
 const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: ROOT, stdio: 'ignore' });
 let failed = 0;
@@ -62,19 +63,22 @@ await page.click('#dsp-post');
 await delay(150);
 
 const phoneLink = await page.evaluate((digits) => {
-  const a = document.querySelector('#dsp-feed a.dsp-tel');
+  const card = document.querySelector('#dsp-feed article');
+  const textBtn = card && card.querySelector('[data-phone-act="text"]');
+  const callBtn = card && card.querySelector('[data-phone-act="call"]');
+  const bodyPhone = /306-555-0100/.test((card && card.querySelector('.dsp-text') && card.querySelector('.dsp-text').textContent) || '');
   return {
-    href: a && a.getAttribute('href'),
-    text: a && a.textContent,
-    styled: !!(a && getComputedStyle(a).textDecorationLine.indexOf('underline') >= 0),
+    textBtn: !!textBtn,
+    callBtn: !!callBtn,
+    bodyPhone,
     digits,
   };
 }, DIGITS);
-if (phoneLink.href === 'tel:' + DIGITS && phoneLink.text === PHONE && phoneLink.styled) ok('post phone stays a clearly tappable link');
-else fail('post phone stays a clearly tappable link', JSON.stringify(phoneLink));
+if (phoneLink.textBtn && phoneLink.callBtn && !phoneLink.bodyPhone) ok('post card shows compact Text and Call icons instead of the raw number');
+else fail('post card shows compact Text and Call icons instead of the raw number', JSON.stringify(phoneLink));
 
 const navBefore = page.url();
-await page.click('#dsp-feed a.dsp-tel');
+await page.click('#dsp-feed [data-phone-act="text"]');
 await page.waitForSelector('#dsp-sheet .dsp-call-sheet');
 await delay(80);
 const opened = await page.evaluate((defaults) => {
@@ -108,8 +112,8 @@ if (opened.callHref === 'tel:' + DIGITS) ok('Call uses a sanitized tel: link');
 else fail('Call uses a sanitized tel: link', opened.callHref);
 if (opened.blankHref === 'sms:' + DIGITS && opened.blankLabel === 'Custom text') ok('Custom text opens sms: with no body');
 else fail('Custom text opens sms: with no body', JSON.stringify({ href: opened.blankHref, label: opened.blankLabel }));
-if (opened.defaultsShown && opened.presets.length === 6) ok('sheet lists the 6 default quick-text presets');
-else fail('sheet lists the 6 default quick-text presets', JSON.stringify(opened.presets));
+if (opened.defaultsShown && opened.presets.length === 7) ok('sheet lists the 7 default quick-text presets');
+else fail('sheet lists the 7 default quick-text presets', JSON.stringify(opened.presets));
 const ua = await page.evaluate(() => navigator.userAgent);
 const ios = /iPhone|iPad|iPod/i.test(ua);
 const presetOk = opened.presets.every(p => {
@@ -203,7 +207,7 @@ const back = await page.evaluate(() => ({
   phone: (document.getElementById('dsp-call-phone') || {}).textContent || '',
   presets: document.querySelectorAll('#dsp-sms-presets .dsp-sms-preset').length,
 }));
-if (back.phone === PHONE && back.presets === 6) ok('Done returns to the Call / Text sheet');
+if (back.phone === PHONE && back.presets === 7) ok('Done returns to the Call / Text sheet');
 else fail('Done returns to the Call / Text sheet', JSON.stringify(back));
 
 const backdrop = await page.$eval('#dsp-sheet', el => {

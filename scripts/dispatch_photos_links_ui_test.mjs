@@ -99,21 +99,21 @@ await page.$eval('#dsp-text', el => {
 await page.click('#dsp-post');
 await delay(120);
 const phoneLink = await page.evaluate(() => {
-  const card = [...document.querySelectorAll('#dsp-feed article')].find(el => /306-555-0123/.test(el.textContent || ''));
-  const a = card && card.querySelector('a.dsp-tel');
+  const card = [...document.querySelectorAll('#dsp-feed article')].find(el => /Pat/.test(el.textContent || '') && el.querySelector('[data-phone-act="text"]'));
+  const a = card && card.querySelector('[data-phone-act="text"]');
   return {
     found: !!card,
-    href: a && a.getAttribute('href'),
-    text: a && a.textContent,
+    href: a && a.getAttribute('data-phone-act'),
+    text: a && a.getAttribute('aria-label'),
     sheet: !!document.getElementById('dsp-sheet'),
+    bodyPhone: /306-555-0123/.test((card && card.querySelector('.dsp-text') && card.querySelector('.dsp-text').textContent) || ''),
   };
 });
-if (phoneLink.found && phoneLink.href === 'tel:3065550123' && phoneLink.text === '306-555-0123') ok('post card renders a tappable phone link');
-else fail('post card renders a tappable phone link', JSON.stringify(phoneLink));
+if (phoneLink.found && phoneLink.href === 'text' && phoneLink.text === 'Text' && !phoneLink.bodyPhone) ok('post card renders compact Text and Call icons');
+else fail('post card renders compact Text and Call icons', JSON.stringify(phoneLink));
 
 await page.evaluate(() => {
-  const a = [...document.querySelectorAll('#dsp-feed a.dsp-tel')].find(el => el.getAttribute('href') === 'tel:3065550123');
-  a.addEventListener('click', e => e.preventDefault(), { once: true });
+  const a = document.querySelector('#dsp-feed [data-phone-act="text"]');
   a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 });
 await delay(80);

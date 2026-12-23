@@ -207,6 +207,8 @@ async function closeWith(text, outcome) {
     opt.click();
   }, outcome);
   await delay(80);
+  await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+  await delay(50);
   return page.evaluate(needle => {
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === needle);
     const stored = window._dspHandle.getState().posts.find(p => p.text === needle);
@@ -253,6 +255,8 @@ await page.evaluate(() => {
   opt.click();
 });
 await delay(80);
+await page.evaluate(() => { const anyway = document.getElementById('dsp-paid-anyway'); if (anyway) anyway.click(); });
+await delay(50);
 const oneTap = await page.evaluate(() => {
   const stored = window._dspHandle.getState().posts.find(p => p.text === 'Tap Sam\n$18');
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Tap Sam\n$18');

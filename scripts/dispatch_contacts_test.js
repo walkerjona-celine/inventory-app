@@ -171,6 +171,7 @@ ok('meet key is not a post', !C.isPostKey('dsp:meet:m1'));
 ok('seed key is not a post', !C.isPostKey('dsp:meet-seed:saskatoon-v1'));
 ok('sms templates key is not a post', !C.isPostKey('dsp:sms_templates'));
 ok('push subscription key is not a post', !C.isPostKey('dsp:push:device1'));
+ok('tally key is not a post', !C.isPostKey('dsp:tally:2026-12-23'));
 eq('customer key prefix', C.customerKey('c1'), 'dsp:cust:c1');
 eq('meet key prefix', C.meetKey('m1'), 'dsp:meet:m1');
 
@@ -206,6 +207,9 @@ const named = C.suggestComposer('Sam', [C.coerceCustomer({ id: 'c9', name: 'Sam 
 ok('customer chip previews the saved address', named.some(s => /Sam Lee/.test(s.label) && /44 Pine/.test(s.label)));
 const withAddr = C.applyComposerInsert('Sam', 3, named[0].insert);
 eq('composer insert drops name and address on the next line', withAddr.text, 'Sam Lee\n44 Pine\n');
+eq('single-word partial is replaced by the customer suggestion', C.applyComposerInsert('Pat', 3, 'Pat Ng\n18 River\n', 'customer').text, 'Pat Ng\n18 River\n');
+eq('multi-word partial is replaced instead of appended', C.applyComposerInsert('Riley Cho', 9, 'Riley Cho\n9 North\n', 'customer').text, 'Riley Cho\n9 North\n');
+eq('apostrophe partial is replaced instead of appended', C.applyComposerInsert("Mina's", 6, "Mina's Shop\n", 'customer').text, "Mina's Shop\n");
 
 // Multi-address cards, labeled vCard/CSV round-trip, and usual_meet_id stay Depot-only.
 const multi = C.coerceCustomer({
@@ -339,6 +343,8 @@ eq('Meet Spot picker defaults to line 2 under a customer name', C.applyMeetSpotI
 eq('Meet Spot picker inserts at the cursor after a product line', C.applyMeetSpotInsert('Sam Lee\n2 CF\n', 'Sam Lee\n2 CF\n'.length, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\n2 CF\nSaskatoon Inn');
 eq('Meet Spot picker inserts before the product when the cursor is on line 2', C.applyMeetSpotInsert('Sam Lee\n2 CF', 'Sam Lee\n'.length, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\nSaskatoon Inn\n2 CF');
 eq('Meet Spot picker can insert after a $ price line', C.applyMeetSpotInsert('Sam Lee\n2 CF\n$40\n', 'Sam Lee\n2 CF\n$40\n'.length, 'Saskatoon Inn', { placed: true }).text, 'Sam Lee\n2 CF\n$40\nSaskatoon Inn');
+eq('Meet Spot picker replaces a previous Meet Spot line', C.applyMeetSpotInsert('Sam Lee\nSaskatoon Inn\n2 CF', 10, 'Cheesetoast Restaurant', { placed: true, replace: true, meets: seedMeets, customer: samCard }).text, 'Sam Lee\nCheesetoast Restaurant\n2 CF');
+eq('Meet Spot picker swaps an auto-filled home address', C.applyMeetSpotInsert('Sam Lee\n44 Pine\n2 CF', 10, 'Saskatoon Inn', { placed: true, replace: true, meets: seedMeets, customer: samCard }).text, 'Sam Lee\nSaskatoon Inn\n2 CF');
 ok('parser still matches a Meet Spot after the product line', C.matchMeet('Sam Lee\n2 CF\nCheese Toast\n$40', seedMeets, [samCard]).kind === 'match' && C.matchMeet('Sam Lee\n2 CF\nCheese Toast\n$40', seedMeets, [samCard]).meet.name === 'Cheesetoast Restaurant');
 ok('parser still matches a Meet Spot after a $ price line', C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet && C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet.name === 'Saskatoon Inn');
 eq('product lines are not treated as a post address', C.explicitAddressInPost('Sam Lee\n2 CF\nCheese Toast\n$40'), '');
