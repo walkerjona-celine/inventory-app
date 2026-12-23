@@ -229,7 +229,7 @@ function dspCoerce(p) {
   b.kind = p.kind === 'note' || p.is_note ? 'note' : (p.kind || '');
   b.is_note = !!(p.is_note || p.kind === 'note');
   b.time_manual = !!p.time_manual;
-  b.photos = window.DspMedia ? DspMedia.coercePhotos(p.photos) : [];
+  b.photos = DspLogic.isDoneStatus(b.status) ? [] : (window.DspMedia ? DspMedia.coercePhotos(p.photos) : []);
   b.meet_time = DspLogic.normalizeMeetTime(p.meet_time);
   b.meet_time_manual = !!p.meet_time_manual;
   b.meet_spot_id = String(p.meet_spot_id || p.meetSpotId || '');
@@ -257,8 +257,27 @@ async function dspLoad() {
     const post = dspCoerce(v);
     if (!post.id) post.id = String(r.key).slice(4);
     posts.push(post);
+    if (DspLogic.isDoneStatus(v.status) && window.DspMedia && DspMedia.photoIds(v.photos).length) {
+      post._stripPhotoIds = DspMedia.photoIds(v.photos);
+    }
   });
   return posts;
+}
+async function dspStripDonePhotos(posts) {
+  const list = posts || [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    const ids = p && p._stripPhotoIds;
+    if (!ids || !ids.length) continue;
+    delete p._stripPhotoIds;
+    try {
+      await dspSave(Object.assign({}, p, { photos: [], updated_at: new Date().toISOString() }));
+      for (let j = 0; j < ids.length; j++) {
+        try { await dspDeleteMedia(ids[j]); } catch (e) { /* post row is already lean */ }
+      }
+    } catch (e) { /* keep the stripped card even if cleanup waits */ }
+  }
+  return list;
 }
 async function dspLoadPrefixed(prefix, coerce) {
   const rows = await q(sb.from('app_settings').select('key,value').like('key', prefix + '%').limit(5000));
@@ -328,7 +347,8 @@ async function dspLoadNightEnds() {
   return days;
 }
 async function dspSave(post) {
-  const rec = Object.assign({}, post, { photos: window.DspMedia ? DspMedia.coercePhotos(post && post.photos) : [] });
+  const rec = Object.assign({}, post, { photos: DspLogic.isDoneStatus(post && post.status) ? [] : (window.DspMedia ? DspMedia.coercePhotos(post && post.photos) : []) });
+  delete rec._stripPhotoIds;
   await q(sb.from('app_settings').upsert({ key: 'dsp:' + rec.id, value: JSON.stringify(rec), updated_at: new Date().toISOString() }));
 }
 async function dspSaveMedia(rec) {
@@ -387,6 +407,21 @@ async function dspSaveSmsTemplates(list) {
   const key = window.DspMap && DspMap.smsTemplatesKey ? DspMap.smsTemplatesKey() : 'dsp:sms_templates';
   await q(sb.from('app_settings').upsert({ key: key, value: JSON.stringify(clean), updated_at: new Date().toISOString() }));
   return clean;
+}
+
+async function dspSaveScan(scanId, rec) {
+  if (!window.DspScan || !DspScan.validScanId(scanId) || !rec) return null;
+  const key = DspScan.scanKey(scanId);
+  const value = JSON.stringify(rec);
+  await q(sb.from('app_settings').upsert({ key: key, value: value, updated_at: rec.created_at || new Date().toISOString() }));
+  return rec;
+}
+async function dspLoadScan(scanId) {
+  if (!window.DspScan || !DspScan.validScanId(scanId)) return null;
+  const rows = await q(sb.from('app_settings').select('key,value').eq('key', DspScan.scanKey(scanId)).limit(1));
+  const row = (rows || [])[0];
+  if (!row) return null;
+  return DspScan.parseScanRecord(row.value);
 }
 
 async function dspDelete(id, extra) {
@@ -483,6 +518,19 @@ const DspUI = {
       pasteLockUntil: 0,
       composePhotos: [],
       composeMedia: [],
+      scanPick: false,
+      scanning: false,
+      scanError: '',
+      scanMatch: '',
+      scanNote: '',
+      scanPicker: null,
+      scanSource: '',
+      scanPostId: '',
+      scanPhotoRec: null,
+      editScanMatch: '',
+      editScanNote: '',
+      editPrefill: null,
+      scanRetry: null,
       editPhotos: [],
       editMedia: [],
       editRemoved: [],
@@ -512,6 +560,7 @@ const DspUI = {
           <button type="button" class="chip" id="dsp-park">Future Post</button>
           <button type="button" class="chip" id="dsp-meet">Meet Spot</button>
           <button type="button" class="chip" id="dsp-paste">Paste</button>
+          <button type="button" class="chip" id="dsp-scan-drawer">Scan Photo</button>
           <button type="button" class="chip" id="dsp-backdate">Backdate Post</button>
           <label class="dsp-time-field" id="dsp-backdate-field" for="dsp-set-time" hidden>Backdate Post
             <input type="datetime-local" id="dsp-set-time" aria-label="Backdate Post">
@@ -525,6 +574,15 @@ const DspUI = {
         <div id="dsp-meet-time-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-note-chip" class="dsp-park-chip" hidden></div>
         <div id="dsp-compose-photos" class="dsp-photo-strip" hidden></div>
+        <div id="dsp-compose-scan" class="dsp-compose-scan" hidden>
+          <button type="button" class="dsp-scan-photo" id="dsp-scan-photo">Scan Photo</button>
+          <p id="dsp-scan-status" class="dsp-scan-status" hidden>Scanning photo…</p>
+          <p id="dsp-scan-error" class="dsp-scan-error" hidden></p>
+          <button type="button" class="chip" id="dsp-scan-retry" hidden>Retry</button>
+          <span id="dsp-scan-match" class="dsp-match-chip" hidden></span>
+          <p id="dsp-scan-note" class="dsp-scan-note" hidden></p>
+          <button type="button" class="chip" id="dsp-scan-again" hidden></button>
+        </div>
         <div class="dsp-compose-row">
           <button type="button" class="dsp-plus" id="dsp-plus" aria-label="More composer tools">+</button>
           <button type="button" class="dsp-photo-btn" id="dsp-photo" aria-label="Add photos" title="Add photos"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4.5 7.8 6H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.8L15 4.5H9zm3 12.2A3.7 3.7 0 1 1 15.7 13 3.7 3.7 0 0 1 12 16.7z"/></svg></button>
@@ -532,6 +590,7 @@ const DspUI = {
           <button type="button" class="dsp-post" id="dsp-post">Post</button>
         </div>
         <input type="file" id="dsp-photo-file" class="dsp-file-hidden" accept="image/*" multiple>
+        <input type="file" id="dsp-scan-file" class="dsp-file-hidden" accept="image/*">
       </div>`;
     let topClock = document.getElementById('dsp-topclock');
     if (!topClock) {
@@ -1200,6 +1259,9 @@ const DspUI = {
            <textarea class="dsp-edit" rows="4" aria-label="Edit post" autocomplete="off" autocapitalize="sentences"></textarea>
            <div id="dsp-edit-suggest-wrap" class="dsp-edit-suggest-wrap"></div>
            ${photosHtml(post, true)}
+           ${state.editScanMatch ? `<span class="dsp-match-chip">${dspEsc(state.editScanMatch)}</span>` : ''}
+           ${state.editScanNote ? `<p class="dsp-scan-note">${dspEsc(state.editScanNote)}</p>` : ''}
+           ${scanAgainChipHtml('post')}
            <input type="file" class="dsp-edit-photo-file dsp-file-hidden" accept="image/*" multiple>
            <div class="dsp-edit-tools">
              <button type="button" class="chip" data-act="edit-meet">Meet Spot</button>
@@ -1224,6 +1286,7 @@ const DspUI = {
            ${DspDir.cardDestHtml(post, state.customers, state.meets)}
            <pre class="dsp-text">${postTextHtml(post)}</pre>
            ${photosHtml(post, false)}
+           ${scanCardActionsHtml(post, band)}
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
@@ -1279,6 +1342,52 @@ const DspUI = {
       wrap.hidden = !photos.length;
       wrap.innerHTML = photos.map(composePhotoThumbHtml).join('');
       hydratePhotos(wrap);
+      paintComposeScan();
+    }
+    function paintComposeScan() {
+      const status = root.querySelector('#dsp-scan-status');
+      const err = root.querySelector('#dsp-scan-error');
+      const retry = root.querySelector('#dsp-scan-retry');
+      const match = root.querySelector('#dsp-scan-match');
+      const note = root.querySelector('#dsp-scan-note');
+      const again = root.querySelector('#dsp-scan-again');
+      const scanBtn = root.querySelector('#dsp-scan-photo');
+      if (scanBtn) scanBtn.disabled = !!state.scanning;
+      if (status) status.hidden = !state.scanning;
+      if (err) {
+        err.hidden = !state.scanError;
+        err.textContent = state.scanError || '';
+      }
+      if (retry) retry.hidden = !state.scanError;
+      if (match) {
+        match.hidden = !state.scanMatch;
+        match.textContent = state.scanMatch || '';
+      }
+      if (note) {
+        note.hidden = !state.scanNote;
+        note.textContent = state.scanNote || '';
+      }
+      if (again) {
+        const label = window.DspScan ? DspScan.pickAnotherLabel(state.scanPicker) : '';
+        again.hidden = !label || state.scanSource !== 'compose';
+        again.textContent = label;
+      }
+      const wrap = root.querySelector('#dsp-compose-scan');
+      const photos = (state.composePhotos || []).length;
+      const busy = !!(state.scanning || state.scanError || state.scanMatch || state.scanNote || (again && !again.hidden));
+      if (wrap) wrap.hidden = !photos && !busy;
+      if (scanBtn) scanBtn.hidden = !photos && !state.scanning;
+    }
+    function scanAgainChipHtml(which) {
+      if (!window.DspScan || state.scanSource !== which) return '';
+      const label = DspScan.pickAnotherLabel(state.scanPicker);
+      if (!label) return '';
+      return `<button type="button" class="chip dsp-scan-again" data-act="scan-again">${dspEsc(label)}</button>`;
+    }
+    function scanCardActionsHtml(post, band) {
+      const photos = window.DspMedia ? DspMedia.coercePhotos(post && post.photos) : [];
+      if (!photos.length || band === 'done') return '';
+      return `<div class="dsp-photo-actions"><button type="button" class="chip dsp-scan-btn" data-act="scan-photo">Scan</button></div>`;
     }
     function openPhotoPicker(which) {
       const input = which === 'edit'
@@ -1318,6 +1427,11 @@ const DspUI = {
       }
       if (which === 'edit') renderFeed({ force: true, keepFrozen: true });
       else paintComposePhotos();
+      if (state.scanPick && which !== 'edit') {
+        state.scanPick = false;
+        const rec = (state.composeMedia || [])[(state.composeMedia || []).length - 1];
+        if (rec) await startPhotoScan({ source: 'compose', photo: rec });
+      }
     }
     async function savePendingMedia(list) {
       const rows = list || [];
@@ -1409,7 +1523,8 @@ const DspUI = {
     function photosHtml(post, editing) {
       const photos = editing ? (state.editPhotos || []) : ((window.DspMedia && DspMedia.coercePhotos(post && post.photos)) || []);
       if (!photos.length) return '';
-      return `<div class="dsp-photo-strip">${photos.map(editing ? editPhotoThumbHtml : photoThumbHtml).join('')}</div>`;
+      const thumbs = editing ? photos.map(editPhotoThumbHtml) : photos.map(cardPhotoThumbHtml);
+      return `<div class="dsp-photo-strip">${thumbs.join('')}</div>`;
     }
     function photoThumbHtml(photo) {
       const id = dspEsc(photo.id);
@@ -1421,6 +1536,9 @@ const DspUI = {
     }
     function composePhotoThumbHtml(photo) {
       return `<div class="dsp-photo-item">${photoThumbHtml(photo)}<button type="button" class="dsp-photo-remove" data-compose-photo-del="${dspEsc(photo.id)}" aria-label="Remove photo">×</button></div>`;
+    }
+    function cardPhotoThumbHtml(photo) {
+      return `<div class="dsp-photo-item">${photoThumbHtml(photo)}<button type="button" class="dsp-photo-remove" data-act="photo-del" data-photo="${dspEsc(photo.id)}" aria-label="Remove photo">×</button></div>`;
     }
     function editPhotoThumbHtml(photo) {
       return `<div class="dsp-photo-item">${photoThumbHtml(photo)}<button type="button" class="dsp-photo-remove" data-act="photo-del" data-photo="${dspEsc(photo.id)}" aria-label="Remove photo">×</button></div>`;
@@ -2076,6 +2194,9 @@ const DspUI = {
       state.editMedia = [];
       state.editRemoved = [];
       state.editMeetTimeCleared = false;
+      state.editPrefill = null;
+      state.editScanMatch = '';
+      state.editScanNote = '';
       resetEditPark();
       state.paused = false;
       state.frozenIds = null;
@@ -3393,7 +3514,7 @@ const DspUI = {
             ta.value = editDraft.text;
             try { ta.setSelectionRange(editDraft.start, editDraft.end); } catch (e) { /* keep the restored text */ }
           } else {
-            ta.value = post.text;
+            ta.value = state.editPrefill != null ? state.editPrefill : post.text;
             placeEditCaretAtEnd(ta);
           }
           const timeInput = feed.querySelector('.dsp-edit-time');
@@ -3449,16 +3570,282 @@ const DspUI = {
         }
       }
     }
+    function waitMs(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+    function clearComposeScan() {
+      state.scanning = false;
+      state.scanError = '';
+      state.scanMatch = '';
+      state.scanNote = '';
+      state.scanPick = false;
+      if (state.scanSource === 'compose') {
+        state.scanPicker = null;
+        state.scanSource = '';
+        state.scanRetry = null;
+      }
+      paintComposeScan();
+    }
+    async function photoRecordForScan(photo) {
+      if (!photo) return null;
+      if (photo.data) return photo;
+      if (photo.id) return loadPhoto(photo.id);
+      return null;
+    }
+    async function invokePhotoScan(scanId) {
+      if (typeof window.__dspPhotoScan === 'function') return window.__dspPhotoScan(scanId);
+      const base = (typeof C !== 'undefined' && C.url) ? String(C.url).replace(/\/$/, '') : '';
+      if (!base) throw new Error('missing');
+      const session = (typeof sb !== 'undefined' && sb.auth && sb.auth.getSession) ? await sb.auth.getSession() : null;
+      const token = session && session.data && session.data.session && session.data.session.access_token;
+      const headers = { 'Content-Type': 'application/json', apikey: (C && C.key) || '' };
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(base + '/functions/v1/dispatch-photo-scan', {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({ scanId: scanId }),
+      });
+      if (!res.ok) throw new Error('scan');
+      return res.json().catch(() => ({}));
+    }
+    async function pollPhotoScan(scanId) {
+      const Scan = window.DspScan;
+      const started = Date.now();
+      const timeout = (Scan && Scan.POLL_TIMEOUT_MS) || 60000;
+      const every = (Scan && Scan.POLL_MS) || 1500;
+      while (Date.now() - started < timeout) {
+        let rec = null;
+        try { rec = await dspLoadScan(scanId); } catch (e) { rec = null; }
+        if (rec && rec.status === 'done') return rec;
+        if (rec && rec.status === 'error') throw new Error(rec.error || 'scan');
+        await waitMs(every);
+      }
+      throw new Error('timeout');
+    }
+    async function removeAttachedPhoto(postId, photoId) {
+      const post = state.posts.find(p => p.id === postId);
+      if (!post || !photoId) return;
+      const editing = state.editingId === postId;
+      const current = editing ? (state.editPhotos || []) : (window.DspMedia ? DspMedia.coercePhotos(post.photos) : []);
+      const nextPhotos = current.filter(p => p.id !== photoId);
+      const textNow = editing
+        ? String((editQuery('textarea.dsp-edit') && editQuery('textarea.dsp-edit').value) || post.text || '')
+        : String(post.text || '');
+      if (editing) {
+        state.editPhotos = nextPhotos;
+        state.editMedia = (state.editMedia || []).filter(p => p.id !== photoId);
+        if (state.editRemoved.indexOf(photoId) < 0) state.editRemoved.push(photoId);
+        renderFeed({ force: true, keepFrozen: true });
+        if (!textNow.trim() && !nextPhotos.length) return;
+      } else if (!textNow.trim() && !nextPhotos.length) {
+        dspToast('Keep some text or a photo on this post.');
+        return;
+      }
+      const next = Object.assign({}, post, {
+        photos: nextPhotos,
+        updated_at: nowDate().toISOString(),
+      });
+      await commit(next);
+      if (editing) renderFeed({ force: true, keepFrozen: true });
+    }
+    async function scanExistingPost(post) {
+      if (!post) return;
+      const photos = window.DspMedia ? DspMedia.coercePhotos(post.photos) : [];
+      if (!photos.length) { dspToast('Add a photo first.'); return; }
+      const rec = await photoRecordForScan(photos[0]);
+      if (!rec) { dspToast('That photo could not be read.'); return; }
+      await startPhotoScan({ source: 'post', postId: post.id, photo: rec });
+    }
+    async function startPhotoScan(opts) {
+      const Scan = window.DspScan;
+      if (!Scan) { dspToast('Photo scan is not ready.'); return; }
+      if (state.scanning) return;
+      const rec = await photoRecordForScan(opts && opts.photo);
+      const dataUrl = rec && rec.data ? rec.data : '';
+      if (!dataUrl) {
+        state.scanError = 'That photo could not be read. Try again.';
+        paintComposeScan();
+        return;
+      }
+      const scanId = Scan.newScanId();
+      state.scanning = true;
+      state.scanError = '';
+      state.scanSource = (opts && opts.source) || 'compose';
+      state.scanPostId = (opts && opts.postId) || '';
+      state.scanPhotoRec = rec;
+      state.scanRetry = { source: state.scanSource, postId: state.scanPostId, photo: rec };
+      if (state.scanSource === 'compose') {
+        state.scanMatch = '';
+        state.scanNote = '';
+      }
+      paintComposeScan();
+      if (state.scanSource === 'post') renderFeed({ force: true, keepFrozen: true });
+      try {
+        const pending = Scan.pendingScanRecord({
+          image_data_url: dataUrl,
+          post_id: state.scanPostId || null,
+          created_at: nowDate().toISOString(),
+        });
+        if (state.storageOk) await dspSaveScan(scanId, pending);
+        await invokePhotoScan(scanId);
+        const done = await pollPhotoScan(scanId);
+        const drafts = Scan.normalizeDrafts(done);
+        state.scanning = false;
+        paintComposeScan();
+        if (!drafts.length) throw new Error('empty');
+        if (drafts.length === 1) {
+          state.scanPicker = Scan.pickerState(drafts);
+          state.scanPicker = Scan.markDraftUsed(state.scanPicker, 0);
+          await applyScanDraft(drafts[0], { asNewPost: false });
+        } else {
+          state.scanPicker = Scan.pickerState(drafts);
+          openScanPicker();
+        }
+      } catch (e) {
+        state.scanning = false;
+        state.scanError = 'Could not scan that photo.';
+        paintComposeScan();
+        if (state.scanSource === 'post') dspToast('Could not scan that photo. Tap Scan to retry.');
+      }
+    }
+    async function applyScanDraft(draft, opts) {
+      const Scan = window.DspScan;
+      const clean = Scan ? Scan.coerceDraft(draft) : draft;
+      if (!clean) return;
+      const asNewPost = !!(opts && opts.asNewPost);
+      const match = Scan ? Scan.matchChipLabel(clean) : '';
+      if (asNewPost || state.scanSource === 'compose') {
+        if (asNewPost && state.editingId) cancelEdit();
+        if (text) {
+          text.value = clean.text;
+          growComposer();
+          saveDraft();
+        }
+        state.scanMatch = match;
+        state.scanNote = clean.note || '';
+        state.scanSource = 'compose';
+        if (state.scanPhotoRec && window.DspMedia) {
+          const already = (state.composePhotos || []).some(p => p.id === state.scanPhotoRec.id);
+          if (!already) {
+            const ref = { id: state.scanPhotoRec.id, w: state.scanPhotoRec.w, h: state.scanPhotoRec.h };
+            state.composePhotos = DspMedia.coercePhotos((state.composePhotos || []).concat([ref]));
+            state.composeMedia = (state.composeMedia || []).concat([state.scanPhotoRec]);
+            if (DspMedia.rememberPhoto) DspMedia.rememberPhoto(state.scanPhotoRec);
+          }
+        }
+        paintComposePhotos();
+        paintComposeScan();
+        return;
+      }
+      const postId = state.scanPostId;
+      if (!postId) return;
+      state.editPrefill = clean.text;
+      state.editScanMatch = match;
+      state.editScanNote = clean.note || '';
+      if (state.editingId !== postId) await onAct(postId, 'edit');
+      else renderFeed({ force: true, keepFrozen: true, focusEdit: true });
+      const ta = editQuery('textarea.dsp-edit');
+      if (ta) {
+        ta.value = clean.text;
+        placeEditCaretAtEnd(ta);
+      }
+    }
+    function scanPickerHtml() {
+      const Scan = window.DspScan;
+      const rows = Scan ? Scan.remainingDrafts(state.scanPicker) : [];
+      const items = rows.map(row => {
+        const draft = row.draft;
+        const match = Scan.matchChipLabel(draft);
+        const preview = Scan.draftPreview(draft, 88);
+        const newBtn = state.scanSource === 'post'
+          ? `<button type="button" class="chip" data-scan-new="${row.index}">New post</button>`
+          : '';
+        return `<article class="dsp-scan-draft">
+          <button type="button" class="dsp-scan-draft-pick" data-scan-draft="${row.index}">
+            <strong>${dspEsc(draft.label)}</strong>
+            <span class="dsp-scan-draft-preview">${dspEsc(preview)}</span>
+            ${match ? `<span class="dsp-match-chip">${dspEsc(match)}</span>` : ''}
+          </button>
+          ${newBtn}
+        </article>`;
+      }).join('');
+      return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+        <div class="dsp-sheet dsp-scan-sheet" role="dialog" aria-label="Orders found in photo">
+          <div class="dsp-sheet-top"><h2>Orders found in photo</h2><button type="button" class="dsp-sheet-close" id="sheet-close" aria-label="Close">✕</button></div>
+          <div class="dsp-scan-draft-list">${items || '<p class="muted">No orders left in this photo.</p>'}</div>
+        </div>
+      </div>`;
+    }
+    function openScanPicker() {
+      if (!state.scanPicker) return;
+      closeSheet();
+      pause();
+      state.sheet = { kind: 'scan-pick' };
+      mountSheet(scanPickerHtml());
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      wrap.querySelectorAll('[data-scan-draft]').forEach(btn => {
+        btn.onclick = async () => {
+          const index = Number(btn.dataset.scanDraft);
+          const row = (state.scanPicker.drafts || [])[index];
+          state.scanPicker = DspScan.markDraftUsed(state.scanPicker, index);
+          closeSheet();
+          await applyScanDraft(row, { asNewPost: false });
+        };
+      });
+      wrap.querySelectorAll('[data-scan-new]').forEach(btn => {
+        btn.onclick = async () => {
+          const index = Number(btn.dataset.scanNew);
+          const row = (state.scanPicker.drafts || [])[index];
+          state.scanPicker = DspScan.markDraftUsed(state.scanPicker, index);
+          closeSheet();
+          await applyScanDraft(row, { asNewPost: true });
+        };
+      });
+    }
+    async function retryPhotoScan() {
+      const retry = state.scanRetry;
+      state.scanError = '';
+      paintComposeScan();
+      if (!retry) return;
+      await startPhotoScan(retry);
+    }
+    async function onComposeScanPhoto() {
+      if (state.scanning) return;
+      if ((state.composePhotos || []).length) {
+        const last = (state.composeMedia || [])[(state.composeMedia || []).length - 1]
+          || await photoRecordForScan(state.composePhotos[state.composePhotos.length - 1]);
+        await startPhotoScan({ source: 'compose', photo: last });
+        return;
+      }
+      state.scanPick = true;
+      const input = root.querySelector('#dsp-scan-file');
+      if (input) input.click();
+    }
+
     async function commit(post) {
+      const prevPost = state.posts.find(p => p.id === post.id);
+      const prevIds = window.DspMedia ? DspMedia.photoIds((prevPost && prevPost.photos) || post._stripPhotoIds || []) : [];
+      let rec = Object.assign({}, post);
+      delete rec._stripPhotoIds;
+      if (L.isDoneStatus(rec.status)) rec.photos = [];
+      const nextIds = window.DspMedia ? DspMedia.photoIds(rec.photos) : [];
+      const gone = prevIds.filter(id => nextIds.indexOf(id) < 0);
       const prev = state.posts.map(p => Object.assign({}, p));
-      const idx = state.posts.findIndex(p => p.id === post.id);
-      if (idx >= 0) state.posts[idx] = post;
-      else state.posts.push(post);
+      const idx = state.posts.findIndex(p => p.id === rec.id);
+      if (idx >= 0) state.posts[idx] = rec;
+      else state.posts.push(rec);
+      post = rec;
       touchLocal(post.id, post.updated_at);
       renderFeed({ force: true });
       reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
       if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); rememberCache(); return; }
       await queueOrSave('post', post);
+      if (gone.length) await dropRemovedMedia(gone);
       if (!dspOnline() || (window.DspSync && DspSync.queueCount())) paintSyncChip();
     }
     async function onAct(id, act, extra) {
@@ -3488,11 +3875,15 @@ const DspUI = {
         return;
       }
       if (act === 'photo-del') {
-        const photoId = extra;
-        state.editPhotos = (state.editPhotos || []).filter(p => p.id !== photoId);
-        state.editMedia = (state.editMedia || []).filter(p => p.id !== photoId);
-        if (photoId && state.editRemoved.indexOf(photoId) < 0) state.editRemoved.push(photoId);
-        renderFeed({ force: true, keepFrozen: true });
+        await removeAttachedPhoto(id, extra);
+        return;
+      }
+      if (act === 'scan-photo') {
+        await scanExistingPost(post);
+        return;
+      }
+      if (act === 'scan-again') {
+        openScanPicker();
         return;
       }
       if (act === 'edit-meet') {
@@ -3590,6 +3981,9 @@ const DspUI = {
         state.editMedia = [];
         state.editRemoved = [];
         state.editMeetTimeCleared = false;
+        state.editPrefill = null;
+        state.editScanMatch = '';
+        state.editScanNote = '';
         resetEditPark();
         state.paused = false;
         state.frozenIds = null;
@@ -3964,6 +4358,16 @@ const DspUI = {
     root.querySelector('#dsp-photo').onclick = () => openPhotoPicker('compose');
     const photoFile = root.querySelector('#dsp-photo-file');
     if (photoFile) photoFile.onchange = () => onPhotoFiles(photoFile.files, 'compose').finally(() => { photoFile.value = ''; });
+    const scanBtn = root.querySelector('#dsp-scan-photo');
+    if (scanBtn) scanBtn.onclick = () => { onComposeScanPhoto(); };
+    const scanDrawer = root.querySelector('#dsp-scan-drawer');
+    if (scanDrawer) scanDrawer.onclick = () => { onComposeScanPhoto(); };
+    const scanFile = root.querySelector('#dsp-scan-file');
+    if (scanFile) scanFile.onchange = () => onPhotoFiles(scanFile.files, 'compose').finally(() => { scanFile.value = ''; });
+    const scanRetry = root.querySelector('#dsp-scan-retry');
+    if (scanRetry) scanRetry.onclick = () => { retryPhotoScan(); };
+    const scanAgain = root.querySelector('#dsp-scan-again');
+    if (scanAgain) scanAgain.onclick = () => { openScanPicker(); };
     root.querySelector('#dsp-compose-photos').addEventListener('click', e => {
       const del = e.target.closest('[data-compose-photo-del]');
       if (del) {
@@ -3972,6 +4376,10 @@ const DspUI = {
         state.composePhotos = state.composePhotos.filter(p => p.id !== photoId);
         state.composeMedia = state.composeMedia.filter(p => p.id !== photoId);
         if (window.DspMedia) DspMedia.forgetPhoto(photoId);
+        if (!(state.composePhotos || []).length) {
+          state.scanMatch = '';
+          state.scanNote = '';
+        }
         paintComposePhotos();
         return;
       }
@@ -4132,14 +4540,14 @@ const DspUI = {
       });
       if (state.composeAt && L.looksCompleted(value)) post.completed_at = state.composeAt;
       post = L.applyText(post, partsNow(now).iso);
-      post.photos = photos;
+      post.photos = L.isDoneStatus(post.status) ? [] : photos;
       const postedMeet = window.DspContacts ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;
       post.meet_spot_id = postedMeet && postedMeet.id ? postedMeet.id : '';
       state.paused = false;
       state.frozenIds = null;
       state.editingId = null;
       try {
-        await savePendingMedia(state.composeMedia.filter(rec => photos.some(p => p.id === rec.id)));
+        await savePendingMedia(state.composeMedia.filter(rec => (post.photos || []).some(p => p.id === rec.id)));
         await commit(post);
         if (window.DspPush) {
           DspPush.markDispatchSeen();
@@ -4153,6 +4561,7 @@ const DspUI = {
         state.composeMeetTime = '';
         state.composePhotos = [];
         state.composeMedia = [];
+        clearComposeScan();
         state.parkOpen = false;
         state.composeOpen = false;
         clearSavedDraft();
@@ -4473,6 +4882,7 @@ async function viewDispatch() {
     for (const p of surfaced) {
       try { await dspSave(Object.assign({}, p, { updated_at: new Date().toISOString() })); } catch (e) { /* still show it as open */ }
     }
+    await dspStripDonePhotos(posts);
   }
   dspHandle = window._dspHandle = DspUI.mount(root, {
     posts,
@@ -4493,6 +4903,7 @@ async function viewDispatch() {
     pull: storageOk ? async () => {
       if (!dspOnline()) throw new Error('offline');
       const rows = await dspLoad();
+      await dspStripDonePhotos(rows);
       dspCacheWrite(rows, null, null);
       return rows;
     } : null,

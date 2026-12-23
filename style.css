@@ -363,6 +363,21 @@ body.night .dsp-edit-wrap, body.night .dsp-edit-backdrop { background: rgba(18,2
 .dsp-photo-thumb { display: block; width: 72px; height: 72px; padding: 0; border: 1px solid #d5dee8; border-radius: 10px; overflow: hidden; background: #e8edf3; }
 .dsp-photo-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dsp-photo-remove { position: absolute; top: -6px; right: -6px; width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 14px; border: 0; background: var(--chrome); color: #fff; font-size: 18px; line-height: 1; }
+.dsp-compose-scan { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
+.dsp-compose-scan[hidden] { display: none !important; }
+.dsp-scan-photo, .dsp-scan-btn { min-height: 40px; padding: 8px 12px; border-radius: 18px; border: 2px solid var(--chrome-line); background: #fff; color: var(--chrome-line); font-size: 15px; font-weight: 800; touch-action: manipulation; }
+.dsp-scan-photo:disabled { opacity: .6; }
+.dsp-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.dsp-scan-status, .dsp-scan-error, .dsp-scan-note { margin: 0; font-size: 14px; font-weight: 700; }
+.dsp-scan-status { color: var(--chrome-line); }
+.dsp-scan-error { color: #b42318; }
+.dsp-scan-note { color: #3d4b61; }
+.dsp-match-chip { display: inline-flex; align-items: center; min-height: 28px; padding: 4px 10px; border-radius: 14px; background: #dbeafe; color: #1e3a5f; font-size: 13px; font-weight: 800; }
+.dsp-scan-draft-list { display: flex; flex-direction: column; gap: 10px; }
+.dsp-scan-draft { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #d5dee8; border-radius: 12px; background: #f8fbff; }
+.dsp-scan-draft-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-height: 52px; padding: 8px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
+.dsp-scan-draft-preview { color: #3d4b61; font-size: 14px; }
+.dsp-compose-scan .chip, .dsp-scan-again { min-height: 40px; }
 .dsp-url-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .dsp-lightbox { position: fixed; inset: 0; z-index: 10040; display: flex; align-items: center; justify-content: center; background: rgba(8,10,14,.92); padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
 .dsp-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
@@ -445,6 +460,10 @@ body.night .dsp-actions .go-circle { background: #223142; color: #9CC4EC; border
 body.night .dsp-compose { background: #1c2636; border-top-color: #3d4b61; }
 body.night .dsp-photo-btn, body.night .dsp-photo-thumb { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 body.night .dsp-photo-remove { background: #2563eb; color: #FFFFFF; }
+body.night .dsp-scan-photo, body.night .dsp-scan-btn { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .dsp-scan-draft { background: #1D2127; border-color: #2F3640; }
+body.night .dsp-match-chip { background: #223142; color: #9CC4EC; }
+body.night .dsp-scan-note, body.night .dsp-scan-draft-preview { color: #9AA4B2; }
 body.night .dsp-url-link { color: #9CC4EC; }
 body.night .dsp-lightbox { background: rgba(8,10,14,.94); }
 body.night .dsp-lightbox-close, body.night .dsp-lightbox-nav { background: #fff; color: #1b1b1b; border: 2px solid #ECEFF4; }
