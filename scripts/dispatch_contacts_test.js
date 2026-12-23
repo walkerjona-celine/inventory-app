@@ -172,6 +172,7 @@ ok('seed key is not a post', !C.isPostKey('dsp:meet-seed:saskatoon-v1'));
 ok('sms templates key is not a post', !C.isPostKey('dsp:sms_templates'));
 ok('push subscription key is not a post', !C.isPostKey('dsp:push:device1'));
 ok('tally key is not a post', !C.isPostKey('dsp:tally:2026-12-23'));
+ok('scan key is not a post', !C.isPostKey('dsp:scan:abcd'));
 eq('customer key prefix', C.customerKey('c1'), 'dsp:cust:c1');
 eq('meet key prefix', C.meetKey('m1'), 'dsp:meet:m1');
 

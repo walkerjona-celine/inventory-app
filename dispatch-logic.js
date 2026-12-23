@@ -405,6 +405,17 @@
   function isDoneStatus(status) {
     return status === 'done' || status === 'delivered';
   }
+  function stripDonePhotos(post) {
+    if (!post || !isDoneStatus(post.status)) return post;
+    const photos = Array.isArray(post.photos) ? post.photos : [];
+    if (!photos.length) return Object.assign({}, post, { photos: [] });
+    return Object.assign({}, post, { photos: [] });
+  }
+  function keepOpenPhotos(post) {
+    if (!post) return [];
+    if (isDoneStatus(post.status)) return [];
+    return Array.isArray(post.photos) ? post.photos.slice() : [];
+  }
   function isOpenLikeStatus(status) {
     return !status || status === 'open' || status === 'progress' || status === 'in_progress';
   }
@@ -844,17 +855,17 @@
     if (p.is_note) {
       if (p.schedule_manual && p.scheduled_for && p.scheduled_for > todayIso) {
         p.status = 'scheduled';
-        return p;
+        return stripDonePhotos(p);
       }
-      if (p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso) return p;
+      if (p.status === 'scheduled' && p.scheduled_for && p.scheduled_for > todayIso) return stripDonePhotos(p);
       if (p.status !== 'scheduled') p.status = isDoneStatus(p.status) ? 'open' : (p.status || 'open');
       if (isDoneStatus(p.status)) p.status = 'open';
       p.completed_at = '';
       p.done_via = '';
       p.outcome = '';
-      return p;
+      return stripDonePhotos(p);
     }
-    if (p.done_via === 'tap' || p.done_via === 'reopened') return p;
+    if (p.done_via === 'tap' || p.done_via === 'reopened') return stripDonePhotos(p);
     const sched = p.schedule_manual
       ? (p.scheduled_for && p.scheduled_for > todayIso ? p.scheduled_for : '')
       : (parseSchedule(p.text, todayIso) || '');
@@ -864,14 +875,14 @@
       p.completed_at = '';
       p.done_via = '';
       p.outcome = '';
-      return p;
+      return stripDonePhotos(p);
     }
     if (!p.schedule_manual) p.scheduled_for = '';
     if (looksCompleted(p.text)) {
       p.status = 'done';
       p.completed_at = p.completed_at || new Date().toISOString();
       p.done_via = 'verb';
-      return p;
+      return stripDonePhotos(p);
     }
     if (isDoneStatus(p.status) || p.status === 'scheduled') {
       p.status = 'open';
@@ -879,7 +890,7 @@
       p.done_via = '';
       p.outcome = '';
     }
-    return p;
+    return stripDonePhotos(p);
   }
 
   function setStatus(post, action, nowIso, extra) {
@@ -901,11 +912,11 @@
       p.completed_at = '';
       p.outcome = '';
     } else if (action === 'progress') {
-      if (isDoneStatus(p.status) || p.status === 'scheduled') return p;
+      if (isDoneStatus(p.status) || p.status === 'scheduled') return stripDonePhotos(p);
       p.status = 'open';
       if (p.done_via === 'reopened') p.done_via = '';
     } else if (action === 'circle') {
-      if (isDoneStatus(p.status)) return p;
+      if (isDoneStatus(p.status)) return stripDonePhotos(p);
       p.status = 'circle';
       p.circle_at = p.updated_at;
       p.circle_count = Number(p.circle_count || 0) + 1;
@@ -917,7 +928,7 @@
       p.first_time = !p.first_time;
       p.first_manual = true;
     }
-    return p;
+    return stripDonePhotos(p);
   }
 
   function parkPost(post, iso, todayIso, nowIso) {
@@ -1194,7 +1205,7 @@
     pad, r2, addDays, dow, reginaParts, zoneParts, zoneFromCoords, resolveZone, asParts, clockLabel, clockShort, formatMin, dayLabel,
     parseSchedule, looksCompleted, looksFirstTime, commitmentOf, priorityScore, rankNotes,
     isMeetSpotPost, isPickupCash, paidMissing, tallyKey, parseTally, timeAlreadyShown,
-    isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, saleAmount,
+    isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, stripDonePhotos, keepOpenPhotos, saleAmount,
     normalizeMeetTime, meetMinutes, parseMeetTime, meetTimeOf, meetTimeInputValue, isClosedMeetPost, meetSpotLook,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
     postDay, isPastDone, isTodayDone, todayFeedPosts, pastDonePosts, undoLocked, localStampValue, zonedIso, insertCreatedAt,

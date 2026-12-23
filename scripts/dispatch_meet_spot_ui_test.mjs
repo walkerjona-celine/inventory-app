@@ -113,7 +113,7 @@ await page.waitForSelector('#dsp-text');
 
 await page.click('#dsp-plus');
 const drawer = await page.$$eval('.dsp-compose-flags .chip', els => els.map(el => el.textContent.trim()));
-if (drawer.join('|') !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Backdate Post' || drawer.indexOf('Note') >= 0) fail('composer row', drawer.join('|'));
+if (drawer.join('|') !== 'New Customer|Pick Customer|Future Post|Meet Spot|Paste|Scan Photo|Backdate Post' || drawer.indexOf('Note') >= 0) fail('composer row', drawer.join('|'));
 else ok('composer row has Meet Spot and no Note button');
 
 await page.evaluate(async () => {

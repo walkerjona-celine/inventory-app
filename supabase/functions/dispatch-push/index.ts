@@ -32,6 +32,7 @@ function isPostKey(key: string) {
     && k.indexOf('dsp:meet-seed:') !== 0
     && k.indexOf('dsp:push:') !== 0
     && k.indexOf('dsp:tally:') !== 0
+    && k.indexOf('dsp:scan:') !== 0
     && k.indexOf('media:') !== 0
     && k !== 'dsp:sms_templates';
 }
