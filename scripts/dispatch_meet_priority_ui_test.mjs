@@ -141,11 +141,11 @@ function blueCard(info) {
 }
 function yellowCard(info) {
   return !!(info && !info.urgent && info.tone === 'yellow' && info.stripeWidth >= 6
-    && near(info.bg, [254, 249, 195]) && near(info.stripe, [234, 179, 8])
-    && info.banner && near(info.bannerBg, [234, 179, 8])
-    && near(info.bannerColor, [66, 32, 6], 12)
+    && near(info.bg, [254, 252, 232]) && near(info.stripe, [250, 204, 21])
+    && info.banner && near(info.bannerBg, [250, 204, 21])
+    && near(info.bannerColor, [17, 24, 39], 12)
     && info.bannerWidth >= info.cardWidth - 24
-    && near(info.statusBg, [234, 179, 8], 12) && near(info.statusColor, [66, 32, 6], 12)
+    && near(info.statusBg, [250, 204, 21], 12) && near(info.statusColor, [17, 24, 39], 12)
     && !isOrange(info.bg) && !isOrange(info.bannerBg) && !isOrange(info.statusBg) && !isGreen(info.statusBg));
 }
 function redCard(info) {
@@ -266,13 +266,13 @@ const darkCanvas = await page.evaluate(() => getComputedStyle(document.body).bac
 if (darkCanvas !== 'rgb(22, 30, 43)') fail('dark canvas is lifted charcoal-slate', darkCanvas);
 else ok('dark mode canvas uses the lifted charcoal-slate background');
 const darkBlue = await cardInfo('Customer N');
-if (!darkBlue || darkBlue.tone !== 'blue' || darkBlue.stripeWidth < 6 || isGreen(darkBlue.statusBg)) fail('dark blue Meet Spot', JSON.stringify(darkBlue));
+if (!darkBlue || darkBlue.tone !== 'blue' || darkBlue.stripeWidth < 6 || !near(darkBlue.stripe, [37, 99, 235]) || !near(darkBlue.bannerBg, [37, 99, 235]) || !near(darkBlue.statusBg, [37, 99, 235]) || isGreen(darkBlue.statusBg)) fail('dark blue Meet Spot', JSON.stringify(darkBlue));
 else ok('dark mode keeps the blue Meet Spot stripe, banner, and Status');
 const darkYellow = await cardInfo('Customer U');
-if (!darkYellow || darkYellow.tone !== 'yellow' || darkYellow.stripeWidth < 6 || isOrange(darkYellow.bg) || isOrange(darkYellow.bannerBg) || isOrange(darkYellow.statusBg)) fail('dark yellow approaching card', JSON.stringify(darkYellow));
-else ok('dark mode approaching Meet Spot stays yellow with zero orange');
+if (!darkYellow || darkYellow.tone !== 'yellow' || darkYellow.stripeWidth < 6 || !near(darkYellow.stripe, [250, 204, 21]) || !near(darkYellow.bannerBg, [250, 204, 21]) || !near(darkYellow.bannerColor, [17, 24, 39], 12) || !near(darkYellow.statusBg, [250, 204, 21]) || !near(darkYellow.statusColor, [17, 24, 39], 12) || isOrange(darkYellow.bg) || isOrange(darkYellow.bannerBg) || isOrange(darkYellow.statusBg)) fail('dark yellow approaching card', JSON.stringify(darkYellow));
+else ok('dark mode approaching Meet Spot stays bright yellow with zero orange');
 const darkRed = await cardInfo('Customer R');
-if (!darkRed || darkRed.tone !== 'red' || !darkRed.urgent || darkRed.stripeWidth < 6) fail('dark red urgent card', JSON.stringify(darkRed));
+if (!darkRed || darkRed.tone !== 'red' || !darkRed.urgent || darkRed.stripeWidth < 6 || !near(darkRed.stripe, [220, 38, 38]) || !near(darkRed.bannerBg, [220, 38, 38]) || !near(darkRed.statusBg, [220, 38, 38])) fail('dark red urgent card', JSON.stringify(darkRed));
 else ok('dark mode imminent Meet Spot stays red with the thick left stripe');
 
 await page.evaluate(() => { if (window.applyNight) window.applyNight(false); });

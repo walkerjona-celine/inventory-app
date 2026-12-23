@@ -7,9 +7,10 @@
   --blue-deep: #1e3a5f;
   --blue-border: #60a5fa;
   --blue-fill: #dbeafe;
-  --yellow: #eab308;
-  --yellow-fill: #fef9c3;
-  --yellow-text: #422006;
+  --yellow: #facc15;
+  --yellow-bright: #fde047;
+  --yellow-fill: #fefce8;
+  --yellow-text: #111827;
   --red: #dc2626;
   --red-border: #f87171;
   --red-fill: #fee2e2;
@@ -204,7 +205,7 @@ body.dsp-on header #who { display: none; }
 .dsp-card { background: var(--surface); border: 1px solid #d5dee8; border-radius: 14px; padding: 8px 10px; margin: 6px 0; }
 .dsp-card.first { box-shadow: inset 6px 0 0 #1f6feb; }
 .dsp-card.progress { border-color: #1f3a5f; }
-.dsp-card.circle { background: #fef9c3; border-color: #eab308; }
+.dsp-card.circle { background: #fefce8; border-color: #facc15; }
 .dsp-card.scheduled { background: #f3f7ff; border-color: #1f3a5f; }
 .dsp-card.done { background: #e8eef5; border-color: #94a3b8; }
 .dsp-card-top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
@@ -240,7 +241,7 @@ body.dsp-on header #who { display: none; }
 .dsp-actions button.on { background: #1f3a5f; color: #fff; }
 .dsp-actions .go-done { flex-basis: 100%; background: #2563eb; color: #fff; border-color: #2563eb; }
 .dsp-actions.dsp-actions-slim > .dsp-status { flex: 1 1 auto; flex-basis: auto; min-width: 0; white-space: nowrap; }
-.dsp-actions .go-circle { flex-basis: 100%; background: #fef9c3; color: #422006; border-color: #eab308; }
+.dsp-actions .go-circle { flex-basis: 100%; background: #fefce8; color: #111827; border-color: #facc15; }
 .dsp-actions .go-resume { background: #1f3a5f; color: #fff; }
 .dsp-actions .go-save { background: #2563eb; color: #fff; border-color: #2563eb; }
 .dsp-actions .go-quiet { background: #fff; }
@@ -393,8 +394,8 @@ body.night .dsp-actions button.on, body.night .dsp-actions .go-resume { backgrou
 body.night .dsp-actions .go-done, body.night .dsp-actions .go-save { background: #2563eb; color: #fff; border-color: #2563eb; }
 body.night .dsp-close-pick { background: #2563eb; color: #fff; border-color: #2563eb; border-left-color: #2563eb; }
 body.night .dsp-close-menu { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
-body.night .dsp-close-opt { background: #243042; color: #dbeafe; border-color: #3b82f6; }
-body.night .dsp-close-opt.primary { background: #2563eb; color: #fff; border-color: #3b82f6; }
+body.night .dsp-close-opt { background: #243042; color: #dbeafe; border-color: #2563eb; }
+body.night .dsp-close-opt.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
 body.night .dsp-badge.locked { background: #223142; color: #9AA4B2; }
 body.night .dsp-time-field { color: #9AA4B2; }
 body.night .dsp-actions .go-circle { background: #223142; color: #9CC4EC; border-color: #2F3640; }
@@ -418,7 +419,7 @@ body.night table.acl thead th, body.night table.acl thead th.pin { background: #
 .dsp-tabs { display: flex; gap: 4px; margin: 0; }
 .dsp-tabs .chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 13px; font-weight: 800; text-align: center; white-space: nowrap; line-height: 1.2; overflow: hidden; }
 .dsp-nudges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.dsp-nudge { min-height: 48px; padding: 8px 14px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fef9c3; color: #1f3a5f; font-size: 16px; font-weight: 800; }
+.dsp-nudge { min-height: 48px; padding: 8px 14px; border-radius: 12px; border: 2px solid #1f3a5f; background: #fefce8; color: #1f3a5f; font-size: 16px; font-weight: 800; }
 .dsp-nudge.quiet { background: #fff; }
 .dsp-dir-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .dsp-dir-actions .chip { min-height: 48px; }
@@ -511,7 +512,7 @@ body.night .dsp-place-hit .muted { color: #9AA4B2; }
 .dsp-pin { background: none; border: 0; }
 .dsp-pin-dot { display: block; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .dsp-badge.claim { background: #e8edf3; color: #1f3a5f; }
-.dsp-badge.circle { background: #fef9c3; color: #422006; }
+.dsp-badge.circle { background: #fefce8; color: #111827; }
 .dsp-badge.future { background: #e8edf3; color: #1f3a5f; }
 .dsp-badge.done { background: #dbeafe; color: #1e3a5f; }
 .dsp-badge.alert { background: #223142; color: #9CC4EC; }
@@ -574,7 +575,7 @@ body.night .dsp-sms-preset { background: #1D2127; color: #ECEFF4; border-color: 
   background: #dbeafe; border: 2px solid #60a5fa; border-left: 8px solid #2563eb;
 }
 .dsp-card.tone-yellow {
-  background: #fef9c3; border: 2px solid #eab308; border-left: 8px solid #eab308;
+  background: #fefce8; border: 2px solid #facc15; border-left: 8px solid #facc15;
 }
 .dsp-card.tone-red,
 .dsp-card.meet-urgent {
@@ -594,7 +595,7 @@ body.night .dsp-sms-preset { background: #1D2127; color: #ECEFF4; border-color: 
 .dsp-card.tone-red .dsp-text { color: #1b1b1b; }
 .dsp-card.tone-blue .dsp-meta,
 .dsp-card.meet-spot .dsp-meta { color: #1e3a5f; }
-.dsp-card.tone-yellow .dsp-meta { color: #422006; }
+.dsp-card.tone-yellow .dsp-meta { color: #111827; }
 .dsp-card.tone-red .dsp-meta { color: #7f1d1d; }
 .dsp-card.meet-spot .dsp-addr-link,
 .dsp-card.meet-spot .dsp-url-link,
@@ -607,7 +608,7 @@ body.night .dsp-sms-preset { background: #1D2127; color: #ECEFF4; border-color: 
 .dsp-card.tone-yellow .dsp-addr-link,
 .dsp-card.tone-yellow .dsp-url-link,
 .dsp-card.tone-yellow .dsp-tel,
-.dsp-card.tone-yellow .dsp-cust-link { color: #422006; }
+.dsp-card.tone-yellow .dsp-cust-link { color: #111827; }
 .dsp-card.tone-red .dsp-addr-link,
 .dsp-card.tone-red .dsp-url-link,
 .dsp-card.tone-red .dsp-tel,
@@ -622,7 +623,7 @@ body.night .dsp-sms-preset { background: #1D2127; color: #ECEFF4; border-color: 
 }
 .dsp-card.tone-yellow .dsp-actions .go-done,
 .dsp-card.tone-yellow .dsp-actions .dsp-status {
-  background: #eab308; color: #422006; border-color: #ca8a04;
+  background: #facc15; color: #111827; border-color: #facc15;
 }
 .dsp-card.tone-red .dsp-actions .go-done,
 .dsp-card.tone-red .dsp-actions .dsp-status,
@@ -635,7 +636,7 @@ body.night .dsp-sms-preset { background: #1D2127; color: #ECEFF4; border-color: 
   margin: -8px -10px 8px -12px; padding: 8px 12px 8px 14px;
   background: #2563eb; color: #fff; border-radius: 6px 12px 0 0;
 }
-.dsp-meet-banner.tone-yellow { background: #eab308; color: #422006; }
+.dsp-meet-banner.tone-yellow { background: #facc15; color: #111827; }
 .dsp-meet-banner.tone-red,
 .dsp-meet-banner.urgent { background: #dc2626; color: #fff; }
 .dsp-badge.meet {
@@ -649,14 +650,14 @@ body.night .dsp-sms-preset { background: #1D2127; color: #ECEFF4; border-color: 
 .dsp-card.dsp-editing .dsp-edit-meet-time-field { flex: 1 1 100%; }
 body.night .dsp-card.tone-blue,
 body.night .dsp-card.meet-spot:not(.tone-yellow):not(.tone-red) {
-  background: #1e3a5f; border: 2px solid #3b82f6; border-left: 8px solid #3b82f6; color: #ECEFF4;
+  background: #1e3a5f; border: 2px solid #2563eb; border-left: 8px solid #2563eb; color: #ECEFF4;
 }
 body.night .dsp-card.tone-yellow {
-  background: #3f3a12; border: 2px solid #eab308; border-left: 8px solid #facc15; color: #fef9c3;
+  background: #2d301c; border: 2px solid #facc15; border-left: 8px solid #facc15; color: #fefce8;
 }
 body.night .dsp-card.tone-red,
 body.night .dsp-card.meet-urgent {
-  background: #3f1d1d; border: 2px solid #ef4444; border-left: 8px solid #ef4444; color: #ECEFF4;
+  background: #3f1d1d; border: 2px solid #dc2626; border-left: 8px solid #dc2626; color: #ECEFF4;
 }
 body.night .dsp-card.meet-spot.first,
 body.night .dsp-card.meet-time.first { box-shadow: none; }
@@ -668,7 +669,7 @@ body.night .dsp-card.meet-time .dsp-meta,
 body.night .dsp-card.meet-time .dsp-notes { color: #ECEFF4; }
 body.night .dsp-card.tone-yellow .dsp-text,
 body.night .dsp-card.tone-yellow .dsp-meta,
-body.night .dsp-card.tone-yellow .dsp-notes { color: #fef9c3; }
+body.night .dsp-card.tone-yellow .dsp-notes { color: #fefce8; }
 body.night .dsp-card.meet-spot .dsp-addr-link,
 body.night .dsp-card.meet-spot .dsp-url-link,
 body.night .dsp-card.meet-spot .dsp-tel,
@@ -691,22 +692,22 @@ body.night .dsp-card.tone-blue .dsp-actions .go-done,
 body.night .dsp-card.tone-blue .dsp-actions .dsp-status,
 body.night .dsp-card.meet-spot:not(.tone-yellow):not(.tone-red) .dsp-actions .go-done,
 body.night .dsp-card.meet-spot:not(.tone-yellow):not(.tone-red) .dsp-actions .dsp-status {
-  background: #3b82f6; color: #fff; border-color: #3b82f6;
+  background: #2563eb; color: #fff; border-color: #2563eb;
 }
 body.night .dsp-card.tone-yellow .dsp-actions .go-done,
 body.night .dsp-card.tone-yellow .dsp-actions .dsp-status {
-  background: #eab308; color: #422006; border-color: #facc15;
+  background: #facc15; color: #111827; border-color: #facc15;
 }
 body.night .dsp-card.tone-red .dsp-actions .go-done,
 body.night .dsp-card.tone-red .dsp-actions .dsp-status,
 body.night .dsp-card.meet-urgent .dsp-actions .go-done,
 body.night .dsp-card.meet-urgent .dsp-actions .dsp-status {
-  background: #dc2626; color: #fff; border-color: #ef4444;
+  background: #dc2626; color: #fff; border-color: #dc2626;
 }
-body.night .dsp-meet-banner { background: #3b82f6; color: #fff; }
-body.night .dsp-meet-banner.tone-yellow { background: #eab308; color: #422006; }
+body.night .dsp-meet-banner { background: #2563eb; color: #fff; }
+body.night .dsp-meet-banner.tone-yellow { background: #facc15; color: #111827; }
 body.night .dsp-meet-banner.tone-red,
-body.night .dsp-meet-banner.urgent { background: #ef4444; color: #fff; }
+body.night .dsp-meet-banner.urgent { background: #dc2626; color: #fff; }
 body.night .dsp-badge.meet { background: transparent; color: inherit; }
 body.night .dsp-badge.meet.urgent { background: transparent; color: #fff; }
-body.night .dsp-card.circle { background: #3f3a12; border-color: #eab308; }
+body.night .dsp-card.circle { background: #2d301c; border-color: #facc15; }
