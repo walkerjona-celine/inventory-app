@@ -218,6 +218,8 @@
     if (typeof navigator === 'undefined' || !navigator.serviceWorker || !navigator.serviceWorker.register) {
       return Promise.resolve(null);
     }
+    // A new worker may take over, but Dispatch must stay put. Never reload the page
+    // from controllerchange when the phone comes back to this Home Screen app.
     return navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => null);
   }
 

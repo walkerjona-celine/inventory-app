@@ -108,6 +108,10 @@ fs.unlinkSync(racePath);
 await page.evaluate(() => { window.__store.saveDelayMs = 0; });
 
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
+await page.waitForFunction(() => document.getElementById('dsp-tabs') || [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
+if (await page.$('#dsp-tabs')) {
+  await page.click('#homeBtn');
+}
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-tabs');

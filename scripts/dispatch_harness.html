@@ -11,6 +11,19 @@
 <body>
 <header id="top"><button id="homeBtn" class="link" hidden>&larr; Home</button><span id="title">Depot</span><span id="who"></span></header>
 <main id="app"><p class="muted">Loading&hellip;</p></main>
+<script>
+(function () {
+  try {
+    var h = location.hash || '';
+    if (h && h !== '#' && h !== '#/') return;
+    var saved = localStorage.getItem('depot.lastView') || '';
+    if (!saved || saved === '#' || saved === '#/') return;
+    if (saved.charAt(0) !== '#') saved = '#' + saved;
+    if (saved === '#dispatch' || saved.indexOf('#dispatch/') === 0) saved = '#/' + saved.slice(1);
+    history.replaceState(null, '', location.pathname + location.search + saved);
+  } catch (e) { /* private mode still opens Home */ }
+})();
+</script>
 <div id="toast" hidden></div>
 <script>
 window.APP_CONFIG = {
@@ -36,7 +49,7 @@ window.supabase = {
     return {
       auth: {
         async getSession() { return { data: { session: window.__store.session ? { access_token: 'test-token', user: window.__store.session.user } : null } }; },
-        onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
+        onAuthStateChange(cb) { window.__authCb = cb; return { data: { subscription: { unsubscribe() {} } } }; },
         async signOut() { window.__store.session = null; return { error: null }; },
         async signInWithPassword({ email, password }) {
           if (!password) return { error: { message: 'no' } };
