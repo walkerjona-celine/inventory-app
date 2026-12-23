@@ -24,8 +24,8 @@ ok('sms templates key is not a post', !C.isPostKey(M.smsTemplatesKey()));
 eq('six default presets', M.defaultSmsTemplates().length, 6);
 eq('default 1', M.defaultSmsTemplates()[0], "I'm on my way!");
 eq('default 2', M.defaultSmsTemplates()[1], 'Be there in 5 minutes');
-eq('default 3', M.defaultSmsTemplates()[2], 'About 10 minutes away');
-eq('default 4', M.defaultSmsTemplates()[3], 'About 15 minutes away');
+eq('default 3', M.defaultSmsTemplates()[2], '10 minutes');
+eq('default 4', M.defaultSmsTemplates()[3], '15 minutes');
 eq('default 5', M.defaultSmsTemplates()[4], 'Just pulled up / outside now');
 eq('default 6', M.defaultSmsTemplates()[5], "I'm at the meet spot");
 
@@ -33,7 +33,7 @@ eq('blank text stays sms without a body', M.smsHref('306-555-0100'), 'sms:306555
 eq('ios preset uses ampersand body', M.smsHref('3065550100', "I'm on my way!", 'iPhone'), "sms:3065550100&body=I'm%20on%20my%20way!");
 eq('ipad preset uses ampersand body', M.smsHref('3065550100', 'Be there in 5 minutes', 'iPad'), 'sms:3065550100&body=Be%20there%20in%205%20minutes');
 eq('android preset uses question body', M.smsHref('3065550100', "I'm on my way!", 'Android'), "sms:3065550100?body=I'm%20on%20my%20way!");
-eq('desktop preset uses question body', M.smsHref('3065550100', 'About 10 minutes away', 'Linux'), 'sms:3065550100?body=About%2010%20minutes%20away');
+eq('desktop preset uses question body', M.smsHref('3065550100', '10 minutes', 'Linux'), 'sms:3065550100?body=10%20minutes');
 ok('preset body is uri encoded', /body=Just%20pulled%20up%20%2F%20outside%20now/.test(M.smsHref('3065550100', 'Just pulled up / outside now', 'Android')));
 eq('formatted phone display', M.formatPhoneDisplay('3065550100'), '306-555-0100');
 eq('call href stays digits', M.telHref('306-555-0100'), 'tel:3065550100');
@@ -50,7 +50,7 @@ eq('cache stores edited templates', S.readSmsTemplatesCache().join('|'), 'On the
 const sheet = D.callTextSheetHtml('306-555-0100', M.defaultSmsTemplates(), { ua: 'iPhone' });
 ok('sheet shows formatted phone', /id="dsp-call-phone">306-555-0100</.test(sheet));
 ok('sheet has Call', /id="dsp-call-go"[^>]*href="tel:3065550100"/.test(sheet) && />Call</.test(sheet));
-ok('sheet has Blank text', /id="dsp-blank-text"[^>]*href="sms:3065550100"/.test(sheet) && />Blank text</.test(sheet));
+ok('sheet has Custom text', /id="dsp-blank-text"[^>]*href="sms:3065550100"/.test(sheet) && />Custom text</.test(sheet));
 ok('sheet lists all 6 default presets', M.defaultSmsTemplates().every(text => sheet.indexOf('>' + text.replace(/'/g, '&#39;') + '</a>') >= 0));
 ok('ios sheet presets use ampersand body', /sms:3065550100&amp;body=I/.test(sheet) || /sms:3065550100&body=I/.test(sheet));
 ok('sheet has Edit templates', /id="dsp-sms-edit"/.test(sheet) && />Edit templates</.test(sheet));

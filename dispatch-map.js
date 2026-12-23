@@ -361,8 +361,8 @@
   const DEFAULT_SMS_TEMPLATES = [
     "I'm on my way!",
     'Be there in 5 minutes',
-    'About 10 minutes away',
-    'About 15 minutes away',
+    '10 minutes',
+    '15 minutes',
     'Just pulled up / outside now',
     "I'm at the meet spot",
   ];

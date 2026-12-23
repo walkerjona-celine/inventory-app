@@ -14,8 +14,8 @@ const DIGITS = '3065550100';
 const DEFAULTS = [
   "I'm on my way!",
   'Be there in 5 minutes',
-  'About 10 minutes away',
-  'About 15 minutes away',
+  '10 minutes',
+  '15 minutes',
   'Just pulled up / outside now',
   "I'm at the meet spot",
 ];
@@ -82,6 +82,7 @@ const opened = await page.evaluate((defaults) => {
   const phone = document.getElementById('dsp-call-phone');
   const call = document.getElementById('dsp-call-go');
   const blank = document.getElementById('dsp-blank-text');
+  const blankLabel = blank && blank.textContent;
   const presets = [...document.querySelectorAll('#dsp-sms-presets .dsp-sms-preset')].map(a => ({
     text: a.textContent,
     href: a.getAttribute('href') || '',
@@ -93,6 +94,7 @@ const opened = await page.evaluate((defaults) => {
     close: !!document.getElementById('sheet-close'),
     callHref: call && call.getAttribute('href'),
     blankHref: blank && blank.getAttribute('href'),
+    blankLabel,
     presets,
     defaultsShown: defaults.every(text => presets.some(p => p.text === text)),
     edit: !!document.getElementById('dsp-sms-edit'),
@@ -104,8 +106,8 @@ if (page.url() === navBefore && opened.title === 'Call / Text' && opened.phone =
 } else fail('tapping a post phone opens Call / Text instead of a raw tel: jump', JSON.stringify(opened));
 if (opened.callHref === 'tel:' + DIGITS) ok('Call uses a sanitized tel: link');
 else fail('Call uses a sanitized tel: link', opened.callHref);
-if (opened.blankHref === 'sms:' + DIGITS) ok('Blank text opens sms: with no body');
-else fail('Blank text opens sms: with no body', opened.blankHref);
+if (opened.blankHref === 'sms:' + DIGITS && opened.blankLabel === 'Custom text') ok('Custom text opens sms: with no body');
+else fail('Custom text opens sms: with no body', JSON.stringify({ href: opened.blankHref, label: opened.blankLabel }));
 if (opened.defaultsShown && opened.presets.length === 6) ok('sheet lists the 6 default quick-text presets');
 else fail('sheet lists the 6 default quick-text presets', JSON.stringify(opened.presets));
 const ua = await page.evaluate(() => navigator.userAgent);

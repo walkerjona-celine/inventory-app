@@ -583,7 +583,7 @@
         ${sheetTop('Call / Text')}
         <p class="dsp-call-phone" id="dsp-call-phone">${esc(shown)}</p>
         ${tel ? `<a class="big dsp-call-btn" id="dsp-call-go" href="${esc(tel)}">Call</a>` : ''}
-        ${blank ? `<a class="big alt dsp-blank-text" id="dsp-blank-text" href="${esc(blank)}">Blank text</a>` : ''}
+        ${blank ? `<a class="big alt dsp-blank-text" id="dsp-blank-text" href="${esc(blank)}">Custom text</a>` : ''}
         <div class="dsp-sms-presets" id="dsp-sms-presets">${presets}</div>
         <button type="button" class="big alt" id="dsp-sms-edit">Edit templates</button>
       </div>
