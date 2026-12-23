@@ -38,6 +38,16 @@ async function hhmmFromNow(page, offsetMin) {
   }, offsetMin);
 }
 
+function rgb(value) {
+  const m = String(value || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+function near(actual, expected, slack) {
+  const a = rgb(actual);
+  if (!a) return false;
+  return a.every((n, i) => Math.abs(n - expected[i]) <= (slack == null ? 8 : slack));
+}
+
 await waitServer();
 const browser = await puppeteer.launch({
   executablePath: '/usr/bin/google-chrome',
@@ -69,63 +79,121 @@ function cardInfo(match) {
     const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '').indexOf(needle) >= 0);
     if (!el) return null;
     const badge = el.querySelector('.dsp-badge.meet');
+    const banner = el.querySelector('.dsp-meet-banner');
     const style = getComputedStyle(el);
+    const bannerStyle = banner ? getComputedStyle(banner) : null;
     return {
       meet: el.classList.contains('meet-spot'),
       urgent: el.classList.contains('meet-urgent'),
       badge: badge ? badge.textContent.trim() : '',
+      banner: banner ? banner.textContent.trim() : '',
+      bannerUrgent: !!(banner && banner.classList.contains('urgent')),
+      bannerBg: bannerStyle ? bannerStyle.backgroundColor : '',
+      bannerWidth: banner ? banner.getBoundingClientRect().width : 0,
+      cardWidth: el.getBoundingClientRect().width,
       bg: style.backgroundColor,
       border: style.borderTopColor,
+      stripe: style.borderLeftColor,
+      stripeWidth: parseFloat(style.borderLeftWidth) || 0,
       status: (el.querySelector('button.dsp-status') || {}).textContent || '',
       more: !!(el.querySelector('button[data-act="more"]')),
     };
   }, match);
 }
 
+function amberCard(info) {
+  return !!(info && info.meet && !info.urgent && info.stripeWidth >= 6
+    && near(info.bg, [255, 246, 216]) && near(info.stripe, [196, 138, 0])
+    && info.banner && !info.bannerUrgent && near(info.bannerBg, [196, 138, 0])
+    && info.bannerWidth >= info.cardWidth - 24);
+}
+function redCard(info) {
+  return !!(info && info.meet && info.urgent && info.stripeWidth >= 6
+    && near(info.bg, [253, 236, 234]) && near(info.stripe, [198, 40, 40])
+    && info.banner && info.bannerUrgent && near(info.bannerBg, [198, 40, 40])
+    && /^Meet in \d+m · /.test(info.badge));
+}
+function plainCard(info) {
+  return !!(info && !info.meet && !info.urgent && !info.badge && !info.banner && info.stripeWidth < 6);
+}
+
 const far = await hhmmFromNow(page, 180);
 const soon = await hhmmFromNow(page, 25);
-await post('Customer A\nSample Cafe\n$' + '20');
-await post('Customer B\nSample Cafe');
-await post('Customer C\n$15');
+await post('Customer N\nSample Cafe\n$20');
+await post('Customer U\nSample Cafe');
+await post('Customer P\n$15');
 
-await page.evaluate((farTime, soonTime) => {
+await page.evaluate(soonTime => {
   const posts = window._dspHandle.getState().posts;
-  const a = posts.find(p => /Customer A/.test(p.text || ''));
-  const b = posts.find(p => /Customer B/.test(p.text || ''));
-  if (a) { a.meet_time = farTime; a.meet_time_manual = true; a.meet_spot_id = 'sample-cafe'; }
-  if (b) { b.meet_time = soonTime; b.meet_time_manual = true; b.meet_spot_id = 'sample-cafe'; }
+  const urgent = posts.find(p => /Customer U/.test(p.text || ''));
+  if (urgent) { urgent.meet_time = soonTime; urgent.meet_time_manual = true; urgent.meet_spot_id = 'sample-cafe'; }
   window._dspHandle.softRender();
-}, far, soon);
+}, soon);
 await delay(40);
 
-const amber = await cardInfo('Customer A');
-if (!amber || !amber.meet || amber.urgent || !/^Meet Spot · /.test(amber.badge)) fail('amber Meet Spot card', JSON.stringify(amber));
-else ok('open Meet Spot more than 60 minutes away uses the amber card and badge');
+const noTimeName = await cardInfo('Customer N');
+if (!amberCard(noTimeName) || noTimeName.badge !== 'Meet Spot') fail('no-time name-match Meet Spot', JSON.stringify(noTimeName));
+else ok('open Meet Spot with no time from a saved name keeps amber fill, bold side stripe, and banner');
 
-const red = await cardInfo('Customer B');
-if (!red || !red.meet || !red.urgent || !/^Meet in \d+m · /.test(red.badge)) fail('red Meet Spot card', JSON.stringify(red));
-else ok('open Meet Spot within 60 minutes uses the red card and countdown badge');
+const red = await cardInfo('Customer U');
+if (!redCard(red)) fail('red Meet Spot card', JSON.stringify(red));
+else ok('open Meet Spot within 60 minutes uses the red card, red side stripe, and red countdown banner');
 
-const plain = await cardInfo('Customer C');
-if (!plain || plain.meet || plain.badge) fail('plain post stays normal', JSON.stringify(plain));
+const plain = await cardInfo('Customer P');
+if (!plainCard(plain)) fail('plain post stays normal', JSON.stringify(plain));
 else ok('a post without a Meet Spot keeps normal styling');
 
-if (amber && amber.status.indexOf('Status') < 0) fail('Status stays readable on amber card', JSON.stringify(amber));
-else ok('Status and menu stay on the tinted Meet Spot card');
-
 try { fs.mkdirSync(ARTIFACTS, { recursive: true }); } catch (e) { /* artifacts folder may already exist */ }
+await page.setViewport({ width: 375, height: 980, isMobile: true, hasTouch: true });
+await delay(40);
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer A/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const feed = document.getElementById('dsp-feed');
+  if (feed) feed.scrollTop = 0;
+});
+await delay(40);
+await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_feed_three_cards_mobile.png') });
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer N/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   if (el) el.scrollIntoView({ block: 'center' });
 });
 await delay(40);
 await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_amber_card_mobile.png') });
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer B/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer U/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   if (el) el.scrollIntoView({ block: 'center' });
 });
 await delay(40);
 await page.screenshot({ path: path.join(ARTIFACTS, 'meet_spot_red_card_mobile.png') });
+await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+
+await post('Customer I\n$18');
+await post('Customer L\nSample Spot\n$16');
+await post('Customer A\nSample Cafe\n$20');
+await page.evaluate(farTime => {
+  const posts = window._dspHandle.getState().posts;
+  const by = needle => posts.find(p => new RegExp(needle).test(p.text || ''));
+  const idHit = by('Customer I');
+  const farHit = by('Customer A');
+  if (idHit) { idHit.meet_spot_id = 'sample-cafe'; idHit.meet_time = ''; idHit.meet_time_manual = true; }
+  if (farHit) { farHit.meet_time = farTime; farHit.meet_time_manual = true; farHit.meet_spot_id = 'sample-cafe'; }
+  window._dspHandle.softRender();
+}, far);
+await delay(40);
+
+const noTimeId = await cardInfo('Customer I');
+if (!amberCard(noTimeId) || noTimeId.badge !== 'Meet Spot') fail('no-time meet_spot_id Meet Spot', JSON.stringify(noTimeId));
+else ok('open Meet Spot with no time from meet_spot_id keeps amber fill, bold side stripe, and banner');
+
+const noTimeAlias = await cardInfo('Customer L');
+if (!amberCard(noTimeAlias) || noTimeAlias.badge !== 'Meet Spot') fail('no-time alias-match Meet Spot', JSON.stringify(noTimeAlias));
+else ok('open Meet Spot with no time from a saved alias keeps amber fill, bold side stripe, and banner');
+
+const amber = await cardInfo('Customer A');
+if (!amberCard(amber) || !/^Meet Spot · /.test(amber.badge)) fail('amber Meet Spot card', JSON.stringify(amber));
+else ok('open Meet Spot more than 60 minutes away uses the amber card, stripe, and banner');
+
+if (amber && amber.status.indexOf('Status') < 0) fail('Status stays readable on amber card', JSON.stringify(amber));
+else ok('Status and menu stay on the tinted Meet Spot card');
 
 await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer A/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
@@ -160,7 +228,7 @@ const afterSet = await page.evaluate(() => window._dspHandle.getState().posts.fi
 if (!afterSet || afterSet.meet_time !== soon || !afterSet.meet_time_manual) fail('setting Meet time stores HH:MM', JSON.stringify(afterSet));
 else ok('Edit post can set a Meet time');
 const afterSetCard = await cardInfo('Customer A');
-if (!afterSetCard || !afterSetCard.urgent) fail('saved Meet time within the hour turns red', JSON.stringify(afterSetCard));
+if (!afterSetCard || !afterSetCard.urgent || afterSetCard.stripeWidth < 6 || !afterSetCard.bannerUrgent) fail('saved Meet time within the hour turns red', JSON.stringify(afterSetCard));
 else ok('saving a Meet time within the hour switches the card to red');
 
 await page.evaluate(() => {
@@ -177,18 +245,18 @@ const afterClear = await page.evaluate(() => window._dspHandle.getState().posts.
 if (!afterClear || afterClear.meet_time || !afterClear.meet_time_manual) fail('clearing Meet time', JSON.stringify(afterClear));
 else ok('Edit post can clear a Meet time');
 const afterClearCard = await cardInfo('Customer A');
-if (!afterClearCard || !afterClearCard.meet || afterClearCard.urgent || afterClearCard.badge !== 'Meet Spot') fail('cleared Meet time returns amber', JSON.stringify(afterClearCard));
-else ok('clearing Meet time leaves an open Meet Spot card amber');
+if (!amberCard(afterClearCard) || afterClearCard.badge !== 'Meet Spot') fail('cleared Meet time returns amber', JSON.stringify(afterClearCard));
+else ok('clearing Meet time leaves an open Meet Spot card amber with stripe and banner');
 
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer B/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer U/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   el.querySelector('button.dsp-status').click();
 });
 await page.waitForSelector('#dsp-close-menu .dsp-close-opt');
 await page.click('#dsp-close-menu .dsp-close-opt.primary');
 await delay(80);
-const closed = await cardInfo('Customer B');
-if (!closed || closed.meet || closed.urgent || closed.badge) fail('closed Meet Spot returns to normal', JSON.stringify(closed));
+const closed = await cardInfo('Customer U');
+if (!closed || closed.meet || closed.urgent || closed.badge || closed.banner || closed.stripeWidth >= 6) fail('closed Meet Spot returns to normal', JSON.stringify(closed));
 else ok('a completed Meet Spot post returns to normal styling');
 
 if (errors.length) fail('page errors', errors.join(' | '));
