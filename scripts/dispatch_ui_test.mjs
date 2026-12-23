@@ -365,7 +365,7 @@ const night = await page.evaluate(() => {
     stored: localStorage.getItem('depot.night'),
   };
 });
-if (!night.on || night.bg !== 'rgb(18, 20, 23)' || night.color !== 'rgb(236, 239, 244)') fail('tapping Dark switches to the dark screen', JSON.stringify(night));
+if (!night.on || night.bg !== 'rgb(22, 30, 43)' || night.color !== 'rgb(236, 239, 244)') fail('tapping Dark switches to the dark screen', JSON.stringify(night));
 else ok('tapping Dark switches to Charcoal Steel');
 if (night.label !== 'Light' || /[☀🌙]/.test(night.label) || night.aria !== 'Switch to light mode' || night.stored !== '1') fail('dark mode theme button', JSON.stringify(night));
 else ok('dark mode shows a plain Light button and keeps depot.night');
@@ -380,7 +380,7 @@ const themeAfter = await page.evaluate(() => {
     color: body.color,
   };
 });
-if (themeAfter.label !== 'Dark' || themeAfter.stored !== '0' || themeAfter.night || themeAfter.bg === 'rgb(18, 20, 23)') fail('tapping Light switches to the light screen', JSON.stringify(themeAfter));
+if (themeAfter.label !== 'Dark' || themeAfter.stored !== '0' || themeAfter.night || themeAfter.bg === 'rgb(22, 30, 43)') fail('tapping Light switches to the light screen', JSON.stringify(themeAfter));
 else ok('tapping Light switches to the light screen and keeps depot.night');
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-clock');

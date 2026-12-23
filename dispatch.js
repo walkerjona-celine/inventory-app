@@ -18,7 +18,7 @@ function applyNight(on) {
   document.body.classList.toggle('night', !!on);
   try { localStorage.setItem('depot.night', on ? '1' : '0'); } catch (e) { /* keep the toggle for this page */ }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', on ? '#121417' : '#1f3a5f');
+  if (meta) meta.setAttribute('content', on ? '#161e2b' : '#1f242c');
 }
 window.applyNight = applyNight;
 window.depotNightOn = function () { return document.body.classList.contains('night'); };
@@ -1194,7 +1194,7 @@ const DspUI = {
       const who = [post.by || '', when].filter(Boolean).join(' · ');
       const editTime = dspEsc(L.localStampValue(post.created_at, state.timeZone));
       const meetHit = (!editing && window.DspContacts) ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;
-      const meetLook = meetHit ? L.meetSpotLook(post, partsNow(), true) : null;
+      const meetLook = editing ? null : L.meetSpotLook(post, partsNow(), !!meetHit);
       const editMeetTime = dspEsc(state.editMeetTimeCleared && editing ? '' : L.meetTimeInputValue(post, partsNow()));
       const body = editing
         ? `<div class="dsp-edit-top">
@@ -1224,15 +1224,15 @@ const DspUI = {
              <button type="button" class="go-save" data-act="save">Save</button>
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
            </div>`
-        : `${meetLook ? `<div class="dsp-meet-banner${meetLook.urgent ? ' urgent' : ''}"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : ''}
+        : `${meetLook ? `<div class="dsp-meet-banner tone-${dspEsc(meetLook.tone || 'blue')}${meetLook.urgent ? ' urgent' : ''}"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : ''}
            <pre class="dsp-text">${postTextHtml(post)}</pre>
            ${photosHtml(post, false)}
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
            <p class="dsp-meta">${dspEsc(who)}${statusPills(post, band)}</p>
            ${actionsHtml(post, band)}`;
       const dialog = editing ? ' id="dsp-edit-dialog" role="dialog" aria-modal="true" aria-label="Edit post"' : '';
-      const meetClass = meetLook ? (' meet-spot' + (meetLook.urgent ? ' meet-urgent' : '')) : '';
-      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}${editing ? ' dsp-editing' : ''}${meetClass}"${dialog} data-id="${dspEsc(post.id)}" data-band="${band}"${meetLook ? ' data-meet="1"' : ''}${meetLook && meetLook.urgent ? ' data-meet-urgent="1"' : ''}>
+      const meetClass = meetLook ? (' ' + (meetLook.meet ? 'meet-spot' : 'meet-time') + ' tone-' + (meetLook.tone || 'blue') + (meetLook.urgent ? ' meet-urgent' : '')) : '';
+      return `<article class="dsp-card ${band}${post.first_time ? ' first' : ''}${alert ? ' dsp-alert' : ''}${L.isNote(post) ? ' note' : ''}${editing ? ' dsp-editing' : ''}${meetClass}"${dialog} data-id="${dspEsc(post.id)}" data-band="${band}"${meetLook && meetLook.meet ? ' data-meet="1"' : ''}${meetLook && meetLook.timed && !meetLook.meet ? ' data-meet-time="1"' : ''}${meetLook ? ' data-tone="' + dspEsc(meetLook.tone || 'blue') + '"' : ''}${meetLook && meetLook.urgent ? ' data-meet-urgent="1"' : ''}>
         ${body}
       </article>`;
     }
