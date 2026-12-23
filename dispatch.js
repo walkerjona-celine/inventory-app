@@ -531,6 +531,9 @@ const DspUI = {
       editScanNote: '',
       editPrefill: null,
       scanRetry: null,
+      scanDraft: null,
+      scanComposeHold: '',
+      scanPickerReturn: false,
       editPhotos: [],
       editMedia: [],
       editRemoved: [],
@@ -580,6 +583,7 @@ const DspUI = {
           <p id="dsp-scan-error" class="dsp-scan-error" hidden></p>
           <button type="button" class="chip" id="dsp-scan-retry" hidden>Retry</button>
           <span id="dsp-scan-match" class="dsp-match-chip" hidden></span>
+          <button type="button" class="chip" id="dsp-scan-add-contact" hidden>Add Contact</button>
           <p id="dsp-scan-note" class="dsp-scan-note" hidden></p>
           <button type="button" class="chip" id="dsp-scan-again" hidden></button>
         </div>
@@ -1349,6 +1353,7 @@ const DspUI = {
       const err = root.querySelector('#dsp-scan-error');
       const retry = root.querySelector('#dsp-scan-retry');
       const match = root.querySelector('#dsp-scan-match');
+      const addContact = root.querySelector('#dsp-scan-add-contact');
       const note = root.querySelector('#dsp-scan-note');
       const again = root.querySelector('#dsp-scan-again');
       const scanBtn = root.querySelector('#dsp-scan-photo');
@@ -1363,6 +1368,10 @@ const DspUI = {
         match.hidden = !state.scanMatch;
         match.textContent = state.scanMatch || '';
       }
+      if (addContact) {
+        const showAdd = !!(window.DspScan && state.scanDraft && DspScan.contactNeedsSave(state.scanDraft, state.customers) && state.scanSource === 'compose');
+        addContact.hidden = !showAdd;
+      }
       if (note) {
         note.hidden = !state.scanNote;
         note.textContent = state.scanNote || '';
@@ -1374,7 +1383,7 @@ const DspUI = {
       }
       const wrap = root.querySelector('#dsp-compose-scan');
       const photos = (state.composePhotos || []).length;
-      const busy = !!(state.scanning || state.scanError || state.scanMatch || state.scanNote || (again && !again.hidden));
+      const busy = !!(state.scanning || state.scanError || state.scanMatch || state.scanNote || (again && !again.hidden) || (addContact && !addContact.hidden));
       if (wrap) wrap.hidden = !photos && !busy;
       if (scanBtn) scanBtn.hidden = !photos && !state.scanning;
     }
@@ -2203,6 +2212,8 @@ const DspUI = {
       renderFeed({ force: true });
     }
     function closeSheet() {
+      const fromScan = !!(state.sheet && state.sheet.fromScan);
+      const scanReturn = (state.sheet && state.sheet.scanReturn) || '';
       closeClosePick({ keepPaused: true });
       const old = document.getElementById('dsp-sheet');
       if (old) old.remove();
@@ -2210,6 +2221,11 @@ const DspUI = {
       state.parkOpen = false;
       state.datePickerOpen = false;
       syncModalChrome();
+      if (fromScan && text && state.scanComposeHold && !String(text.value || '').trim()) {
+        text.value = state.scanComposeHold;
+        growComposer();
+        saveDraft();
+      }
       if (!state.editingId) {
         const active = document.activeElement;
         const typing = active && (active.id === 'dsp-text' || (active.closest && active.closest('#dsp-feed textarea, #dsp-feed input, #dsp-compose textarea, #dsp-compose input')));
@@ -2218,6 +2234,13 @@ const DspUI = {
           state.frozenIds = null;
           if (state.held) { state.posts = state.held; state.held = null; }
           if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
+        }
+      }
+      if (fromScan) {
+        paintComposeScan();
+        if (scanReturn === 'picker' && state.scanPickerReturn && state.scanPicker) {
+          state.scanPickerReturn = false;
+          openScanPicker();
         }
       }
     }
@@ -2300,10 +2323,15 @@ const DspUI = {
         };
       });
     }
-    function openCustomerSheet(draft) {
+    function openCustomerSheet(draft, opts) {
       closeSheet();
       pause();
-      state.sheet = { kind: 'customer', draft: DspContacts.coerceCustomer(draft) };
+      state.sheet = {
+        kind: 'customer',
+        draft: DspContacts.coerceCustomer(draft),
+        fromScan: !!(opts && opts.fromScan),
+        scanReturn: (opts && opts.scanReturn) || '',
+      };
       mountSheet(DspDir.customerSheetHtml(state.sheet.draft, state.meets));
       bindSheet();
     }
@@ -2395,8 +2423,15 @@ const DspUI = {
           if (state.sheet && state.sheet.kind === 'customer') {
             const rec = readCustomerSheet();
             if (!String(rec.name || rec.first_name || rec.company || '').trim()) { dspToast('Type a name.'); return; }
+            const fromScan = !!state.sheet.fromScan;
             await persistCustomer(rec);
             dspToast('Customer saved');
+            if (fromScan) {
+              const savedName = rec.name || rec.first_name || '';
+              state.scanMatch = window.DspScan ? DspScan.savedContactLabel(savedName) : ('Saved contact: ' + savedName);
+            }
+            closeSheet();
+            if (fromScan) return;
           } else if (state.sheet && state.sheet.kind === 'meet') {
             const rec = readMeetSheet();
             if (!String(rec.name || '').trim()) { dspToast('Type a meet spot name.'); return; }
@@ -2413,9 +2448,11 @@ const DspUI = {
             if (state.tab === 'feed') renderFeed({ force: true });
             return;
           }
-          closeSheet();
-          paintTabs();
-          if (state.tab === 'feed') renderFeed({ force: true });
+          if (!(state.sheet && state.sheet.kind === 'customer' && state.sheet.fromScan)) {
+            closeSheet();
+            paintTabs();
+            if (state.tab === 'feed') renderFeed({ force: true });
+          }
         } catch (e) { dspToast('Could not save that.'); }
       };
       const kind = document.getElementById('sheet-pin-kind');
@@ -3579,6 +3616,9 @@ const DspUI = {
       state.scanMatch = '';
       state.scanNote = '';
       state.scanPick = false;
+      state.scanDraft = null;
+      state.scanComposeHold = '';
+      state.scanPickerReturn = false;
       if (state.scanSource === 'compose') {
         state.scanPicker = null;
         state.scanSource = '';
@@ -3723,6 +3763,7 @@ const DspUI = {
         }
         state.scanMatch = match;
         state.scanNote = clean.note || '';
+        state.scanDraft = clean;
         state.scanSource = 'compose';
         if (state.scanPhotoRec && window.DspMedia) {
           const already = (state.composePhotos || []).some(p => p.id === state.scanPhotoRec.id);
@@ -3760,12 +3801,16 @@ const DspUI = {
         const newBtn = state.scanSource === 'post'
           ? `<button type="button" class="chip" data-scan-new="${row.index}">New post</button>`
           : '';
+        const addBtn = Scan.contactNeedsSave(draft, state.customers)
+          ? `<button type="button" class="chip" data-scan-contact="${row.index}">Add Contact</button>`
+          : '';
         return `<article class="dsp-scan-draft">
           <button type="button" class="dsp-scan-draft-pick" data-scan-draft="${row.index}">
             <strong>${dspEsc(draft.label)}</strong>
             <span class="dsp-scan-draft-preview">${dspEsc(preview)}</span>
             ${match ? `<span class="dsp-match-chip">${dspEsc(match)}</span>` : ''}
           </button>
+          ${addBtn}
           ${newBtn}
         </article>`;
       }).join('');
@@ -3806,6 +3851,24 @@ const DspUI = {
           await applyScanDraft(row, { asNewPost: true });
         };
       });
+      wrap.querySelectorAll('[data-scan-contact]').forEach(btn => {
+        btn.onclick = () => {
+          const index = Number(btn.dataset.scanContact);
+          const row = (state.scanPicker.drafts || [])[index];
+          openScanAddContact(row, 'picker');
+        };
+      });
+    }
+    function openScanAddContact(draft, from) {
+      const Scan = window.DspScan;
+      const clean = Scan ? Scan.coerceDraft(draft) : draft;
+      if (!clean || !clean.contact) return;
+      const existing = Scan.findSavedCustomer(clean.contact, state.customers);
+      const prefill = Scan.customerDraftFromContact(clean.contact, existing);
+      state.scanDraft = clean;
+      state.scanComposeHold = text ? String(text.value || '') : '';
+      state.scanPickerReturn = from === 'picker';
+      openCustomerSheet(prefill, { fromScan: true, scanReturn: from || 'compose' });
     }
     async function retryPhotoScan() {
       const retry = state.scanRetry;
@@ -4368,6 +4431,8 @@ const DspUI = {
     if (scanRetry) scanRetry.onclick = () => { retryPhotoScan(); };
     const scanAgain = root.querySelector('#dsp-scan-again');
     if (scanAgain) scanAgain.onclick = () => { openScanPicker(); };
+    const scanAddContact = root.querySelector('#dsp-scan-add-contact');
+    if (scanAddContact) scanAddContact.onclick = () => { openScanAddContact(state.scanDraft, 'compose'); };
     root.querySelector('#dsp-compose-photos').addEventListener('click', e => {
       const del = e.target.closest('[data-compose-photo-del]');
       if (del) {

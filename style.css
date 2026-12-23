@@ -373,11 +373,12 @@ body.night .dsp-edit-wrap, body.night .dsp-edit-backdrop { background: rgba(18,2
 .dsp-scan-error { color: #b42318; }
 .dsp-scan-note { color: #3d4b61; }
 .dsp-match-chip { display: inline-flex; align-items: center; min-height: 28px; padding: 4px 10px; border-radius: 14px; background: #dbeafe; color: #1e3a5f; font-size: 13px; font-weight: 800; }
+.dsp-match-chip[hidden], .dsp-scan-note[hidden], .dsp-scan-status[hidden], .dsp-scan-error[hidden], #dsp-scan-add-contact[hidden], #dsp-scan-again[hidden], #dsp-scan-retry[hidden] { display: none !important; }
 .dsp-scan-draft-list { display: flex; flex-direction: column; gap: 10px; }
 .dsp-scan-draft { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #d5dee8; border-radius: 12px; background: #f8fbff; }
 .dsp-scan-draft-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-height: 52px; padding: 8px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
 .dsp-scan-draft-preview { color: #3d4b61; font-size: 14px; }
-.dsp-compose-scan .chip, .dsp-scan-again { min-height: 40px; }
+.dsp-compose-scan .chip, .dsp-scan-again, .dsp-scan-draft .chip { min-height: 40px; }
 .dsp-url-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .dsp-lightbox { position: fixed; inset: 0; z-index: 10040; display: flex; align-items: center; justify-content: center; background: rgba(8,10,14,.92); padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
 .dsp-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }

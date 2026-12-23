@@ -105,6 +105,61 @@ if (/412 Maple Ave/.test(drafted.text) && /Matched by address: Alex Park/.test(d
 await page.evaluate(() => {
   window.__store.nextScan = {
     status: 'done',
+    drafts: [{
+      label: 'Riley Chen',
+      text: 'Riley Chen\n55 Cedar Lane\n306-555-0142\n2 red\n$80',
+      contact: { name: 'Riley Chen', phone: '306-555-0142', address: '55 Cedar Lane' },
+    }],
+  };
+});
+await page.click('#dsp-scan-photo');
+await page.waitForFunction(() => /Riley Chen/.test((document.getElementById('dsp-text') || {}).value || ''), { timeout: 5000 }).catch(() => {});
+const addVisible = await page.evaluate(() => {
+  const btn = document.getElementById('dsp-scan-add-contact');
+  return {
+    hidden: !btn || btn.hidden,
+    text: (document.getElementById('dsp-text') || {}).value || '',
+    label: btn ? btn.textContent.trim() : '',
+  };
+});
+if (!addVisible.hidden && addVisible.label === 'Add Contact' && /Riley Chen/.test(addVisible.text)) ok('unmatched scanned contact shows Add Contact in the composer');
+else fail('unmatched scanned contact shows Add Contact in the composer', JSON.stringify(addVisible));
+
+await page.click('#dsp-scan-add-contact');
+await page.waitForSelector('#sheet-save');
+const prefilled = await page.evaluate(() => ({
+  first: (document.getElementById('sheet-first') || {}).value || '',
+  last: (document.getElementById('sheet-last') || {}).value || '',
+  phone: (document.querySelector('#sheet-phones .sheet-phone-num') || {}).value || '',
+  address: (document.querySelector('#sheet-addresses .sheet-addr-text') || {}).value || '',
+  title: ((document.querySelector('#dsp-sheet h2') || {}).textContent || ''),
+}));
+if (prefilled.title === 'Add contact' && prefilled.first === 'Riley' && prefilled.last === 'Chen' && /306-555-0142/.test(prefilled.phone) && /55 Cedar Lane/.test(prefilled.address)) {
+  ok('Add Contact opens the customer form pre-filled from the scan');
+} else fail('Add Contact opens the customer form pre-filled from the scan', JSON.stringify(prefilled));
+
+await page.click('#sheet-save');
+await delay(180);
+const savedContact = await page.evaluate(() => {
+  const customers = (window.__store.settings || []).filter(r => String(r.key).indexOf('dsp:cust:') === 0).map(r => {
+    try { return JSON.parse(r.value); } catch (e) { return null; }
+  }).filter(Boolean);
+  const riley = customers.find(c => /Riley/.test(c.name || '') || /Riley/.test(c.first_name || ''));
+  return {
+    text: (document.getElementById('dsp-text') || {}).value || '',
+    chip: (document.getElementById('dsp-scan-match') || {}).textContent || '',
+    addHidden: !!(document.getElementById('dsp-scan-add-contact') || {}).hidden,
+    saved: !!(riley && /306-555-0142/.test(JSON.stringify(riley)) && /55 Cedar Lane/.test(JSON.stringify(riley))),
+    sheet: !!document.getElementById('dsp-sheet'),
+  };
+});
+if (savedContact.saved && /Riley Chen/.test(savedContact.text) && savedContact.chip === 'Saved contact: Riley Chen' && savedContact.addHidden && !savedContact.sheet) {
+  ok('saving a scanned contact keeps the composer draft and updates the chip');
+} else fail('saving a scanned contact keeps the composer draft and updates the chip', JSON.stringify(savedContact));
+
+await page.evaluate(() => {
+  window.__store.nextScan = {
+    status: 'done',
     drafts: [
       { label: 'Alex Park', text: 'Alex Park\n412 Maple Ave\n2 red\n$80', matched_customer_name: 'Alex Park', matched_by: 'address' },
       { label: 'Samira Cole', text: 'Samira Cole\n88 Pine St\n2 red\n$80', matched_customer_name: 'Samira Cole', matched_by: 'phone' },
@@ -120,11 +175,14 @@ const picker = await page.evaluate(() => {
     open: !!sheet,
     title: sheet ? ((sheet.querySelector('h2') || {}).textContent || '') : '',
     labels: sheet ? [...sheet.querySelectorAll('.dsp-scan-draft-pick strong')].map(el => el.textContent.trim()) : [],
+    add: sheet ? [...sheet.querySelectorAll('[data-scan-contact]')].map(btn => btn.textContent.trim()) : [],
   };
 });
 if (picker.open && picker.title === 'Orders found in photo' && picker.labels.join('|') === 'Alex Park|Samira Cole|Jordan Hale') {
   ok('multi-order scan opens the Orders found in photo picker');
 } else fail('multi-order scan opens the Orders found in photo picker', JSON.stringify(picker));
+if (picker.add.length === 3 && picker.add.every(label => label === 'Add Contact')) ok('unmatched picker cards show Add Contact');
+else fail('unmatched picker cards show Add Contact', JSON.stringify(picker.add));
 
 await page.click('[data-scan-draft="1"]');
 await delay(120);

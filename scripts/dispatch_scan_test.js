@@ -51,6 +51,48 @@ const phone = Scan.coerceDraft({
 eq('phone match chip', Scan.matchChipLabel(phone), 'Matched by phone: Samira Cole');
 ok('blank draft is dropped', Scan.coerceDraft({ label: 'Empty' }) == null);
 
+const withContact = Scan.coerceDraft({
+  text: 'Riley Chen\n55 Cedar Lane\n2 red\n$80',
+  contact: { name: 'Riley Chen', phone: '306-555-0142', address: '55 Cedar Lane' },
+});
+eq('draft keeps scanned contact name', withContact.contact.name, 'Riley Chen');
+eq('draft keeps scanned contact phone', withContact.contact.phone, '306-555-0142');
+eq('draft keeps scanned contact address', withContact.contact.address, '55 Cedar Lane');
+
+const parsedContact = Scan.coerceDraft({
+  text: 'Riley Chen\n55 Cedar Lane\n306-555-0142\n2 red\n$80',
+});
+eq('fallback parses name from draft text', parsedContact.contact.name, 'Riley Chen');
+eq('fallback parses address from draft text', parsedContact.contact.address, '55 Cedar Lane');
+eq('fallback parses phone from draft text', parsedContact.contact.phone, '306-555-0142');
+
+const contactOnly = Scan.normalizeDrafts({
+  status: 'done',
+  contact: { name: 'Riley Chen', phone: '306-555-0142', address: '55 Cedar Lane' },
+});
+eq('contact-only scan still makes one draft', contactOnly.length, 1);
+eq('contact-only draft text includes the name', contactOnly[0].text.split('\n')[0], 'Riley Chen');
+ok('unmatched scanned contact needs Add Contact', Scan.contactNeedsSave(contactOnly[0], []));
+
+const savedRiley = C.coerceCustomer({
+  id: 'c-riley',
+  name: 'Riley Chen',
+  phones: ['306-555-0142'],
+  addresses: ['55 Cedar Lane'],
+});
+ok('fully saved contact hides Add Contact', !Scan.contactNeedsSave(contactOnly[0], [savedRiley]));
+const missingPhone = C.coerceCustomer({
+  id: 'c-riley',
+  name: 'Riley Chen',
+  phones: [],
+  addresses: ['55 Cedar Lane'],
+});
+ok('matched customer missing the scanned phone still needs Add Contact', Scan.contactNeedsSave(contactOnly[0], [missingPhone]));
+const prefill = Scan.customerDraftFromContact(contactOnly[0].contact, null);
+eq('prefill uses the scanned name', prefill.name, 'Riley Chen');
+eq('prefill uses the scanned phone', prefill.phones[0].number, '306-555-0142');
+eq('saved contact chip', Scan.savedContactLabel('Riley Chen'), 'Saved contact: Riley Chen');
+
 const many = Scan.normalizeDrafts({
   drafts: [
     { label: 'Alex Park', text: 'Alex Park\n412 Maple Ave\n2 red\n$80', matched_customer_name: 'Alex Park', matched_by: 'address' },
