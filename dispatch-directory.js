@@ -566,6 +566,60 @@
     </div>`;
   }
 
+  function callTextSheetHtml(phone, templates, opts) {
+    const o = opts || {};
+    const digits = C && C.digits ? C.digits(phone) : String(phone || '').replace(/\D+/g, '');
+    const shown = (M && M.formatPhoneDisplay ? M.formatPhoneDisplay(digits || phone) : '') || String(phone || '');
+    const tel = M && M.telHref ? M.telHref(digits) : (digits ? 'tel:' + digits : '');
+    const blank = M && M.smsHref ? M.smsHref(digits) : (digits ? 'sms:' + digits : '');
+    const list = M && M.coerceSmsTemplates ? M.coerceSmsTemplates(templates, { allowEmpty: true }) : (templates || []);
+    const ua = o.ua;
+    const presets = list.map((text, i) => {
+      const href = M && M.smsHref ? M.smsHref(digits, text, ua) : '';
+      return `<a class="chip dsp-sms-preset" data-sms-preset="${i}" href="${esc(href)}">${esc(text)}</a>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet dsp-call-sheet" role="dialog" aria-modal="true" aria-label="Call or Text">
+        ${sheetTop('Call / Text')}
+        <p class="dsp-call-phone" id="dsp-call-phone">${esc(shown)}</p>
+        ${tel ? `<a class="big dsp-call-btn" id="dsp-call-go" href="${esc(tel)}">Call</a>` : ''}
+        ${blank ? `<a class="big alt dsp-blank-text" id="dsp-blank-text" href="${esc(blank)}">Custom text</a>` : ''}
+        <div class="dsp-sms-presets" id="dsp-sms-presets">${presets}</div>
+        <button type="button" class="big alt" id="dsp-sms-edit">Edit templates</button>
+      </div>
+    </div>`;
+  }
+  function smsTemplatesEditorHtml(templates, opts) {
+    const o = opts || {};
+    const list = M && M.coerceSmsTemplates ? M.coerceSmsTemplates(templates, { allowEmpty: true }) : (templates || []);
+    const editIndex = o.editIndex == null ? -1 : Number(o.editIndex);
+    const rows = list.map((text, i) => {
+      if (i === editIndex) {
+        return `<div class="dsp-sms-edit-row" data-sms-row="${i}">
+          <input type="text" class="dsp-sms-edit-input" id="dsp-sms-edit-input" value="${esc(text)}" maxlength="160" autocomplete="off">
+          <button type="button" class="chip" data-sms-save="${i}">Save</button>
+          <button type="button" class="chip" data-sms-cancel="${i}">Cancel</button>
+        </div>`;
+      }
+      return `<div class="dsp-sms-edit-row" data-sms-row="${i}">
+        <p class="dsp-sms-edit-text">${esc(text)}</p>
+        <button type="button" class="chip" data-sms-edit="${i}">Edit</button>
+        <button type="button" class="chip danger" data-sms-del="${i}">Delete</button>
+      </div>`;
+    }).join('');
+    return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
+      <div class="dsp-sheet dsp-call-sheet dsp-sms-editor" role="dialog" aria-modal="true" aria-label="Edit templates">
+        ${sheetTop('Edit templates')}
+        <div class="dsp-sms-edit-list" id="dsp-sms-edit-list">${rows || '<p class="muted">No quick-text presets yet.</p>'}</div>
+        <label for="dsp-sms-new">Add a preset</label>
+        <input type="text" id="dsp-sms-new" maxlength="160" placeholder="Quick text" autocomplete="off" value="${esc(o.draft || '')}">
+        <button type="button" class="big" id="dsp-sms-add">Add preset</button>
+        <button type="button" class="big alt" id="dsp-sms-reset">Reset to defaults</button>
+        <button type="button" class="big alt" id="dsp-sms-done">Done</button>
+      </div>
+    </div>`;
+  }
+
   function postActionsSheetHtml(post, opts) {
     const o = opts || {};
     const band = o.band || 'active';
@@ -1015,7 +1069,7 @@
 
   root.DspDir = {
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
-    customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, nudgesHtml, savePinHtml, stopToolsHtml,
+    customerSheetHtml, meetSheetHtml, parkSheetHtml, cashSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, callTextSheetHtml, smsTemplatesEditorHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, meetPlaceResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
     postTextHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
   };

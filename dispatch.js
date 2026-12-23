@@ -1,6 +1,6 @@
 /* Dispatch feed, customer cards, meet spots, and section access.
-   Posts, customers, meet spots, and roles live in app_settings
-   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, access:role:<email>), the same
+   Posts, customers, meet spots, SMS templates, and roles live in app_settings
+   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, dsp:sms_templates, access:role:<email>), the same
    store Accounts already uses, so this works on the current Supabase project with no new table.
    Compressed Dispatch photos live under media:dsp:<id>, which dsp:% queries skip.
    Customer addresses are delivery addresses. Meet pins are saved spots.
@@ -258,6 +258,7 @@ async function dspLoad() {
   (rows || []).forEach(r => {
     if (!DspContacts.isPostKey(r.key)) return;
     let v; try { v = JSON.parse(r.value); } catch (e) { return; }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     const post = dspCoerce(v);
     if (!post.id) post.id = String(r.key).slice(4);
     posts.push(post);
@@ -359,6 +360,40 @@ async function dspDeleteMedia(id) {
   if (window.DspMedia) await DspMedia.idbDel(id);
   await q(sb.from('app_settings').delete().eq('key', (window.DspMedia ? DspMedia.mediaKey(id) : ('media:dsp:' + id))));
 }
+function dspSmsTemplatesFallback() {
+  const cached = window.DspSync && DspSync.readSmsTemplatesCache ? DspSync.readSmsTemplatesCache() : null;
+  if (cached) return cached;
+  return window.DspMap && DspMap.defaultSmsTemplates ? DspMap.defaultSmsTemplates() : [];
+}
+async function dspLoadSmsTemplates() {
+  try {
+    if (!dspOnline()) return dspSmsTemplatesFallback();
+    const key = window.DspMap && DspMap.smsTemplatesKey ? DspMap.smsTemplatesKey() : 'dsp:sms_templates';
+    const rows = await q(sb.from('app_settings').select('key,value').eq('key', key));
+    const row = (rows || [])[0];
+    if (!row || row.value == null || row.value === '') return dspSmsTemplatesFallback();
+    let parsed;
+    try { parsed = JSON.parse(row.value); } catch (e) { return dspSmsTemplatesFallback(); }
+    const list = window.DspMap && DspMap.coerceSmsTemplates
+      ? DspMap.coerceSmsTemplates(parsed, { allowEmpty: true })
+      : (Array.isArray(parsed) ? parsed : dspSmsTemplatesFallback());
+    if (window.DspSync && DspSync.writeSmsTemplatesCache) DspSync.writeSmsTemplatesCache(list);
+    return list;
+  } catch (e) {
+    return dspSmsTemplatesFallback();
+  }
+}
+async function dspSaveSmsTemplates(list) {
+  const clean = window.DspMap && DspMap.coerceSmsTemplates
+    ? DspMap.coerceSmsTemplates(list, { allowEmpty: true })
+    : (Array.isArray(list) ? list : dspSmsTemplatesFallback());
+  if (window.DspSync && DspSync.writeSmsTemplatesCache) DspSync.writeSmsTemplatesCache(clean);
+  if (!dspOnline()) return clean;
+  const key = window.DspMap && DspMap.smsTemplatesKey ? DspMap.smsTemplatesKey() : 'dsp:sms_templates';
+  await q(sb.from('app_settings').upsert({ key: key, value: JSON.stringify(clean), updated_at: new Date().toISOString() }));
+  return clean;
+}
+
 async function dspDelete(id, extra) {
   const photos = window.DspMedia ? DspMedia.photoIds((extra && extra.photos) || (extra && extra.payload && extra.payload.photos) || []) : [];
   await q(sb.from('app_settings').delete().eq('key', 'dsp:' + id));
@@ -411,6 +446,9 @@ const DspUI = {
       stopZone: null,
       customers: (model.customers || []).map(DspContacts.coerceCustomer),
       meets: (model.meets || []).map(DspContacts.coerceMeet),
+      smsTemplates: window.DspMap && DspMap.coerceSmsTemplates
+        ? DspMap.coerceSmsTemplates(model.smsTemplates, { allowEmpty: true })
+        : (Array.isArray(model.smsTemplates) ? model.smsTemplates.slice() : (window.DspMap && DspMap.defaultSmsTemplates ? DspMap.defaultSmsTemplates() : [])),
       tab: 'feed',
       custQuery: '',
       meetQuery: '',
@@ -2870,6 +2908,136 @@ const DspUI = {
         };
       });
     }
+    function revealSheetField(el) {
+      if (!el) return;
+      const sheet = el.closest('.dsp-sheet');
+      if (!sheet) return;
+      const sheetBox = sheet.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      if (box.bottom > sheetBox.bottom - 8) sheet.scrollTop += (box.bottom - sheetBox.bottom + 16);
+      if (box.top < sheetBox.top + 8) sheet.scrollTop -= (sheetBox.top - box.top + 16);
+    }
+    function bindCallTextKeyboard(wrap) {
+      if (!wrap) return;
+      wrap.querySelectorAll('input').forEach(input => {
+        input.addEventListener('focus', () => {
+          placeSheetWindow();
+          setTimeout(() => revealSheetField(input), 60);
+        });
+      });
+    }
+    async function persistSmsTemplates(next) {
+      const clean = DspMap.coerceSmsTemplates(next, { allowEmpty: true });
+      state.smsTemplates = clean;
+      if (window.DspSync && DspSync.writeSmsTemplatesCache) DspSync.writeSmsTemplatesCache(clean);
+      if (!state.storageOk) return clean;
+      try {
+        if (api.saveSmsTemplates) await api.saveSmsTemplates(clean);
+        else await dspSaveSmsTemplates(clean);
+      } catch (e) {
+        dspToast('Saved on this phone. Templates will sync when Dispatch is online.');
+      }
+      return clean;
+    }
+    function paintCallTextSheet() {
+      if (!state.sheet || (state.sheet.kind !== 'call-text' && state.sheet.kind !== 'sms-templates')) return;
+      const old = document.getElementById('dsp-sheet');
+      if (old) old.remove();
+      const html = state.sheet.kind === 'sms-templates'
+        ? DspDir.smsTemplatesEditorHtml(state.smsTemplates, state.sheet)
+        : DspDir.callTextSheetHtml(state.sheet.phone, state.smsTemplates, { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' });
+      mountSheet(html);
+      bindCallTextSheet();
+    }
+    function bindCallTextSheet() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap) return;
+      bindSheetCard(wrap);
+      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
+      const closeBtn = document.getElementById('sheet-close');
+      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      bindCallTextKeyboard(wrap);
+      const editBtn = document.getElementById('dsp-sms-edit');
+      if (editBtn) editBtn.onclick = () => {
+        state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: null, draft: '' });
+        paintCallTextSheet();
+      };
+      const doneBtn = document.getElementById('dsp-sms-done');
+      if (doneBtn) doneBtn.onclick = () => {
+        state.sheet = Object.assign({}, state.sheet, { kind: 'call-text', editIndex: null, draft: '' });
+        paintCallTextSheet();
+      };
+      const addBtn = document.getElementById('dsp-sms-add');
+      if (addBtn) addBtn.onclick = async () => {
+        const input = document.getElementById('dsp-sms-new');
+        const text = String((input && input.value) || '').replace(/\s+/g, ' ').trim();
+        if (!text) { dspToast('Type a quick-text preset first.'); return; }
+        const next = (state.smsTemplates || []).concat([text]);
+        await persistSmsTemplates(next);
+        state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: null, draft: '' });
+        paintCallTextSheet();
+      };
+      const resetBtn = document.getElementById('dsp-sms-reset');
+      if (resetBtn) resetBtn.onclick = async () => {
+        await persistSmsTemplates(DspMap.defaultSmsTemplates());
+        state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: null, draft: '' });
+        paintCallTextSheet();
+      };
+      wrap.querySelectorAll('[data-sms-edit]').forEach(btn => {
+        btn.onclick = () => {
+          state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: Number(btn.dataset.smsEdit) });
+          paintCallTextSheet();
+          const input = document.getElementById('dsp-sms-edit-input');
+          if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+        };
+      });
+      wrap.querySelectorAll('[data-sms-cancel]').forEach(btn => {
+        btn.onclick = () => {
+          state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: null });
+          paintCallTextSheet();
+        };
+      });
+      wrap.querySelectorAll('[data-sms-save]').forEach(btn => {
+        btn.onclick = async () => {
+          const i = Number(btn.dataset.smsSave);
+          const input = document.getElementById('dsp-sms-edit-input');
+          const text = String((input && input.value) || '').replace(/\s+/g, ' ').trim();
+          if (!text) { dspToast('Preset text cannot be empty.'); return; }
+          const next = (state.smsTemplates || []).slice();
+          next[i] = text;
+          await persistSmsTemplates(next);
+          state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: null });
+          paintCallTextSheet();
+        };
+      });
+      wrap.querySelectorAll('[data-sms-del]').forEach(btn => {
+        btn.onclick = async () => {
+          const i = Number(btn.dataset.smsDel);
+          const next = (state.smsTemplates || []).filter((_, idx) => idx !== i);
+          await persistSmsTemplates(next);
+          state.sheet = Object.assign({}, state.sheet, { kind: 'sms-templates', editIndex: null });
+          paintCallTextSheet();
+        };
+      });
+    }
+    async function openCallTextSheet(link) {
+      const href = (link && (link.getAttribute('href') || '')) || '';
+      const raw = href.indexOf('tel:') === 0 ? href.slice(4) : ((link && link.textContent) || '');
+      const digits = DspContacts.digits(raw);
+      if (!digits || digits.length !== 10) return;
+      closeSheet();
+      pause();
+      try { state.smsTemplates = await dspLoadSmsTemplates(); } catch (e) { state.smsTemplates = dspSmsTemplatesFallback(); }
+      state.sheet = {
+        kind: 'call-text',
+        phone: digits,
+        display: DspMap.formatPhoneDisplay(digits),
+        editIndex: null,
+        draft: '',
+      };
+      mountSheet(DspDir.callTextSheetHtml(digits, state.smsTemplates, { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' }));
+      bindCallTextSheet();
+    }
     function openContactSheet(custId) {
       const card = state.customers.find(c => c.id === custId);
       if (!card) return;
@@ -3347,7 +3515,14 @@ const DspUI = {
       catch (e) { dspToast('Select the text and copy it.'); }
     }
     feed.addEventListener('click', e => {
-      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link, a.dsp-tel');
+      const telLink = e.target.closest('a.dsp-tel');
+      if (telLink && feed.contains(telLink)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openCallTextSheet(telLink);
+        return;
+      }
+      const urlLink = e.target.closest('a.dsp-url-link, a.dsp-addr-link');
       if (urlLink && feed.contains(urlLink)) {
         e.stopPropagation();
         return;
@@ -3757,6 +3932,10 @@ const DspUI = {
       state.primed = true;
       rememberCache();
       paintSyncChip();
+      try {
+        const templates = await dspLoadSmsTemplates();
+        if (!state.destroyed) state.smsTemplates = templates;
+      } catch (e) { /* keep the templates already on this phone */ }
       if (state.paused || state.editingId || sheetLocked()) {
         state.held = mapped;
         paintWallet(mapped);
@@ -3960,6 +4139,7 @@ async function viewDispatch() {
   let posts = [];
   let customers = [];
   let meets = [];
+  let smsTemplates = dspSmsTemplatesFallback();
   let storageOk = true;
   try {
     if (!dspOnline()) throw new Error('offline');
@@ -3967,12 +4147,14 @@ async function viewDispatch() {
     customers = await dspLoadCustomers();
     meets = await dspLoadMeets();
     meets = await dspEnsureMeetSeed(meets, true);
+    smsTemplates = await dspLoadSmsTemplates();
     dspCacheWrite(posts, customers, meets);
   }
   catch (e) {
     const cached = window.DspSync ? DspSync.readCache() : { posts: [], customers: [], meets: [] };
     let hadCache = false;
     try { hadCache = localStorage.getItem('depot.dsp.posts') != null; } catch (err) { hadCache = false; }
+    smsTemplates = dspSmsTemplatesFallback();
     if (hadCache || (window.DspSync && DspSync.cacheHasData(cached))) {
       posts = cached.posts || [];
       customers = cached.customers || [];
@@ -4002,6 +4184,7 @@ async function viewDispatch() {
     posts,
     customers,
     meets,
+    smsTemplates,
     nightEnds,
     storageOk,
     night: document.body.classList.contains('night'),
@@ -4028,6 +4211,7 @@ async function viewDispatch() {
     } : null,
     saveCustomer: dspSaveCustomer,
     saveMeet: dspSaveMeet,
+    saveSmsTemplates: dspSaveSmsTemplates,
     removeCustomer: dspDeleteCustomer,
     removeMeet: dspDeleteMeet,
     now: () => new Date(),

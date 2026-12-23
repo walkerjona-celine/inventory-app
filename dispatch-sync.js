@@ -11,6 +11,7 @@
   const ALERTS_KEY = 'depot.dsp.alerts';
   const GOOGLE_CLIENT_KEY = 'depot.google.clientId';
   const DRAFT_KEY = 'depot.dsp.draft';
+  const SMS_TEMPLATES_CACHE = 'depot.dsp.smsTemplates';
   const UNCLAIMED_PIN = '#4F8AC9';
   const CLAIM_COLORS = ['#C47B4A', '#3D9B7A', '#8B6BB5', '#C45B6A', '#C4A24A', '#4A9BB5', '#6B8F71', '#B56B8A'];
   const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -95,6 +96,18 @@
   function cacheHasData(cache) {
     const c = cache || readCache();
     return (c.posts && c.posts.length) || (c.customers && c.customers.length) || (c.meets && c.meets.length);
+  }
+  function readSmsTemplatesCache() {
+    const raw = readJson(SMS_TEMPLATES_CACHE, null);
+    if (raw == null) return null;
+    const M = root.DspMap;
+    if (M && M.coerceSmsTemplates) return M.coerceSmsTemplates(raw, { allowEmpty: true });
+    return Array.isArray(raw) ? raw.map(item => String(item || '').trim()).filter(Boolean) : null;
+  }
+  function writeSmsTemplatesCache(list) {
+    const M = root.DspMap;
+    const clean = M && M.coerceSmsTemplates ? M.coerceSmsTemplates(list, { allowEmpty: true }) : (Array.isArray(list) ? list : []);
+    return writeJson(SMS_TEMPLATES_CACHE, clean);
   }
   function blankDraft() {
     return { text: '', first: false, park: '', note: false, at: '' };
@@ -313,9 +326,9 @@
   }
 
   const api = {
-    CACHE_POSTS, CACHE_CUSTOMERS, CACHE_MEETS, QUEUE_KEY, MAP_STYLE_KEY, ALERTS_KEY, GOOGLE_CLIENT_KEY, DRAFT_KEY,
+    CACHE_POSTS, CACHE_CUSTOMERS, CACHE_MEETS, QUEUE_KEY, MAP_STYLE_KEY, ALERTS_KEY, GOOGLE_CLIENT_KEY, DRAFT_KEY, SMS_TEMPLATES_CACHE,
     UNCLAIMED_PIN, CLAIM_COLORS, MAP_STYLES,
-    readCache, writeCache, cacheHasData, readDraft, writeDraft, clearDraft,
+    readCache, writeCache, cacheHasData, readSmsTemplatesCache, writeSmsTemplatesCache, readDraft, writeDraft, clearDraft,
     readQueue, writeQueue, enqueue, compactQueue, queueCount, statusLabel,
     detectAlerts, isNotePost, isOpenStop, claimLabel, claimColor, applyClaim, claimedDrivers,
     savedMapStyle, defaultMapStyle, resolveMapStyle, saveMapStyle, mapStyle,

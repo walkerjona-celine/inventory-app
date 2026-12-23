@@ -118,8 +118,18 @@ await page.evaluate(() => {
 });
 await delay(80);
 const sheetAfterPhone = await page.evaluate(() => !!document.getElementById('dsp-sheet'));
-if (!sheetAfterPhone) ok('tapping a post phone link does not open the action sheet');
-else fail('tapping a post phone link does not open the action sheet');
+const callSheetAfterPhone = await page.evaluate(() => {
+  const sheet = document.getElementById('dsp-sheet');
+  return {
+    open: !!sheet,
+    call: !!(sheet && /Call \/ Text/.test(sheet.textContent || '')),
+    actions: !!(sheet && /Post actions/.test(sheet.textContent || '')),
+  };
+});
+if (callSheetAfterPhone.open && callSheetAfterPhone.call && !callSheetAfterPhone.actions) ok('tapping a post phone link opens the Call / Text sheet');
+else fail('tapping a post phone link opens the Call / Text sheet', JSON.stringify(callSheetAfterPhone));
+await page.click('#dsp-sheet #sheet-close');
+await delay(60);
 
 await attachSamplePhoto('#dsp-photo-file');
 const composeThumbs = await page.evaluate(() => document.querySelectorAll('#dsp-compose-photos .dsp-photo-thumb').length);
