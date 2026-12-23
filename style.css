@@ -656,7 +656,7 @@ body.night .dsp-card.tone-yellow {
 }
 body.night .dsp-card.tone-red,
 body.night .dsp-card.meet-urgent {
-  background: #3f1d1d; border-color: #ef4444; border-left-color: #ef4444; color: #ECEFF4;
+  background: #3f1d1d; border: 2px solid #ef4444; border-left: 8px solid #ef4444; color: #ECEFF4;
 }
 body.night .dsp-card.meet-spot.first,
 body.night .dsp-card.meet-time.first { box-shadow: none; }

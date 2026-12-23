@@ -269,11 +269,11 @@ const darkBlue = await cardInfo('Customer N');
 if (!darkBlue || darkBlue.tone !== 'blue' || darkBlue.stripeWidth < 6 || isGreen(darkBlue.statusBg)) fail('dark blue Meet Spot', JSON.stringify(darkBlue));
 else ok('dark mode keeps the blue Meet Spot stripe, banner, and Status');
 const darkYellow = await cardInfo('Customer U');
-if (!darkYellow || darkYellow.tone !== 'yellow' || isOrange(darkYellow.bg) || isOrange(darkYellow.bannerBg) || isOrange(darkYellow.statusBg)) fail('dark yellow approaching card', JSON.stringify(darkYellow));
+if (!darkYellow || darkYellow.tone !== 'yellow' || darkYellow.stripeWidth < 6 || isOrange(darkYellow.bg) || isOrange(darkYellow.bannerBg) || isOrange(darkYellow.statusBg)) fail('dark yellow approaching card', JSON.stringify(darkYellow));
 else ok('dark mode approaching Meet Spot stays yellow with zero orange');
 const darkRed = await cardInfo('Customer R');
-if (!darkRed || darkRed.tone !== 'red' || !darkRed.urgent) fail('dark red urgent card', JSON.stringify(darkRed));
-else ok('dark mode imminent Meet Spot stays red');
+if (!darkRed || darkRed.tone !== 'red' || !darkRed.urgent || darkRed.stripeWidth < 6) fail('dark red urgent card', JSON.stringify(darkRed));
+else ok('dark mode imminent Meet Spot stays red with the thick left stripe');
 
 await page.evaluate(() => { if (window.applyNight) window.applyNight(false); });
 await delay(40);
