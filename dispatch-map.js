@@ -357,16 +357,56 @@
     if (!pins.length) return 'Pin at least two active stops to launch a multi-stop route.';
     return 'Pin one more active stop to launch a multi-stop route.';
   }
+  const SMS_TEMPLATES_KEY = 'dsp:sms_templates';
+  const DEFAULT_SMS_TEMPLATES = [
+    "I'm on my way!",
+    'Be there in 5 minutes',
+    '10 minutes',
+    '15 minutes',
+    'Just pulled up / outside now',
+    "I'm at the meet spot",
+  ];
   function telHref(phone) {
     const n = C ? C.digits(phone) : String(phone || '').replace(/\D+/g, '');
     return n ? 'tel:' + n : '';
+  }
+  function isIosSmsUa(ua) {
+    const given = ua != null && String(ua) !== '';
+    const s = String(given ? ua : (typeof navigator !== 'undefined' ? navigator.userAgent : ''));
+    if (/iPhone|iPad|iPod/i.test(s)) return true;
+    if (!given && typeof navigator !== 'undefined' && /Macintosh/i.test(s) && Number(navigator.maxTouchPoints) > 1) return true;
+    return false;
   }
   function smsHref(phone, body, ua) {
     const n = C ? C.digits(phone) : String(phone || '').replace(/\D+/g, '');
     if (!n) return '';
     if (!body) return 'sms:' + n;
-    const ios = /iPhone|iPad|iPod/i.test(String(ua || (typeof navigator !== 'undefined' ? navigator.userAgent : '')));
-    return 'sms:' + n + (ios ? '&' : '?') + 'body=' + encodeURIComponent(body);
+    return 'sms:' + n + (isIosSmsUa(ua) ? '&' : '?') + 'body=' + encodeURIComponent(body);
+  }
+  function formatPhoneDisplay(phone) {
+    const n = C ? C.digits(phone) : String(phone || '').replace(/\D+/g, '').replace(/^1(\d{10})$/, '$1');
+    if (n.length === 10) return n.slice(0, 3) + '-' + n.slice(3, 6) + '-' + n.slice(6);
+    return String(phone || n || '').trim();
+  }
+  function smsTemplatesKey() { return SMS_TEMPLATES_KEY; }
+  function defaultSmsTemplates() { return DEFAULT_SMS_TEMPLATES.slice(); }
+  function coerceSmsTemplates(value, opts) {
+    const allowEmpty = !!(opts && opts.allowEmpty);
+    let list = value;
+    if (typeof list === 'string') {
+      try { list = JSON.parse(list); } catch (e) { return defaultSmsTemplates(); }
+    }
+    if (!Array.isArray(list)) return defaultSmsTemplates();
+    const out = [];
+    const seen = {};
+    list.forEach(item => {
+      const t = String(item == null ? '' : item).replace(/\s+/g, ' ').trim();
+      if (!t || seen[t]) return;
+      seen[t] = true;
+      out.push(t);
+    });
+    if (!out.length && !allowEmpty) return defaultSmsTemplates();
+    return out;
   }
   function isNotePost(post) {
     return !!(post && (post.is_note || post.kind === 'note'));
@@ -929,7 +969,8 @@
   const api = {
     URBAN_KMH, ETA_TEMPLATES,
     parsePin, mapsLinkIn, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
-    googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref,
+    googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref, isIosSmsUa,
+    formatPhoneDisplay, smsTemplatesKey, defaultSmsTemplates, coerceSmsTemplates, DEFAULT_SMS_TEMPLATES, SMS_TEMPLATES_KEY,
     hasCityOrProvince, mapsQueryAddress, looksLikeStreetAddress, streetAddressInLine,
     cleanAddressText, normalizeAddress, geocodeQueries, addressDefaultedToSaskatoon, shouldRewriteAddress,
     isNotePost, isOpenStop, isFutureStop, resolveStop, openStops, sortNearest,

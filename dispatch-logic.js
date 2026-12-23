@@ -723,22 +723,40 @@
     return looksCompleted(post.text);
   }
   function meetSpotLook(post, now, isMeet) {
-    if (!isMeet || isClosedMeetPost(post)) return null;
+    if (isClosedMeetPost(post)) return null;
     const parts = asParts(now);
     const nowMin = parts.hour * 60 + parts.minute;
     const time = meetTimeOf(post, parts);
     const futureDay = post.status === 'scheduled' && post.scheduled_for && post.scheduled_for > parts.iso;
-    if (!time) {
-      return { urgent: false, badge: 'Meet Spot', hhmm: '', label: '', delta: null };
+    if (!isMeet && !time) return null;
+    function look(tone, badge, delta) {
+      return {
+        tone: tone,
+        urgent: tone === 'red',
+        meet: !!isMeet,
+        timed: !!time,
+        badge: badge,
+        hhmm: time ? time.hhmm : '',
+        label: time ? time.label : '',
+        delta: delta
+      };
     }
+    if (!time) return look('blue', 'Meet Spot', null);
     const delta = time.min - nowMin;
-    if (futureDay || delta > 60) {
-      return { urgent: false, badge: 'Meet Spot · ' + time.label, hhmm: time.hhmm, label: time.label, delta: delta };
+    const label = time.label;
+    if (!futureDay && delta <= 15) {
+      let head;
+      if (delta === 0) head = isMeet ? 'Meet Spot · Now' : 'Now';
+      else if (delta < 0) head = isMeet ? 'Meet Spot · Overdue' : 'Overdue';
+      else head = (isMeet ? 'Meet Spot · In ' : 'In ') + delta + ' min';
+      return look('red', head + ' · ' + label, delta);
     }
-    let head = 'Meet in ' + delta + 'm';
-    if (delta === 0) head = 'Meet now';
-    else if (delta < 0) head = 'Meet overdue';
-    return { urgent: true, badge: head + ' · ' + time.label, hhmm: time.hhmm, label: time.label, delta: delta };
+    if (isMeet) {
+      if (!futureDay && delta <= 60) return look('yellow', 'Meet Spot · In ' + delta + ' min · ' + label, delta);
+      return look('blue', 'Meet Spot · ' + label, delta);
+    }
+    if (!futureDay && delta <= 60) return look('yellow', 'In ' + delta + ' min · ' + label, delta);
+    return look('yellow', 'Meet Time · ' + label, delta);
   }
   function isNote(post) {
     return !!(post && (post.is_note || post.kind === 'note'));

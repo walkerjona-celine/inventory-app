@@ -58,8 +58,11 @@ ok('one pin is not a multi-stop route', M.googleMultiStopUrl([stop]) === '');
 ok('zero pins ask for two stops', /two active stops/.test(M.multiStopHint([])));
 ok('call link', M.telHref('306-555-0199') === 'tel:3065550199');
 ok('sms link', /^sms:3065550199/.test(M.smsHref('3065550199')));
+ok('blank sms has no body', M.smsHref('3065550100') === 'sms:3065550100');
 ok('eta sms template', /body=5%20mins%20away/.test(M.smsHref('3065550199', '5 mins away', 'Android')));
 ok('ios sms uses ampersand body', /sms:3065550199&body=Here/.test(M.smsHref('3065550199', 'Here', 'iPhone')));
+ok('android sms uses question body', M.smsHref('3065550100', "I'm on my way!", 'Android') === "sms:3065550100?body=I'm%20on%20my%20way!");
+ok('ios sms uses ampersand for a quick text', M.smsHref('3065550100', "I'm on my way!", 'iPhone') === "sms:3065550100&body=I'm%20on%20my%20way!");
 eq('phone extracted from post', M.phonesInText('call 306-555-0101')[0].replace(/\D/g, '').slice(-10), '3065550101');
 
 const savedCust = M.applyPinToCustomer(customers[0], { lat: 52.1, lng: -106.6 });

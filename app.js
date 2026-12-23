@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261222i';
+const APP_VERSION = 'v20261222k';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1220,7 +1220,7 @@ async function wholesalePostedHtml(cycle) {
   return `<h3>Wholesale deliveries posted${open}</h3>
     <div class="card">
       ${lines.map(l => `<div class="row"><span>${esc(l.a.name)}<small class="muted" style="display:block">${l.n ? l.n + ' deliver' + (l.n === 1 ? 'y' : 'ies') + (catTxt(l.cat) ? ' \u00b7 ' + esc(catTxt(l.cat)) : '') : 'No deliveries'}</small></span><b>${f2(l.boxes)}</b></div>`).join('')}
-      <div class="row" style="border-top:2px solid #1f3a5f"><span><b>Total posted</b></span><b>${f2(tot)}</b></div>
+      <div class="row" style="border-top:2px solid #272c35"><span><b>Total posted</b></span><b>${f2(tot)}</b></div>
       ${cnt == null ? '' : `<div class="row"><span>Wholesale Boxes Moved (Estimated)</span><b>${f2(cnt)}</b></div>
       <div class="row"><span><b>Difference</b></span><b class="${gap < 0 ? 'neg' : ''}">${f2(gap)}</b></div>`}
     </div>
