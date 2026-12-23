@@ -96,7 +96,8 @@ const layout = await page.evaluate(() => {
     jumpTitle: jump ? (jump.getAttribute('title') || '') : '',
     hint: !!hint,
     openBtn,
-    pocket: (document.getElementById('dsp-pocket') || {}).innerText || '',
+    pocket: !!document.getElementById('dsp-pocket'),
+    alerts: ((document.getElementById('dsp-push-alerts') || {}).textContent || '').trim(),
     plus: (document.getElementById('dsp-plus') || {}).textContent || '',
     drawerDisplay: getComputedStyle(document.getElementById('dsp-compose-drawer')).display,
   };
@@ -107,8 +108,8 @@ if (layout.tabs !== 'Feed|Map|Customers|Meet Spots' || layout.wrap > 4 || layout
 else ok('Feed, Map, Customers, and Meet Spots stay uncut on one slim row');
 if (!/^\d{1,2}:\d{2} (AM|PM)$/.test(layout.clock.trim()) || layout.headerH > 56) fail('slim top bar clock', JSON.stringify(layout));
 else ok('Dispatch top bar stays slim with a compact clock');
-if (!/Wallet/.test(layout.pocket) || !/E-tr/.test(layout.pocket) || layout.hint || layout.openBtn || layout.plus.trim() !== '+' || layout.drawerDisplay !== 'none') fail('telegram feed chrome', JSON.stringify(layout));
-else ok('Feed uses a cash strip and slim composer without the old Open stops block');
+if (layout.pocket || layout.alerts !== 'Alerts' || layout.hint || layout.openBtn || layout.plus.trim() !== '+' || layout.drawerDisplay !== 'none') fail('telegram feed chrome', JSON.stringify(layout));
+else ok('Feed keeps a compact Alerts pill and slim composer without a Wallet bar');
 if (layout.jumpText !== '↓ Active' || layout.jumpLabel !== '↓ Active' || layout.jumpTitle !== '↓ Active') fail('jump button label', JSON.stringify(layout));
 else ok('Feed jump button reads ↓ Active');
 
@@ -145,19 +146,20 @@ const emptyBlur = await page.evaluate(() => ({
 if (emptyBlur.h > 52 || !emptyBlur.drawer) fail('composer shrink on empty blur', JSON.stringify(emptyBlur));
 else ok('blurring an empty composer shrinks it and collapses the plus drawer');
 
-await page.click('#dsp-pocket');
-await page.waitForSelector('#dsp-alerts-toggle');
-const cash = await page.$eval('#dsp-sheet', el => el.innerText);
-if (!/Wallet/.test(cash) || !/E-transfer/.test(cash) || !/Cash/.test(cash) || !/Expenses/.test(cash) || !/Alerts:/.test(cash)) fail('cash sheet', cash);
-else ok('tapping the cash strip opens Wallet, E-transfer, Cash, Expenses, and Alerts');
-await page.click('#dsp-alerts-toggle');
-const muted = await page.evaluate(() => ({
-  label: (document.getElementById('dsp-alerts-toggle') || {}).textContent.trim(),
-  stored: localStorage.getItem('depot.dsp.alerts'),
-}));
-if (muted.label !== 'Alerts: Muted' || muted.stored !== '0') fail('alerts mute', JSON.stringify(muted));
-else ok('Alerts can be muted and the choice is saved');
-await page.click('#sheet-close');
+const alertsHead = await page.evaluate(() => {
+  const head = document.getElementById('dsp-head');
+  const alerts = document.getElementById('dsp-push-alerts');
+  const headBox = head ? head.getBoundingClientRect() : null;
+  const alertsBox = alerts ? alerts.getBoundingClientRect() : null;
+  return {
+    pocket: !!document.getElementById('dsp-pocket'),
+    sheet: !!document.getElementById('dsp-sheet'),
+    alerts: alerts ? alerts.textContent.trim() : '',
+    rightAligned: !!(headBox && alertsBox && Math.abs(headBox.right - alertsBox.right) <= 2),
+  };
+});
+if (alertsHead.pocket || alertsHead.sheet || alertsHead.alerts !== 'Alerts' || !alertsHead.rightAligned) fail('alerts toolbar', JSON.stringify(alertsHead));
+else ok('Alerts stays a compact right-aligned pill with no Wallet details sheet');
 
 await page.click('#dsp-plus');
 const drawer = await page.evaluate(() => ({
@@ -488,7 +490,7 @@ const openHead = await page.evaluate(() => {
   };
 });
 if (openHead.missing || openHead.behindHead || !/^Active/.test(openHead.text)) fail('open header clipped', JSON.stringify(openHead));
-else ok('Active heading stays fully below the Wallet strip');
+else ok('Active heading stays fully below the Alerts toolbar');
 
 await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
 await page.waitForSelector('#dsp-cust-add');
@@ -614,22 +616,21 @@ if (!composerMeet.meet || composerMeet.note || composerMeet.labels !== 'New Cust
 else ok('composer row has Meet Spot and no Note button');
 const notePost = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sample drop-off/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  const pocket = (document.getElementById('dsp-pocket') || {}).innerText || '';
   const open = (document.getElementById('dsp-active') || {}).textContent || '';
   return {
     text: el && el.querySelector('.dsp-text').textContent,
     badge: !!(el && /Note/.test(el.innerText)),
     delivered: !!(el && (el.querySelector('button[data-act="delivered"]') || el.querySelector('button[data-act="close"]'))),
     more: !!(el && el.querySelector('button[data-act="more"]')),
-    pocket,
+    pocket: !!document.getElementById('dsp-pocket'),
     open,
     stored: window._dspHandle.getState().posts.find(p => /Sample drop-off/.test(p.text)),
   };
 });
 if (notePost.text !== 'Sample drop-off\ntrade memo $40 cash' || !notePost.badge || notePost.delivered || !notePost.more || !notePost.stored || !notePost.stored.is_note) fail('note bubble', JSON.stringify(notePost));
 else ok('existing Note posts keep multi-line text, show a Note badge, and have no close-out button');
-if (/\$40/.test(notePost.pocket)) fail('note counted in wallet', notePost.pocket);
-else ok('Note posts stay out of Wallet cash');
+if (notePost.pocket) fail('wallet bar still present', JSON.stringify(notePost));
+else ok('Note posts stay on Feed with no Wallet bar');
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
 await page.waitForSelector('#dsp-map');
 const noteMap = await page.evaluate(() => [...document.querySelectorAll('.dsp-map-stop')].some(el => /Sample drop-off/.test(el.innerText)));
