@@ -53,10 +53,6 @@ page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => /People Who Owe/.test(b.textContent || '')));
-await page.waitForFunction(() => {
-  const badge = document.getElementById('home-owe-badge');
-  return badge && badge.textContent.trim() === '0';
-});
 await page.evaluate(() => {
   S.products = [
     { code: 'BOX', display_name: 'Box', active: true },
@@ -85,20 +81,24 @@ await page.evaluate(() => {
 
 const home = await page.evaluate(() => {
   const labels = [...document.querySelectorAll('button.big')].map(b => b.textContent.trim());
-  const btn = labels.find(t => /People Who Owe/.test(t));
-  const badge = document.getElementById('home-owe-badge');
+  const btn = [...document.querySelectorAll('button.big')].find(b => /People Who Owe/.test(b.textContent || ''));
+  const wrap = btn && btn.closest('.home-dispatch-wrap');
   return {
     hasBtn: !!btn,
-    badge: badge ? badge.textContent.trim() : '',
-    hidden: badge ? badge.hidden : true,
+    badge: !!document.getElementById('home-owe-badge'),
+    unread: !!(wrap && wrap.querySelector('.home-unread-badge')),
+    wrapped: !!wrap,
     first: labels[0] || '',
     second: labels[1] || '',
+    third: labels[2] || '',
   };
 });
-if (home.hasBtn && home.badge === '0' && !home.hidden) ok('Home shows People Who Owe with a live count badge');
-else fail('Home shows People Who Owe with a live count badge', JSON.stringify(home));
+if (home.hasBtn && !home.badge && !home.unread && !home.wrapped) ok('Home shows People Who Owe without a count badge');
+else fail('Home shows People Who Owe without a count badge', JSON.stringify(home));
 if (home.first === 'Dispatch' && home.second === 'Retail Night End') ok('Retail Night End sits directly below Dispatch on Home');
 else fail('Retail Night End sits directly below Dispatch on Home', JSON.stringify(home));
+if (home.third === 'People Who Owe') ok('People Who Owe sits directly below Retail Night End on Home');
+else fail('People Who Owe sits directly below Retail Night End on Home', JSON.stringify(home));
 
 await page.evaluate(() => {
   window.__store.settings.push({
@@ -110,9 +110,7 @@ await page.evaluate(() => {
       updated_at: '2026-12-23T12:00:00.000Z',
     }),
   });
-  return PeopleWhoOwe.refreshHomeBadge();
 });
-await page.waitForFunction(() => (document.getElementById('home-owe-badge') || {}).textContent.trim() === '1');
 
 await page.click('button[data-h="#/owe"]');
 await page.waitForSelector('#pwo-text');
@@ -464,14 +462,22 @@ if (/Alex Park/.test(board.text) && /Delivered \/ Owes/.test(board.text) && boar
 else fail('Feed card shows the auto-added post with Call, Text, Edit, Move, and Delete', JSON.stringify(board));
 
 await page.click('#homeBtn');
-await page.waitForFunction(() => {
-  const badge = document.getElementById('home-owe-badge');
-  return badge && Number(badge.textContent.trim()) >= 1;
-});
+await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => /People Who Owe/.test(b.textContent || '')));
 await page.screenshot({ path: ARTIFACTS + '/people-who-owe-home.png', fullPage: true });
-const homeCount = await page.evaluate(() => (document.getElementById('home-owe-badge') || {}).textContent);
-if (Number(String(homeCount).trim()) >= 1) ok('Home badge shows the live open-post count');
-else fail('Home badge shows the live open-post count', String(homeCount));
+const homeAfter = await page.evaluate(() => {
+  const btn = [...document.querySelectorAll('button.big')].find(b => /People Who Owe/.test(b.textContent || ''));
+  const wrap = btn && btn.closest('.home-dispatch-wrap');
+  return {
+    hasBtn: !!btn,
+    badge: !!document.getElementById('home-owe-badge'),
+    unread: !!(wrap && wrap.querySelector('.home-unread-badge')),
+    wrapped: !!wrap,
+    text: btn ? btn.textContent.trim() : '',
+  };
+});
+if (homeAfter.hasBtn && homeAfter.text === 'People Who Owe' && !homeAfter.badge && !homeAfter.unread && !homeAfter.wrapped)
+  ok('Home People Who Owe stays free of a count badge after opening the feed');
+else fail('Home People Who Owe stays free of a count badge after opening the feed', JSON.stringify(homeAfter));
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');

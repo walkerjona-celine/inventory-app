@@ -113,5 +113,9 @@ ok('product lines stay free of contact bubbles', productHits.every(item => item.
 const inserted = P.applyComposerInsert('Al', 2, 'Alex Park', 'customer');
 eq('tapping a contact bubble writes the name', inserted.text, 'Alex Park');
 
+eq('home tile is a plain People Who Owe button', P.homeTileHtml(), '<button class="big" data-h="#/owe">People Who Owe</button>');
+ok('home tile has no count badge', P.homeTileHtml().indexOf('home-owe-badge') < 0 && P.homeTileHtml().indexOf('home-unread-badge') < 0);
+ok('home badge refresh helper is gone', typeof P.refreshHomeBadge !== 'function');
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
