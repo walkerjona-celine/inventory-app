@@ -24,9 +24,9 @@ window.APP_CONFIG = {
 window.__store = {
   nextProductId: 4,
   products: [
-    { id: 1, code: 'AP', display_name: 'Alpha Pack', family: 'Regular', cartons_per_box: 50, sort_order: 1, active: true, aliases: null },
-    { id: 2, code: 'RS', display_name: 'River Slim', family: 'Slims', cartons_per_box: 30, sort_order: 2, active: true, aliases: null },
-    { id: 3, code: 'NP', display_name: 'North Pack', family: 'Regular', cartons_per_box: 25, sort_order: 3, active: true, aliases: null }
+    { id: 1, code: 'SC', display_name: 'Sample Classic', family: 'Regular', cartons_per_box: 50, sort_order: 1, active: true, aliases: null },
+    { id: 2, code: 'SL', display_name: 'Sample Light', family: 'Slims', cartons_per_box: 30, sort_order: 2, active: true, aliases: null },
+    { id: 3, code: 'SN', display_name: 'Sample Night', family: 'Regular', cartons_per_box: 25, sort_order: 3, active: true, aliases: null }
   ],
   locations: [
     { id: 1, code: 'MAIN', display_name: 'Main', sort_order: 1, active: true, has_loose_cartons: true }
@@ -41,7 +41,7 @@ window.__store = {
   ],
   settings: [
     { key: 'access:role:lee@inventory.local', value: '{"role":"full"}' },
-    { key: 'products:aliases', value: JSON.stringify({ byId: { 1: ['alpha pack box', 'ap carton'] }, updated_at: '2026-12-20T12:00:00.000Z' }) }
+    { key: 'products:aliases', value: JSON.stringify({ byId: { 1: ['sample classic box', 'sc carton'] }, updated_at: '2026-12-20T12:00:00.000Z' }) }
   ],
   session: { user: { id: 'u-lee', email: 'lee@inventory.local', user_metadata: {} } }
 };
