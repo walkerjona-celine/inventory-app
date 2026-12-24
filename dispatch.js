@@ -498,9 +498,9 @@ const DspUI = {
       feedScrollProgrammaticTimer: null,
       postedRevealToken: 0,
       postedRevealId: '',
-      postedRevealTimer: null,
-      postedRevealTimerLate: null,
+      postedRevealTimers: [],
       postedRevealViewportOff: null,
+      postedRevealUserOff: null,
       lastIso: '',
       timeZone: L.resolveZone({ intlZone: readBrowserZone() }),
       clock: null,
@@ -815,12 +815,14 @@ const DspUI = {
       if (!writing) {
         text.rows = 1;
         text.style.height = '44px';
+        syncFeedComposerPad();
         return;
       }
       text.rows = 4;
       text.style.height = 'auto';
       text.style.height = Math.min(Math.max(text.scrollHeight, 112), 160) + 'px';
       paintJump();
+      syncFeedComposerPad();
     }
     function shrinkComposer() {
       state.composeOpen = false;
@@ -832,6 +834,7 @@ const DspUI = {
       const compose = root.querySelector('#dsp-compose');
       if (compose) compose.classList.remove('dsp-compose-writing');
       paintJump();
+      syncFeedComposerPad();
     }
     function rectsOverlap(a, b) {
       return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -854,24 +857,70 @@ const DspUI = {
     function feedNearBottom() {
       return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 36;
     }
+    function visibleViewportBottom() {
+      const frame = visibleFrame();
+      return (Number(frame.top) || 0) + (Number(frame.height) || window.innerHeight || 0);
+    }
+    function composeBar() {
+      const compose = root.querySelector('#dsp-compose');
+      if (!compose || compose.hidden || getComputedStyle(compose).display === 'none') return null;
+      return compose;
+    }
+    function feedObscuredBottom() {
+      if (!feed) return 0;
+      const feedBox = feed.getBoundingClientRect();
+      const compose = composeBar();
+      const composeTop = compose ? compose.getBoundingClientRect().top : feedBox.bottom;
+      const visibleBottom = Math.min(feedBox.bottom, composeTop, visibleViewportBottom());
+      return Math.max(0, feedBox.bottom - visibleBottom);
+    }
+    function syncFeedComposerPad() {
+      if (!feed) return;
+      const obscured = feedObscuredBottom();
+      const next = (obscured > 1 ? Math.ceil(obscured + 16) : 8) + 'px';
+      if (feed.style.paddingBottom !== next) feed.style.paddingBottom = next;
+    }
+    function pageScrollRoot() {
+      return document.scrollingElement || document.documentElement || document.body;
+    }
+    function scrollWindowBy(delta) {
+      if (!delta) return;
+      const rootEl = pageScrollRoot();
+      if (!rootEl) return;
+      const max = Math.max(0, rootEl.scrollHeight - rootEl.clientHeight);
+      if (max <= 1 && Math.abs(window.scrollY || 0) < 1) return;
+      const next = Math.max(0, Math.min(max, (rootEl.scrollTop || window.scrollY || 0) + delta));
+      rootEl.scrollTop = next;
+      window.scrollTo(0, next);
+    }
     function pinFeedToBottom() {
       markFeedScrollProgrammatic();
+      syncFeedComposerPad();
+      const max = Math.max(0, feed.scrollHeight - feed.clientHeight);
+      feed.scrollTop = max;
       feed.scrollTop = feed.scrollHeight;
+      const rootEl = pageScrollRoot();
+      if (rootEl && rootEl.scrollHeight > rootEl.clientHeight + 1) {
+        rootEl.scrollTop = rootEl.scrollHeight;
+        window.scrollTo(0, rootEl.scrollHeight);
+      }
     }
     function feedVisibleLimits() {
+      syncFeedComposerPad();
       const feedBox = feed.getBoundingClientRect();
-      const compose = root.querySelector('.dsp-compose');
-      const composeVisible = compose && !compose.hidden && getComputedStyle(compose).display !== 'none';
-      const composeTop = composeVisible ? compose.getBoundingClientRect().top : feedBox.bottom;
+      const compose = composeBar();
+      const composeTop = compose ? compose.getBoundingClientRect().top : feedBox.bottom;
+      const frame = visibleFrame();
+      const frameTop = Number(frame.top) || 0;
       return {
-        top: feedBox.top + 8,
-        bottom: Math.min(feedBox.bottom, composeTop) - 8,
+        top: Math.max(feedBox.top, frameTop) + 8,
+        bottom: Math.min(feedBox.bottom, composeTop, visibleViewportBottom()) - 8,
       };
     }
     function markFeedScrollProgrammatic() {
       state.feedScrollProgrammatic = true;
       clearTimeout(state.feedScrollProgrammaticTimer);
-      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 80);
+      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 220);
     }
     function postedCardFullyVisible(el) {
       if (!el) return false;
@@ -1679,30 +1728,41 @@ const DspUI = {
       const viewH = limits.bottom - limits.top;
       let r = el.getBoundingClientRect();
       markFeedScrollProgrammatic();
+      let delta = 0;
       if (r.height <= viewH + 2) {
-        if (r.bottom > limits.bottom) feed.scrollTop += r.bottom - limits.bottom;
-        r = el.getBoundingClientRect();
-        if (r.top < limits.top) feed.scrollTop += r.top - limits.top;
+        if (r.bottom > limits.bottom) delta = r.bottom - limits.bottom;
+        else if (r.top < limits.top) delta = r.top - limits.top;
       } else if (r.bottom > limits.bottom) {
-        feed.scrollTop += r.bottom - limits.bottom;
+        delta = r.bottom - limits.bottom;
       } else if (r.top < limits.top) {
-        feed.scrollTop += r.top - limits.top;
+        delta = r.top - limits.top;
       }
+      if (delta) feed.scrollTop += delta;
+      r = el.getBoundingClientRect();
+      if (r.height <= viewH + 2 && r.top < limits.top) feed.scrollTop += r.top - limits.top;
+      r = el.getBoundingClientRect();
+      if (r.bottom > limits.bottom + 1) scrollWindowBy(r.bottom - limits.bottom);
+      else if (r.top < limits.top - 1) scrollWindowBy(r.top - limits.top);
     }
     function cancelPostedReveal() {
       state.postedRevealToken = (state.postedRevealToken || 0) + 1;
       state.postedRevealId = '';
-      clearTimeout(state.postedRevealTimer);
-      clearTimeout(state.postedRevealTimerLate);
+      (state.postedRevealTimers || []).forEach(id => clearTimeout(id));
+      state.postedRevealTimers = [];
       if (state.postedRevealViewportOff) {
         state.postedRevealViewportOff();
         state.postedRevealViewportOff = null;
+      }
+      if (state.postedRevealUserOff) {
+        state.postedRevealUserOff();
+        state.postedRevealUserOff = null;
       }
     }
     function showPostedCard(postId) {
       if (!postId || state.destroyed) return;
       const el = feed.querySelector('[data-id="' + String(postId).replace(/"/g, '') + '"]');
       if (!el) return;
+      syncFeedComposerPad();
       reveal(el);
       const band = el.dataset.band;
       if (band === 'active' || band === 'circle') {
@@ -1717,6 +1777,7 @@ const DspUI = {
           }
         }
       }
+      if (!postedCardFullyVisible(el)) reveal(el);
     }
     function scheduleShowPostedCard(postId) {
       if (!postId) return;
@@ -1733,28 +1794,41 @@ const DspUI = {
         run();
         requestAnimationFrame(run);
       });
-      state.postedRevealTimer = setTimeout(run, 90);
-      state.postedRevealTimerLate = setTimeout(run, 340);
+      state.postedRevealTimers = [150, 350, 550].map(ms => setTimeout(run, ms));
       const onViewport = () => run();
       window.addEventListener('resize', onViewport);
       if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', onViewport);
         window.visualViewport.addEventListener('scroll', onViewport);
       }
-      const stop = () => {
+      const stopViewport = () => {
         window.removeEventListener('resize', onViewport);
         if (window.visualViewport) {
           window.visualViewport.removeEventListener('resize', onViewport);
           window.visualViewport.removeEventListener('scroll', onViewport);
         }
       };
-      state.postedRevealViewportOff = stop;
-      setTimeout(() => {
+      const onUserScrollIntent = () => {
         if (state.postedRevealToken !== token) return;
-        stop();
-        if (state.postedRevealViewportOff === stop) state.postedRevealViewportOff = null;
+        cancelPostedReveal();
+      };
+      feed.addEventListener('touchstart', onUserScrollIntent, { passive: true });
+      feed.addEventListener('wheel', onUserScrollIntent, { passive: true });
+      const stopUser = () => {
+        feed.removeEventListener('touchstart', onUserScrollIntent);
+        feed.removeEventListener('wheel', onUserScrollIntent);
+      };
+      state.postedRevealViewportOff = stopViewport;
+      state.postedRevealUserOff = stopUser;
+      state.postedRevealTimers.push(setTimeout(() => {
+        if (state.postedRevealToken !== token) return;
+        run();
+        stopViewport();
+        stopUser();
+        if (state.postedRevealViewportOff === stopViewport) state.postedRevealViewportOff = null;
+        if (state.postedRevealUserOff === stopUser) state.postedRevealUserOff = null;
         state.postedRevealId = '';
-      }, 520);
+      }, 800));
     }
     function overlayQueued(posts, customers, meets) {
       if (!window.DspSync) return { posts: posts, customers: customers, meets: meets };
@@ -3963,6 +4037,8 @@ const DspUI = {
       stick();
       paintJump();
       syncModalChrome();
+      syncFeedComposerPad();
+      if (state.postedRevealId) showPostedCard(state.postedRevealId);
       if (opts.focusEdit && state.editingId) {
         const focusTa = editQuery('textarea.dsp-edit');
         if (focusTa) {
@@ -4908,9 +4984,14 @@ const DspUI = {
     };
     feed.addEventListener('scroll', () => {
       if (!state.feedScrollProgrammatic && state.holdFeedBottom && !feedNearBottom()) state.holdFeedBottom = false;
-      if (!state.feedScrollProgrammatic && state.postedRevealId) cancelPostedReveal();
       paintJump();
     });
+    feed.addEventListener('touchstart', () => {
+      if (state.postedRevealId) cancelPostedReveal();
+    }, { passive: true });
+    feed.addEventListener('wheel', () => {
+      if (state.postedRevealId) cancelPostedReveal();
+    }, { passive: true });
     function openGoogleSheet() {
       closeSheet();
       pause();
@@ -5191,6 +5272,8 @@ const DspUI = {
       if (state.destroyed) return;
       syncDirVisibleFrame();
       fitAddressSuggestLists({ reveal: false });
+      syncFeedComposerPad();
+      if (state.postedRevealId) showPostedCard(state.postedRevealId);
     };
     window.addEventListener('resize', state.onSuggestViewport);
     if (window.visualViewport) {
