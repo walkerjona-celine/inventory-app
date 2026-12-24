@@ -161,6 +161,16 @@ function blueCard(info) {
     && near(info.statusBg, [37, 99, 235]) && near(info.statusColor, [255, 255, 255])
     && !isGreen(info.statusBg) && !isOrange(info.bg) && !isOrange(info.bannerBg));
 }
+function timedBlueCard(info) {
+  return !!(info && info.timed && !info.meet && !info.urgent && info.tone === 'blue' && info.stripeWidth >= 6
+    && near(info.bg, [219, 234, 254]) && near(info.border, [96, 165, 250])
+    && near(info.stripe, [37, 99, 235])
+    && info.banner && !info.bannerUrgent && near(info.bannerBg, [37, 99, 235])
+    && near(info.bannerColor, [255, 255, 255])
+    && info.bannerWidth >= info.cardWidth - 24
+    && near(info.statusBg, [37, 99, 235]) && near(info.statusColor, [255, 255, 255])
+    && !isGreen(info.statusBg) && !isOrange(info.bg) && !isOrange(info.bannerBg));
+}
 function yellowCard(info) {
   return !!(info && !info.urgent && info.tone === 'yellow' && info.stripeWidth >= 6
     && near(info.bg, [254, 252, 232]) && near(info.stripe, [250, 204, 21])
@@ -251,8 +261,53 @@ if (lightChrome.headerBg !== 'rgb(37, 99, 235)' || lightChrome.feedBg !== 'rgb(3
 } else ok('light Dispatch header, Feed pill, tab borders, and Post button use #2563eb blue');
 
 const timed = await cardInfo('Customer T');
-if (!yellowCard(timed) || !timed.timed || timed.meet || !/^Meet Time · /.test(timed.badge)) fail('yellow timed post card', JSON.stringify(timed));
-else ok('a regular post with a meet time uses the yellow thick-border banner card');
+if (!timedBlueCard(timed) || !timed.timed || timed.meet || !/^Meet Time · /.test(timed.badge)) fail('blue far timed post card', JSON.stringify(timed));
+else ok('a regular post with a meet time more than 60 minutes away uses the blue thick-border banner card');
+
+await post('Customer S\n$16');
+await page.evaluate(soonTime => {
+  const timedSoon = window._dspHandle.getState().posts.find(p => /Customer S/.test(p.text || ''));
+  if (timedSoon) { timedSoon.meet_time = soonTime; timedSoon.meet_time_manual = true; }
+  window._dspHandle.softRender();
+}, soon);
+await delay(40);
+const timedSoonCard = await cardInfo('Customer S');
+if (!yellowCard(timedSoonCard) || !timedSoonCard.timed || timedSoonCard.meet || !/^In \d+ min · /.test(timedSoonCard.badge)) fail('yellow soon timed post card', JSON.stringify(timedSoonCard));
+else ok('a regular post with a meet time 16-60 minutes away today uses the yellow countdown card');
+
+await page.evaluate(farTime => {
+  const L = DspLogic;
+  const st = window._dspHandle.getState();
+  const zone = st.timeZone || 'America/Regina';
+  const today = L.zoneParts(new Date(), zone).iso;
+  const tomorrow = L.addDays(today, 1);
+  const stamp = L.zonedIso(today + 'T10:23', zone);
+  const post = Object.assign(L.blankPost('Jordan Hale\n40 River Road\nAt 11 am'), {
+    id: 'future-timed',
+    text: 'Jordan Hale\n40 River Road\nAt 11 am',
+    status: 'scheduled',
+    scheduled_for: tomorrow,
+    schedule_manual: true,
+    meet_time: '11:00',
+    meet_time_manual: true,
+    created_at: stamp,
+    updated_at: stamp,
+    by: 'Lee',
+  });
+  st.posts.push(post);
+  window.__store.settings.push({ key: 'dsp:' + post.id, value: JSON.stringify(post), updated_at: stamp });
+  window._dspHandle.softRender();
+}, far);
+await delay(40);
+const futureTimed = await cardInfo('Jordan Hale');
+if (!timedBlueCard(futureTimed) || !futureTimed.timed || futureTimed.meet || !/^Meet Time · 11:00 AM$/.test(futureTimed.badge)) fail('future-day timed post stays blue', JSON.stringify(futureTimed));
+else ok('a future-day timed post stays blue with a Meet Time banner and blue Status');
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Jordan Hale/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  if (el) el.scrollIntoView({ block: 'center' });
+});
+await delay(40);
+await page.screenshot({ path: path.join(ARTIFACTS, 'dispatch_future_timed_blue_mobile.png') });
 
 await post('Customer D\n$22');
 await page.evaluate(() => {

@@ -572,8 +572,7 @@ const DspUI = {
     };
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
-      <div class="dsp-head" id="dsp-head">
-        <button type="button" class="dsp-count-it" id="dsp-count-it">Count It</button>
+      <div class="dsp-head" id="dsp-head" hidden>
         <span class="dsp-sync-chip" id="dsp-sync-chip" hidden></span>
       </div>
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
@@ -780,6 +779,8 @@ const DspUI = {
       const label = DspSync.statusLabel({ offline: offline, queued: queued, syncing: state.syncing });
       chip.hidden = !label;
       chip.textContent = label;
+      const head = root.querySelector('#dsp-head');
+      if (head) head.hidden = !label;
     }
     function paintFlags() {
       const first = root.querySelector('#dsp-first');
@@ -854,7 +855,8 @@ const DspUI = {
     }
     function placeJumpPill(jump) {
       const head = root.querySelector('.dsp-head');
-      jump.style.top = ((head ? head.offsetHeight : 44) + 8) + 'px';
+      const headH = head && !head.hidden ? head.offsetHeight : 0;
+      jump.style.top = (headH + 8) + 'px';
       jump.style.bottom = 'auto';
     }
     function paintJump() {
@@ -3558,20 +3560,28 @@ const DspUI = {
         if (state.tab === 'feed') renderFeed({ force: true });
       });
     }
-    function pastDaysHtml(past) {
-      if (!past || !past.length) return '';
+    function feedFootHtml(past) {
+      const hasPast = !!(past && past.length);
       const groups = [];
-      past.forEach(post => {
-        const day = L.postDay(post, state.timeZone) || 'Earlier';
-        const last = groups[groups.length - 1];
-        if (!last || last.day !== day) groups.push({ day: day, posts: [post] });
-        else last.posts.push(post);
-      });
-      const body = state.pastDaysOpen
+      if (hasPast) {
+        past.forEach(post => {
+          const day = L.postDay(post, state.timeZone) || 'Earlier';
+          const last = groups[groups.length - 1];
+          if (!last || last.day !== day) groups.push({ day: day, posts: [post] });
+          else last.posts.push(post);
+        });
+      }
+      const body = hasPast && state.pastDaysOpen
         ? `<div id="dsp-past-list">${groups.map(group => `<h3 class="dsp-past-day">${dspEsc(L.dayLabel(group.day, todayIso()) || group.day)}</h3>${group.posts.map(cardHtml).join('')}`).join('')}</div>`
         : '';
-      return `<div class="dsp-past-wrap">
-        <button type="button" class="dsp-past-days" id="dsp-past-days" data-act="past-days" aria-expanded="${state.pastDaysOpen ? 'true' : 'false'}">${state.pastDaysOpen ? 'Hide past days' : 'Past days'}</button>
+      const pastBtn = hasPast
+        ? `<button type="button" class="dsp-past-days" id="dsp-past-days" data-act="past-days" aria-expanded="${state.pastDaysOpen ? 'true' : 'false'}">${state.pastDaysOpen ? 'Hide past days' : 'Past days'}</button>`
+        : '<span class="dsp-feed-foot-spacer" aria-hidden="true"></span>';
+      return `<div class="dsp-past-wrap dsp-feed-foot">
+        <div class="dsp-feed-foot-row">
+          ${pastBtn}
+          <button type="button" class="dsp-count-it" id="dsp-count-it" data-act="count-it">Count It</button>
+        </div>
         ${body}
       </div>`;
     }
@@ -3604,7 +3614,7 @@ const DspUI = {
         if (!items.length && !empty) return '';
         const count = band === 'active' ? items.filter(p => !L.isNote(p)).length : items.length;
         return `<h2 class="dsp-sec" id="${id}">${title}${count ? ' <span class="dsp-count">' + count + '</span>' : ''}</h2>` + (items.length ? items.map(cardHtml).join('') : empty);
-      }).join('') + pastDaysHtml(past);
+      }).join('') + feedFootHtml(past);
       feed.dataset.ids = ordered.map(p => p.id).join(',');
       if (state.editingId) {
         const ta = feed.querySelector('textarea.dsp-edit');
@@ -4081,7 +4091,7 @@ const DspUI = {
             if (iso) {
               next.created_at = iso;
               next.time_manual = true;
-              if (L.isDoneStatus(post.status) || L.looksCompleted(next.text)) next.completed_at = iso;
+              if (L.isDoneStatus(post.status)) next.completed_at = iso;
             }
           }
         }
@@ -4376,6 +4386,10 @@ const DspUI = {
       const btn = e.target.closest('button');
       if (!btn || !feed.contains(btn)) return;
       if (btn.closest('.dsp-suggest') || !btn.dataset.act) return;
+      if (btn.id === 'dsp-count-it' || btn.dataset.act === 'count-it') {
+        runCountIt();
+        return;
+      }
       if (btn.id === 'dsp-past-days' || btn.dataset.act === 'past-days') {
         state.pastDaysOpen = !state.pastDaysOpen;
         renderFeed({ force: true });
@@ -4585,8 +4599,6 @@ const DspUI = {
       paintFlags();
       if (state.composeBackdateOpen && setTime) setTime.focus();
     };
-    const countBtn = root.querySelector('#dsp-count-it');
-    if (countBtn) countBtn.onclick = () => { runCountIt(); };
     const meetTime = root.querySelector('#dsp-meet-time');
     if (meetTime) {
       meetTime.addEventListener('input', onComposeMeetTime);
@@ -4689,7 +4701,6 @@ const DspUI = {
         meet_time: state.composeMeetTime || '',
         meet_time_manual: !!state.composeMeetTime,
       });
-      if (state.composeAt && L.looksCompleted(value)) post.completed_at = state.composeAt;
       post = L.applyText(post, partsNow(now).iso);
       post.photos = L.isDoneStatus(post.status) ? [] : photos;
       const postedMeet = window.DspContacts ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;

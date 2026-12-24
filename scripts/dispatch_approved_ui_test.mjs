@@ -50,14 +50,25 @@ async function post(text) {
   await delay(80);
 }
 
-const chrome = await page.evaluate(() => ({
-  countIt: (document.getElementById('dsp-count-it') || {}).textContent || '',
-  stale: /\$\d/.test((document.getElementById('dsp-head') || {}).innerText || ''),
-  bell: !!(document.querySelector('header#top #dsp-push-alerts')),
-  bellOff: (document.getElementById('dsp-push-alerts') || {}).getAttribute('aria-pressed'),
-}));
-if (chrome.countIt.trim() !== 'Count It' || chrome.stale || !chrome.bell || chrome.bellOff !== 'false') fail('strip chrome', JSON.stringify(chrome));
-else ok('Count It sits on the strip with no stale totals, and the header bell starts off');
+const chrome = await page.evaluate(() => {
+  const tabs = document.getElementById('dsp-tabs-wrap');
+  const feed = document.getElementById('dsp-feed');
+  const countBtn = document.getElementById('dsp-count-it');
+  const head = document.getElementById('dsp-head');
+  const tabsBox = tabs ? tabs.getBoundingClientRect() : null;
+  const feedBox = feed ? feed.getBoundingClientRect() : null;
+  return {
+    countIt: (countBtn || {}).textContent || '',
+    countInFeed: !!(countBtn && feed && feed.contains(countBtn)),
+    pinnedGap: tabsBox && feedBox ? Math.round(feedBox.top - tabsBox.bottom) : 99,
+    headHidden: !head || head.hidden || head.getBoundingClientRect().height < 2,
+    stale: /\$\d/.test((head || {}).innerText || ''),
+    bell: !!(document.querySelector('header#top #dsp-push-alerts')),
+    bellOff: (document.getElementById('dsp-push-alerts') || {}).getAttribute('aria-pressed'),
+  };
+});
+if (chrome.countIt.trim() !== 'Count It' || !chrome.countInFeed || chrome.pinnedGap > 8 || !chrome.headHidden || chrome.stale || !chrome.bell || chrome.bellOff !== 'false') fail('strip chrome', JSON.stringify(chrome));
+else ok('Count It sits in the feed footer with no pinned strip, no stale totals, and the header bell starts off');
 
 await page.evaluate(async () => {
   const now = new Date().toISOString();

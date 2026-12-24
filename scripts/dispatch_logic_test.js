@@ -35,15 +35,15 @@ eq('past date rolls to next year', L.parseSchedule('1/5 Sam', TODAY), '2027-01-0
 eq('gibberish is not scheduled', L.parseSchedule('asdf qqq ??? 2 boxes', TODAY), null);
 eq('today word is not future', L.parseSchedule('today 2 boxes', TODAY), null);
 
-// Completion verbs, including the Recieved spelling. Orders are not completions.
-ok('Delivered completes', L.looksCompleted('Delivered Sam $40 cash'));
-ok('Done completes', L.looksCompleted('Done'));
-ok('Paid completes', L.looksCompleted('Paid $80 cash'));
-ok('Received completes', L.looksCompleted('Received 2 boxes'));
-ok('Recieved completes', L.looksCompleted('Recieved 2 boxes'));
-ok('Exchanged completes', L.looksCompleted('Exchanged the return'));
-ok('Traded completes', L.looksCompleted('Traded 1 box'));
-ok('Completed completes', L.looksCompleted('Completed the stop'));
+// Completion-word detector, including the Recieved spelling. Orders are not completions.
+ok('Delivered is a completion word', L.looksCompleted('Delivered Sam $40 cash'));
+ok('Done is a completion word', L.looksCompleted('Done'));
+ok('Paid is a completion word', L.looksCompleted('Paid $80 cash'));
+ok('Received is a completion word', L.looksCompleted('Received 2 boxes'));
+ok('Recieved is a completion word', L.looksCompleted('Recieved 2 boxes'));
+ok('Exchanged is a completion word', L.looksCompleted('Exchanged the return'));
+ok('Traded is a completion word', L.looksCompleted('Traded 1 box'));
+ok('Completed is a completion word', L.looksCompleted('Completed the stop'));
 ok('not delivered stays open', !L.looksCompleted('not delivered yet'));
 ok('to be delivered stays open', !L.looksCompleted('to be delivered tomorrow'));
 ok('will be delivered stays open', !L.looksCompleted('will be delivered Tuesday'));
@@ -109,10 +109,17 @@ eq('surface keeps the date', surfaced.scheduled_for, '2026-12-22');
 eq('surface remembers the day', surfaced.surfaced_on, '2026-12-22');
 eq('earlier zone date parks it again', L.resyncForToday(surfaced, '2026-12-21').status, 'scheduled');
 
-// applyText never blocks a post, and a future date wins over a completion word.
+// applyText never blocks a post. Typed completion words stay open until Status is tapped.
 eq('garbage stays open', L.applyText({ text: 'asdf qqq ???' }, TODAY).status, 'open');
 eq('tomorrow order parks', L.applyText({ text: '2 boxes for Sam tomorrow' }, TODAY).status, 'scheduled');
-eq('delivered post completes', L.applyText({ text: 'Delivered Sam $40 cash' }, TODAY).status, 'done');
+eq('delivered wording stays open', L.applyText({ text: 'Delivered Sam $40 cash' }, TODAY).status, 'open');
+eq('paid wording stays open', L.applyText({ text: 'Paid $80 cash' }, TODAY).status, 'open');
+eq('paid and owes wording stays open', L.applyText({ text: 'Customer A\nPaid $200, owes $10.' }, TODAY).status, 'open');
+eq('done wording stays open', L.applyText({ text: 'Done' }, TODAY).status, 'open');
+eq('owes wording stays open', L.applyText({ text: 'Customer A\nowes $10' }, TODAY).status, 'open');
+eq('editing paid wording stays open', L.applyText({ text: 'Customer A\nPaid $200, owes $10.', status: 'open' }, TODAY).status, 'open');
+eq('status tap still marks done', L.setStatus({ text: 'Customer A\nPaid $200, owes $10.', status: 'open' }, 'close', '2026-12-21T22:10:00Z', 'Paid').status, 'done');
+eq('done post stays done when text is edited', L.applyText({ text: 'Customer A\nPaid $200', status: 'done', done_via: 'tap', outcome: 'Paid' }, TODAY).status, 'done');
 eq('future completion word parks', L.applyText({ text: 'will be delivered Tuesday' }, TODAY).status, 'scheduled');
 eq('new customer flag from text', L.applyText({ text: 'new customer Sam' }, TODAY).first_time, true);
 ok('blank post has no rush flag', !('rush' in L.blankPost('paste')) && !('rush_manual' in L.blankPost('paste')));

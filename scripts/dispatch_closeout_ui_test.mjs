@@ -86,6 +86,10 @@ const statusLabel = 'Status ▾';
 if (faces.plain !== statusLabel || faces.wire !== statusLabel || faces.owes !== statusLabel || faces.trade !== statusLabel || faces.account !== statusLabel || faces.payment !== statusLabel) fail('Status button', JSON.stringify(faces));
 else ok('Open cards show Status instead of a Paid split button');
 
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
+  if (el) el.scrollIntoView({ block: 'center' });
+});
 const split = await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === 'Plain Sam\n$40');
   const row = el && el.querySelector('.dsp-actions-slim');
