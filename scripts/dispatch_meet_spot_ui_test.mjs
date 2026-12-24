@@ -207,7 +207,7 @@ const postedMeet = await page.evaluate(() => {
   const link = el && [...el.querySelectorAll('a.dsp-addr-link')].find(a => /Cheesetoast Restaurant|Cheese Toast/.test(a.textContent.trim()));
   const stop = DspMap.resolveStop({ text: 'Pat Ng\n2 CF\nCheese Toast\n$40', status: 'open' }, window._dspHandle.getState().customers, window._dspHandle.getState().meets);
   return {
-    text: el && el.querySelector('.dsp-text').textContent,
+    text: el && [...el.querySelectorAll('.dsp-text')].map(node => node.textContent).join('\n'),
     href: link && link.getAttribute('href'),
     lat: stop && stop.lat,
     meet: stop && stop.meet && stop.meet.name,

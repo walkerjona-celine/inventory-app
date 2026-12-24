@@ -759,7 +759,14 @@
     return { lead: (plain && plain[1]) || '', qty: '', gap: '', token: (plain && plain[2]) || '', hasQty: false };
   }
   function isPriceLine(line) {
-    return /^\s*\$\s*\d/.test(String(line || '')) || /^\s*\$\s*$/.test(String(line || ''));
+    const t = String(line || '');
+    return /^\s*\$\s*\d/.test(t) || /^\s*\$\s*$/.test(t) || /^\s*\d+(?:[.,]\d{1,2})?\s*\$\s*$/.test(t);
+  }
+  function isBareAmountLine(line) {
+    return /^\s*\d+(?:[.,]\d{1,2})?\s*$/.test(String(line || ''));
+  }
+  function isMoneyOrAmountLine(line) {
+    return isPriceLine(line) || isBareAmountLine(line);
   }
   function isPayOrMemoLine(line) {
     const t = String(line || '').trim();
@@ -1021,7 +1028,7 @@
   }
   function meetLineMatch(line, meets) {
     const raw = String(line || '').trim();
-    if (!raw) return null;
+    if (!raw || isMoneyOrAmountLine(raw)) return null;
     let hit = null;
     (meets || []).map(coerceMeet).forEach(meet => {
       if (hit) return;
@@ -1033,10 +1040,15 @@
   function customerAddressLineMatch(line, customer) {
     if (!customer) return false;
     const raw = String(line || '').trim();
-    if (!raw) return false;
+    if (!raw || isMoneyOrAmountLine(raw)) return false;
+    const nraw = normText(raw);
+    if (!nraw || !/[a-z]/.test(nraw)) return false;
     return savedAddresses(customer).some(addr => {
       const place = addressPlaceLine(addr) || addr.text || '';
-      return place && (normText(raw) === normText(place) || normText(raw).indexOf(normText(place)) === 0 || normText(place).indexOf(normText(raw)) === 0);
+      const nplace = normText(place);
+      if (!nplace) return false;
+      if (nraw === nplace) return true;
+      return nraw.indexOf(nplace) === 0 || nplace.indexOf(nraw) === 0;
     });
   }
   function replaceMeetSpotInText(text, meet, meets, customer) {
@@ -1771,7 +1783,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, postMeetSpot, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, productSuggestOnly, priceAboveCursor, isPriceLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert, replaceMeetSpotInText, clearMeetSpotFromText, meetLineMatch, customerAddressLineMatch,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, productSuggestOnly, priceAboveCursor, isPriceLine, isBareAmountLine, isMoneyOrAmountLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert, replaceMeetSpotInText, clearMeetSpotFromText, meetLineMatch, customerAddressLineMatch,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,

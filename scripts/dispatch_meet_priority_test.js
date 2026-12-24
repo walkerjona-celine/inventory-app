@@ -73,11 +73,21 @@ const future = { text: 'Customer A\nSample Cafe', status: 'scheduled', scheduled
 ok('future-day Meet Spot stays blue', L.meetSpotLook(future, evening, true) && L.meetSpotLook(future, evening, true).tone === 'blue' && !L.meetSpotLook(future, evening, true).urgent);
 
 ok('done Meet Spot returns to normal', L.meetSpotLook({ text: 'Customer A\nSample Cafe', status: 'done', outcome: 'Paid' }, evening, true) == null);
-ok('delivered text returns to normal', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) == null);
+ok('delivered wording on an open Meet Spot still gets a look', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) && L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true).tone === 'blue');
 
 const timedFar = { text: 'Customer B\n$15', status: 'open', meet_time: '17:00', meet_time_manual: true };
 const timedFarLook = L.meetSpotLook(timedFar, afternoon, false);
-ok('timed post more than 60m away is yellow', timedFarLook && timedFarLook.tone === 'yellow' && !timedFarLook.meet && timedFarLook.badge === 'Meet Time · 5:00 PM');
+ok('timed post more than 60m away stays blue', timedFarLook && timedFarLook.tone === 'blue' && !timedFarLook.meet && timedFarLook.badge === 'Meet Time · 5:00 PM');
+
+const timedFuture = { text: 'Customer B\n$15', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '11:00', meet_time_manual: true };
+const timedFutureLook = L.meetSpotLook(timedFuture, evening, false);
+ok('future-day timed post stays blue', timedFutureLook && timedFutureLook.tone === 'blue' && !timedFutureLook.urgent && !timedFutureLook.meet && timedFutureLook.badge === 'Meet Time · 11:00 AM');
+
+const timedFutureSoonClock = { text: 'Customer B\n$15', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '19:10', meet_time_manual: true };
+ok('future-day timed post stays blue even when the clock time is soon', L.meetSpotLook(timedFutureSoonClock, evening, false) && L.meetSpotLook(timedFutureSoonClock, evening, false).tone === 'blue' && !L.meetSpotLook(timedFutureSoonClock, evening, false).urgent);
+
+const timedTodaySoon = { text: 'Customer B\n$15', status: 'open', meet_time: '19:42', meet_time_manual: true };
+ok('today timed post within 60m stays yellow', L.meetSpotLook(timedTodaySoon, evening, false) && L.meetSpotLook(timedTodaySoon, evening, false).tone === 'yellow');
 
 const timedSoon = { text: 'Customer B\n$15', status: 'open', meet_time: '19:42', meet_time_manual: true };
 const timedSoonLook = L.meetSpotLook(timedSoon, evening, false);
