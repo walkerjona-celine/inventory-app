@@ -135,6 +135,16 @@ await page.evaluate(() => {
   const today = L.zoneParts(new Date(), zone).iso;
   const tomorrow = L.addDays(today, 1);
   const stamp = L.zonedIso(today + 'T10:23', zone);
+  const plain = Object.assign(L.blankPost('Riley Chen\n12 Example Street\n2 boxes\n$40'), {
+    id: 'future-plain-preview',
+    text: 'Riley Chen\n12 Example Street\n2 boxes\n$40',
+    status: 'scheduled',
+    scheduled_for: tomorrow,
+    schedule_manual: true,
+    created_at: stamp,
+    updated_at: stamp,
+    by: 'Lee',
+  });
   const post = Object.assign(L.blankPost('Jordan Hale\n40 River Road\nAt 11 am'), {
     id: 'future-timed-preview',
     text: 'Jordan Hale\n40 River Road\nAt 11 am',
@@ -147,23 +157,55 @@ await page.evaluate(() => {
     updated_at: stamp,
     by: 'Lee',
   });
+  st.posts.push(plain);
   st.posts.push(post);
+  window.__store.settings.push({ key: 'dsp:' + plain.id, value: JSON.stringify(plain), updated_at: stamp });
   window.__store.settings.push({ key: 'dsp:' + post.id, value: JSON.stringify(post), updated_at: stamp });
   if (window.applyNight) window.applyNight(true);
   window._dspHandle.softRender();
 });
 await delay(60);
 const preview = await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Jordan Hale/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  function cardLook(needle) {
+    const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '').indexOf(needle) >= 0);
+    if (!el) return null;
+    const statusBtn = el.querySelector('button.dsp-status');
+    const statusBox = statusBtn ? statusBtn.getBoundingClientRect() : null;
+    const statusStyle = statusBtn ? getComputedStyle(statusBtn) : null;
+    const style = getComputedStyle(el);
+    return {
+      tone: el.getAttribute('data-tone') || '',
+      yellow: el.classList.contains('tone-yellow'),
+      timed: el.classList.contains('meet-time'),
+      scheduled: el.classList.contains('scheduled'),
+      banner: el.querySelector('.dsp-meet-banner') ? el.querySelector('.dsp-meet-banner').textContent.trim() : '',
+      bg: style.backgroundColor,
+      border: style.borderTopColor,
+      statusWidth: statusBox ? Math.round(statusBox.width) : 0,
+      statusHeight: statusBox ? Math.round(statusBox.height) : 0,
+      statusBg: statusStyle ? statusStyle.backgroundColor : '',
+      statusColor: statusStyle ? statusStyle.color : '',
+      statusBorder: statusStyle ? statusStyle.borderTopColor : '',
+    };
+  }
   return {
-    tone: el ? (el.getAttribute('data-tone') || '') : '',
-    yellow: !!(el && el.classList.contains('tone-yellow')),
-    banner: el && el.querySelector('.dsp-meet-banner') ? el.querySelector('.dsp-meet-banner').textContent.trim() : '',
+    plain: cardLook('Riley Chen'),
+    timed: cardLook('Jordan Hale'),
     countInFeed: !!(document.getElementById('dsp-count-it') && document.getElementById('dsp-feed').contains(document.getElementById('dsp-count-it'))),
   };
 });
-if (preview.tone !== 'blue' || preview.yellow || preview.banner !== 'Meet Time · 11:00 AM' || !preview.countInFeed) fail('night preview future timed card', JSON.stringify(preview));
-else ok('night preview keeps a future-day timed post blue and Count It in the feed');
+const timedPreview = preview.timed || {};
+const plainPreview = preview.plain || {};
+const sameStatus = preview.plain && preview.timed
+  && Math.abs(plainPreview.statusWidth - timedPreview.statusWidth) <= 1
+  && Math.abs(plainPreview.statusHeight - timedPreview.statusHeight) <= 1
+  && plainPreview.statusBg === timedPreview.statusBg
+  && plainPreview.statusColor === timedPreview.statusColor
+  && plainPreview.statusBorder === timedPreview.statusBorder
+  && plainPreview.bg === timedPreview.bg
+  && plainPreview.border === timedPreview.border;
+if (timedPreview.tone || timedPreview.yellow || timedPreview.timed || timedPreview.banner || !timedPreview.scheduled || !preview.countInFeed || !sameStatus) fail('night preview future timed card', JSON.stringify(preview));
+else ok('night preview keeps a future-day timed post on the plain Future look, including Status button size, and Count It in the feed');
 await page.evaluate(() => {
   const feed = document.getElementById('dsp-feed');
   if (feed) feed.scrollTop = 0;

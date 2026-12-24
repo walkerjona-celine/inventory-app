@@ -70,7 +70,10 @@ ok('alias match with no time is a Meet Spot', !!C.postMeetSpot(noTimeByAlias, me
 eq('alias match with no time stays blue', L.meetSpotLook(noTimeByAlias, afternoon, true).badge, 'Meet Spot');
 
 const future = { text: 'Customer A\nSample Cafe', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '19:10', meet_time_manual: true };
-ok('future-day Meet Spot stays blue', L.meetSpotLook(future, evening, true) && L.meetSpotLook(future, evening, true).tone === 'blue' && !L.meetSpotLook(future, evening, true).urgent);
+ok('future-day Meet Spot has no priority look', L.meetSpotLook(future, evening, true) == null);
+ok('future-day Meet Spot with no time has no priority look', L.meetSpotLook({ text: 'Customer A\nSample Cafe', status: 'scheduled', scheduled_for: '2026-12-22' }, evening, true) == null);
+const dueTodayMeet = { text: 'Customer A\nSample Cafe', status: 'open', scheduled_for: '2026-12-21', surfaced_on: '2026-12-21', meet_time: '19:10', meet_time_manual: true };
+ok('same-day Meet Spot still gets a look', L.meetSpotLook(dueTodayMeet, evening, true) && L.meetSpotLook(dueTodayMeet, evening, true).meet && L.meetSpotLook(dueTodayMeet, evening, true).tone === 'red');
 
 ok('done Meet Spot returns to normal', L.meetSpotLook({ text: 'Customer A\nSample Cafe', status: 'done', outcome: 'Paid' }, evening, true) == null);
 ok('delivered wording on an open Meet Spot still gets a look', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) && L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true).tone === 'blue');
@@ -80,11 +83,17 @@ const timedFarLook = L.meetSpotLook(timedFar, afternoon, false);
 ok('timed post more than 60m away stays blue', timedFarLook && timedFarLook.tone === 'blue' && !timedFarLook.meet && timedFarLook.badge === 'Meet Time · 5:00 PM');
 
 const timedFuture = { text: 'Customer B\n$15', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '11:00', meet_time_manual: true };
-const timedFutureLook = L.meetSpotLook(timedFuture, evening, false);
-ok('future-day timed post stays blue', timedFutureLook && timedFutureLook.tone === 'blue' && !timedFutureLook.urgent && !timedFutureLook.meet && timedFutureLook.badge === 'Meet Time · 11:00 AM');
+ok('future-day timed post has no priority look', L.meetSpotLook(timedFuture, evening, false) == null);
 
 const timedFutureSoonClock = { text: 'Customer B\n$15', status: 'scheduled', scheduled_for: '2026-12-22', meet_time: '19:10', meet_time_manual: true };
-ok('future-day timed post stays blue even when the clock time is soon', L.meetSpotLook(timedFutureSoonClock, evening, false) && L.meetSpotLook(timedFutureSoonClock, evening, false).tone === 'blue' && !L.meetSpotLook(timedFutureSoonClock, evening, false).urgent);
+ok('future-day timed post has no look even when the clock time is soon', L.meetSpotLook(timedFutureSoonClock, evening, false) == null);
+
+const timedDueToday = { text: 'Customer B\n$15', status: 'open', scheduled_for: '2026-12-21', surfaced_on: '2026-12-21', meet_time: '11:00', meet_time_manual: true };
+const timedDueTodayLook = L.meetSpotLook(timedDueToday, evening, false);
+ok('same-day timed post still gets Meet Time styling', timedDueTodayLook && timedDueTodayLook.timed && !timedDueTodayLook.meet && timedDueTodayLook.tone === 'red' && timedDueTodayLook.badge === 'Overdue · 11:00 AM');
+
+const timedDueTodayFar = { text: 'Customer B\n$15', status: 'open', scheduled_for: '2026-12-21', surfaced_on: '2026-12-21', meet_time: '23:00', meet_time_manual: true };
+ok('same-day timed post more than 60m away stays blue', L.meetSpotLook(timedDueTodayFar, evening, false) && L.meetSpotLook(timedDueTodayFar, evening, false).tone === 'blue' && L.meetSpotLook(timedDueTodayFar, evening, false).badge === 'Meet Time · 11:00 PM');
 
 const timedTodaySoon = { text: 'Customer B\n$15', status: 'open', meet_time: '19:42', meet_time_manual: true };
 ok('today timed post within 60m stays yellow', L.meetSpotLook(timedTodaySoon, evening, false) && L.meetSpotLook(timedTodaySoon, evening, false).tone === 'yellow');
