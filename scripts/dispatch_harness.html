@@ -144,6 +144,20 @@ window.__dspPhotoScan = async function (scanId) {
   if (i >= 0) rows[i] = row; else rows.push(row);
   return { ok: true, scanId: scanId };
 };
+window.__dspResolveMapsLink = async function (url) {
+  window.__store.lastMapsUrl = url;
+  if (window.__store.nextMapsResolveError) {
+    const err = new Error(window.__store.nextMapsResolveError);
+    throw err;
+  }
+  return window.__store.nextMapsResolve || {
+    ok: true,
+    lat: 50.123456,
+    lng: -104.654321,
+    address: '123 River Ave, Sample Town, SK',
+    resolved_url: 'https://www.google.com/maps/@50.123456,-104.654321,17z'
+  };
+};
 window.__dspWalletRefresh = async function (date) {
   const tally = window.__store.nextTally || {
     total: 120, cash: 80, etransfer: 40, pickups: 10, expenses: 5, boxes: 3,
