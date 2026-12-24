@@ -61,16 +61,21 @@ await page.evaluate(() => {
 });
 
 const home = await page.evaluate(() => {
-  const btn = [...document.querySelectorAll('button.big')].find(b => /People Who Owe/.test(b.textContent || ''));
+  const labels = [...document.querySelectorAll('button.big')].map(b => b.textContent.trim());
+  const btn = labels.find(t => /People Who Owe/.test(t));
   const badge = document.getElementById('home-owe-badge');
   return {
     hasBtn: !!btn,
     badge: badge ? badge.textContent.trim() : '',
     hidden: badge ? badge.hidden : true,
+    first: labels[0] || '',
+    second: labels[1] || '',
   };
 });
 if (home.hasBtn && home.badge === '0' && !home.hidden) ok('Home shows People Who Owe with a live count badge');
 else fail('Home shows People Who Owe with a live count badge', JSON.stringify(home));
+if (home.first === 'Dispatch' && home.second === 'Retail Night End') ok('Retail Night End sits directly below Dispatch on Home');
+else fail('Retail Night End sits directly below Dispatch on Home', JSON.stringify(home));
 
 await page.click('button[data-h="#/owe"]');
 await page.waitForSelector('#pwo-add');

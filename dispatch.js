@@ -112,7 +112,9 @@ function paintAccess() {
       </div>
       <button type="button" class="big" id="access-add-save">Save access</button>
       <p class="muted">Saving access does not create a password. They sign in with Someone else and the password already on their Depot login.</p>
-    </div>`;
+    </div>
+    <button type="button" class="big alt" data-h="#/password">Change Password</button>`;
+  root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { if (typeof go === 'function') go(b.dataset.h); });
   root.querySelectorAll('[data-save-email]').forEach(btn => btn.onclick = () => saveAccessCard(btn.dataset.saveEmail));
   root.querySelectorAll('[data-remove-email]').forEach(btn => btn.onclick = () => removeAccess(btn.dataset.removeEmail));
   root.querySelectorAll('.access-card').forEach(card => {

@@ -266,9 +266,9 @@ async function viewHome() {
   try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { /* home still opens */ }
   const access = window.DepotAccess && DepotAccess.access;
   const buttons = window.DspLogic ? DspLogic.homeButtons(access) : [
+    { label: 'Retail Night End', hash: '#/retail' },
     { label: 'Inventory', hash: '#/inventory' },
     { label: 'Box Count Tiers', hash: '#/boxtiers' },
-    { label: 'Retail Night End', hash: '#/retail' },
     { label: 'Paid to Main', hash: '#/mainpay' },
     { label: 'Wholesale Accounts', hash: '#/accounts/wholesale' },
     { label: 'Retail Accounts', hash: '#/accounts/retail' },
@@ -277,10 +277,14 @@ async function viewHome() {
   const showPassword = window.DepotAccess && !DepotAccess.canSee('inventory');
   const canOwe = !window.DepotAccess || DepotAccess.canSee('dispatch');
   const oweTile = canOwe && window.PeopleWhoOwe ? PeopleWhoOwe.homeTileHtml() : '';
-  $app.innerHTML = buttons.map(b => b.hash === '#/dispatch'
-      ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>` + oweTile
-      : `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
-    + (canOwe && oweTile && !buttons.some(b => b.hash === '#/dispatch') ? oweTile : '')
+  const oweAfter = buttons.some(b => b.hash === '#/retail') ? '#/retail' : '#/dispatch';
+  $app.innerHTML = buttons.map(b => {
+      const btn = b.hash === '#/dispatch'
+        ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>`
+        : `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`;
+      return btn + (b.hash === oweAfter ? oweTile : '');
+    }).join('')
+    + (canOwe && oweTile && !buttons.some(b => b.hash === oweAfter) ? oweTile : '')
     + (showAccess ? '<button class="big alt" data-h="#/access">Access</button>' : '')
     + (showPassword ? '<button class="big alt" data-h="#/password">Change Password</button>' : '')
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
@@ -333,7 +337,6 @@ async function viewInventoryMenu() {
     <button class="big alt" data-h="#/trades">Trades</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
-    <button class="big alt" data-h="#/password">Change Password</button>
     <p class="prod-edit-entry"><button type="button" class="prod-edit-link" id="prod-edit-open">Product list</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   const open = document.getElementById('prod-edit-open');
