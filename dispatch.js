@@ -492,6 +492,9 @@ const DspUI = {
       held: null,
       pendingIds: new Set(),
       didScroll: false,
+      holdFeedBottom: false,
+      feedScrollProgrammatic: false,
+      feedScrollProgrammaticTimer: null,
       lastIso: '',
       timeZone: L.resolveZone({ intlZone: readBrowserZone() }),
       clock: null,
@@ -577,6 +580,7 @@ const DspUI = {
       ${state.storageOk ? '' : '<p class="card">Dispatch can\'t save yet because the settings store is missing. The rest of Depot is unchanged.</p>'}
       <div id="dsp-feed"></div>
       <button type="button" class="dsp-jump" id="dsp-jump" hidden aria-label="↓ Active" title="↓ Active">↓ Active</button>
+      <button type="button" class="dsp-jump" id="dsp-top" hidden aria-label="↑ Top" title="↑ Top">↑ Top</button>
       </div>
       <div id="dsp-panel" hidden></div>
       <div class="dsp-compose" id="dsp-compose">
@@ -837,20 +841,54 @@ const DspUI = {
       }
       return false;
     }
+    function feedCanScroll() {
+      return feed.scrollHeight > feed.clientHeight + 8;
+    }
+    function feedNearBottom() {
+      return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 36;
+    }
+    function pinFeedToBottom() {
+      state.feedScrollProgrammatic = true;
+      feed.scrollTop = feed.scrollHeight;
+      clearTimeout(state.feedScrollProgrammaticTimer);
+      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 0);
+    }
+    function placeJumpPill(jump) {
+      const head = root.querySelector('.dsp-head');
+      jump.style.top = ((head ? head.offsetHeight : 44) + 8) + 'px';
+      jump.style.bottom = 'auto';
+    }
     function paintJump() {
       const jump = root.querySelector('#dsp-jump');
+      const topBtn = root.querySelector('#dsp-top');
       const open = document.getElementById('dsp-active');
       const scroller = feed;
-      if (!jump || !scroller) return;
-      if (!open || state.tab !== 'feed' || state.editingId) { jump.hidden = true; return; }
+      if (!scroller) return;
+      if (!open || state.tab !== 'feed' || state.editingId) {
+        if (jump) jump.hidden = true;
+        if (topBtn) topBtn.hidden = true;
+        return;
+      }
       const box = scroller.getBoundingClientRect();
-      const target = open.getBoundingClientRect();
-      jump.hidden = target.top <= box.bottom - 24 && target.bottom >= box.top + 8;
-      if (!jump.hidden) {
-        const head = root.querySelector('.dsp-head');
-        jump.style.top = ((head ? head.offsetHeight : 44) + 8) + 'px';
-        jump.style.bottom = 'auto';
-        if (jumpHitsFeedButtons(jump)) jump.hidden = true;
+      const hitsFeed = el => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return r.top <= box.bottom - 8 && r.bottom >= box.top + 8;
+      };
+      const activeInView = hitsFeed(open) || [...feed.querySelectorAll('article[data-band="active"]')].some(hitsFeed);
+      if (jump) {
+        jump.hidden = activeInView;
+        if (!jump.hidden) {
+          placeJumpPill(jump);
+          if (jumpHitsFeedButtons(jump)) jump.hidden = true;
+        }
+      }
+      if (topBtn) {
+        topBtn.hidden = !activeInView || !feedCanScroll() || scroller.scrollTop <= 24 || (jump && !jump.hidden);
+        if (!topBtn.hidden) {
+          placeJumpPill(topBtn);
+          if (jumpHitsFeedButtons(topBtn)) topBtn.hidden = true;
+        }
       }
     }
     function touchLocal(id, updatedAt) {
@@ -1359,6 +1397,7 @@ const DspUI = {
         loadPhoto(id).then(rec => {
           if (!rec || !rec.data || state.destroyed) return;
           document.querySelectorAll('img[data-photo-id="' + String(id).replace(/"/g, '') + '"]').forEach(el => { el.src = rec.data; });
+          if (state.holdFeedBottom) pinFeedToBottom();
           if (state.lightbox) paintLightbox();
         });
       });
@@ -3552,6 +3591,8 @@ const DspUI = {
       const ordered = L.orderPosts(visible, now, frozen);
       const past = L.pastDonePosts(state.posts, today, state.timeZone);
       const y = feed.scrollTop;
+      const pinBottom = !!(state.holdFeedBottom && state.didScroll);
+      state.feedScrollProgrammatic = true;
       const sections = [
         ['done', 'Done', 'dsp-done', ''],
         ['scheduled', 'Future Post', 'dsp-scheduled', ''],
@@ -3610,17 +3651,23 @@ const DspUI = {
         portalEditWindow();
         paintEditSuggest();
       }
-      feed.scrollTop = y;
-      hydratePhotos(feed);
-      if (state.editingId) hydratePhotos(document.getElementById('dsp-edit-wrap'));
-      bindEditPhotoFile();
       if (!state.didScroll) {
         state.didScroll = true;
         if (state.posts.length) {
           const el = document.getElementById('dsp-active');
           if (el) el.scrollIntoView({ block: 'start' });
         }
+      } else if (pinBottom) {
+        feed.scrollTop = feed.scrollHeight;
+      } else {
+        feed.scrollTop = y;
       }
+      hydratePhotos(feed);
+      if (state.editingId) hydratePhotos(document.getElementById('dsp-edit-wrap'));
+      bindEditPhotoFile();
+      if (pinBottom && state.didScroll) feed.scrollTop = feed.scrollHeight;
+      clearTimeout(state.feedScrollProgrammaticTimer);
+      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 0);
       stick();
       paintJump();
       syncModalChrome();
@@ -3938,8 +3985,17 @@ const DspUI = {
       state.pendingIds.add(post.id);
       if (state.held) state.held = keepPending(state.held);
       touchLocal(post.id, post.updated_at);
+      const prevBand = prevPost ? L.bandOf(prevPost) : '';
+      const nextBand = L.bandOf(post);
+      const closedToDone = nextBand === 'done' && prevBand && prevBand !== 'done';
+      const undoneFromDone = prevBand === 'done' && nextBand !== 'done';
+      if (closedToDone && (state.holdFeedBottom || feedNearBottom())) state.holdFeedBottom = true;
       renderFeed({ force: true });
-      reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
+      if (!closedToDone && !undoneFromDone) {
+        reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
+      } else if (state.holdFeedBottom) {
+        pinFeedToBottom();
+      }
       if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); rememberCache(); return; }
       await queueOrSave('post', post);
       if (gone.length) await dropRemovedMedia(gone);
@@ -4553,10 +4609,18 @@ const DspUI = {
     root.querySelector('#dsp-post').onclick = () => postNow();
     if (window.DspPush) DspPush.bindAlertsButton(document.getElementById('dsp-push-alerts'));
     root.querySelector('#dsp-jump').onclick = () => {
+      state.holdFeedBottom = false;
       const el = document.getElementById('dsp-active');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
-    feed.addEventListener('scroll', paintJump);
+    root.querySelector('#dsp-top').onclick = () => {
+      state.holdFeedBottom = false;
+      feed.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    feed.addEventListener('scroll', () => {
+      if (!state.feedScrollProgrammatic && state.holdFeedBottom && !feedNearBottom()) state.holdFeedBottom = false;
+      paintJump();
+    });
     function openGoogleSheet() {
       closeSheet();
       pause();
@@ -4861,6 +4925,7 @@ const DspUI = {
         clearInterval(state.poll);
         clearInterval(state.meetClock);
         clearTimeout(state.resumeTimer);
+        clearTimeout(state.feedScrollProgrammaticTimer);
         if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('online', onOnline);

@@ -123,6 +123,23 @@ await setComposer(page, 'Pat\n18 River\n2 c');
 const qtyC = await suggestState(page);
 if (!qtyC.labels.some(t => /\bCF\b/.test(t)) || qtyC.kinds.some(k => k !== 'product')) fail('2 c product suggestions', JSON.stringify(qtyC));
 else ok('typing 2 c shows matching product abbreviation choices');
+
+await setComposer(page, 'Pat\n18 River\n3 c');
+const qty3C = await suggestState(page);
+if (!qty3C.labels.some(t => /\bCF\b/.test(t)) || qty3C.kinds.some(k => k !== 'product') || qty3C.labels.some(t => /Meet ·/.test(t))) fail('3 c product-only suggestions', JSON.stringify(qty3C));
+else ok('typing 3 c shows a pure product suggestion row');
+
+await setComposer(page, 'Pat\n18 River\n3 co');
+const qty3Co = await suggestState(page);
+if (!qty3Co.labels.some(t => /\bCO\b/.test(t)) || qty3Co.kinds.some(k => k !== 'product') || qty3Co.labels.some(t => /Meet ·/.test(t))) fail('3 co product-only suggestions', JSON.stringify(qty3Co));
+else ok('typing 3 co shows a pure product suggestion row');
+
+await setComposer(page, 'Pat\n18 River\nco');
+const bareCo = await suggestState(page);
+if (!bareCo.labels.some(t => /\bCO\b/.test(t)) || bareCo.kinds.some(k => k !== 'product') || bareCo.labels.some(t => /Meet ·/.test(t))) fail('bare co product-only suggestions', JSON.stringify(bareCo));
+else ok('typing co on a later line shows a pure product suggestion row');
+
+await setComposer(page, 'Pat\n18 River\n2 c');
 await page.evaluate(() => {
   const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => el.dataset.insert === 'CF');
   if (chip) chip.click();

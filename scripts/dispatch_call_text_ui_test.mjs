@@ -13,7 +13,7 @@ const PHONE = '306-555-0100';
 const DIGITS = '3065550100';
 const DEFAULTS = [
   "I'm on my way!",
-  'Be there in 5 minutes',
+  'In 5 minutes',
   '10 minutes',
   '15 minutes',
   'Just pulled up / outside now',
