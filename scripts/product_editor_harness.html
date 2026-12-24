@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<title>Depot</title>
+<link rel="stylesheet" href="../style.css" id="app-style">
+</head>
+<body>
+<header id="top"><button id="homeBtn" class="link" hidden>&larr; Home</button><span id="title">Depot</span><span id="who"></span></header>
+<main id="app"><p class="muted">Loading&hellip;</p></main>
+<div id="toast" hidden></div>
+<script>
+window.APP_CONFIG = {
+  url: 'https://example.invalid',
+  key: 'test',
+  people: [
+    { name: 'Lee', email: 'lee@inventory.local' },
+    { name: 'Habeeb', email: 'habeeb@inventory.local' }
+  ],
+  categoryCosts: { Regular: 1, Slims: 1 }
+};
+window.__store = {
+  nextProductId: 4,
+  products: [
+    { id: 1, code: 'AP', display_name: 'Alpha Pack', family: 'Regular', cartons_per_box: 50, sort_order: 1, active: true, aliases: null },
+    { id: 2, code: 'RS', display_name: 'River Slim', family: 'Slims', cartons_per_box: 30, sort_order: 2, active: true, aliases: null },
+    { id: 3, code: 'NP', display_name: 'North Pack', family: 'Regular', cartons_per_box: 25, sort_order: 3, active: true, aliases: null }
+  ],
+  locations: [
+    { id: 1, code: 'MAIN', display_name: 'Main', sort_order: 1, active: true, has_loose_cartons: true }
+  ],
+  people: [
+    { user_id: 'u-lee', display_name: 'Lee' },
+    { user_id: 'u-sam', display_name: 'Sam' }
+  ],
+  counts: [],
+  movements: [
+    { id: 11, move_date: '2026-12-20', product_id: 1, move_type: 'restock_in', quantity_boxes: 2, stock_delta: 2 }
+  ],
+  settings: [
+    { key: 'access:role:lee@inventory.local', value: '{"role":"full"}' },
+    { key: 'products:aliases', value: JSON.stringify({ byId: { 1: ['alpha pack box', 'ap carton'] }, updated_at: '2026-12-20T12:00:00.000Z' }) }
+  ],
+  session: { user: { id: 'u-lee', email: 'lee@inventory.local', user_metadata: {} } }
+};
+window.supabase = {
+  createClient() {
+    return {
+      auth: {
+        async getSession() { return { data: { session: window.__store.session } }; },
+        onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
+        async signOut() { window.__store.session = null; return { error: null }; },
+        async signInWithPassword() { return { error: null }; },
+        async updateUser() { return { error: null }; }
+      },
+      from(table) {
+        const st = { table, filters: [], like: null, op: 'select', payload: null, cols: '*', wantSelect: false };
+        const b = {
+          select(cols) { st.cols = cols || '*'; st.wantSelect = true; return b; },
+          eq(col, val) { st.filters.push([col, val]); return b; },
+          like(col, pat) { st.like = [col, pat]; return b; },
+          not() { return b; },
+          order() { return b; },
+          limit() { return b; },
+          range() { return b; },
+          gte() { return b; },
+          in() { return b; },
+          upsert(row) { st.op = 'upsert'; st.payload = row; return b; },
+          insert(row) { st.op = 'insert'; st.payload = row; return b; },
+          update(row) { st.op = 'update'; st.payload = row; return b; },
+          delete() { st.op = 'delete'; return b; },
+          then(resolve, reject) { return Promise.resolve(run(st)).then(resolve, reject); }
+        };
+        return b;
+      }
+    };
+  }
+};
+function matchLike(key, pat) {
+  const prefix = String(pat || '').endsWith('%') ? String(pat).slice(0, -1) : String(pat || '');
+  return String(key || '').startsWith(prefix);
+}
+function applyFilters(rows, st) {
+  let out = rows.slice();
+  st.filters.forEach(([col, val]) => { out = out.filter(r => r[col] == val); });
+  return out;
+}
+function run(st) {
+  if (st.table === 'people') return { data: window.__store.people.slice(), error: null };
+  if (st.table === 'locations') return { data: window.__store.locations.slice(), error: null };
+  if (st.table === 'counts') return { data: applyFilters(window.__store.counts, st), error: null };
+  if (st.table === 'movements') return { data: applyFilters(window.__store.movements, st), error: null };
+  if (st.table === 'products') {
+    if (st.cols && String(st.cols).indexOf('aliases') >= 0 && window.__store.products[0] && !Object.prototype.hasOwnProperty.call(window.__store.products[0], 'aliases')) {
+      return { data: null, error: { message: 'column products.aliases does not exist' } };
+    }
+    if (st.op === 'insert') {
+      const row = Object.assign({ id: window.__store.nextProductId++, active: true, aliases: null }, st.payload);
+      window.__store.products.push(row);
+      return { data: st.wantSelect ? [row] : row, error: null };
+    }
+    if (st.op === 'update') {
+      const rows = applyFilters(window.__store.products, st);
+      rows.forEach(r => Object.assign(r, st.payload));
+      return { data: rows, error: null };
+    }
+    if (st.op === 'delete') {
+      return { data: null, error: { message: 'hard delete is not used' } };
+    }
+    return { data: applyFilters(window.__store.products, st).slice().sort((a, b) => a.sort_order - b.sort_order), error: null };
+  }
+  if (st.table !== 'app_settings') return { data: [], error: null };
+  const rows = window.__store.settings;
+  if (st.op === 'upsert') {
+    const row = st.payload;
+    const i = rows.findIndex(r => r.key === row.key);
+    if (i >= 0) rows[i] = Object.assign({}, rows[i], row);
+    else rows.push(Object.assign({}, row));
+    return { data: row, error: null };
+  }
+  if (st.op === 'delete') {
+    const key = (st.filters.find(f => f[0] === 'key') || [])[1];
+    window.__store.settings = rows.filter(r => r.key !== key);
+    return { data: null, error: null };
+  }
+  let out = rows.slice();
+  if (st.like) out = out.filter(r => matchLike(r.key, st.like[1]));
+  st.filters.forEach(([col, val]) => { out = out.filter(r => r[col] === val); });
+  return { data: out, error: null };
+}
+</script>
+<script src="../product-catalog.js"></script>
+<script src="../nightend-notes.js"></script>
+<script src="../app.js"></script>
+<script src="../accounts.js"></script>
+<script src="../boxtiers.js"></script>
+<script src="../dispatch-logic.js"></script>
+<script src="../dispatch-contacts.js"></script>
+<script src="../dispatch-map.js"></script>
+<script src="../dispatch-sync.js"></script>
+<script src="../dispatch-directory.js"></script>
+<script src="../dispatch.js"></script>
+</body>
+</html>

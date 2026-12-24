@@ -189,6 +189,11 @@ body.dsp-on header #who { display: none; }
 .dsp-topclock { flex: 0 0 auto; display: flex; align-items: center; margin: 0 0 0 auto; }
 #dsp-clock { line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; font-size: 15px; white-space: nowrap; }
 .home-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 30px; }
+.prod-edit-entry { margin: 28px 0 8px; text-align: center; }
+.prod-edit-link { background: none; border: 0; color: #7b8794; font-size: 14px; padding: 8px; text-decoration: underline; }
+.prod-card.archived { opacity: .82; }
+.prod-card textarea, #pe-aliases { display: block; width: 100%; min-height: 88px; font-size: 18px; }
+#pe-family { margin-bottom: 8px; }
 .home-foot .chip { min-width: 96px; font-weight: 800; }
 .home-dispatch-wrap { position: relative; }
 .home-dispatch-wrap .big { padding-right: 52px; }
@@ -618,6 +623,7 @@ body.night .dsp-map-canvas { background: #1A1E24; }
 body.night .dsp-sheet-extra { border-top-color: #2F3640; }
 body.night .dsp-badge, body.night .flagtag { background: #223142; color: #9CC4EC; border-color: #2F3640; }
 body.night .home-foot .chip { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
+body.night .prod-edit-link { color: #9AA4B2; }
 
 /* Call / Text sheet and quick-text templates (v20261222j) */
 .dsp-call-sheet .dsp-call-phone { margin: 4px 0 12px; font-size: 28px; font-weight: 800; letter-spacing: .02em; text-align: center; }
