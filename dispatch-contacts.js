@@ -714,7 +714,7 @@
     { code: 'CS_REAL', display_name: 'CS R', active: true },
     { code: 'CS_R', display_name: 'CS R (25 pac)', active: true },
   ];
-  function aliasesForProduct(display, code) {
+  function aliasesForProduct(display, code, liveAliases, aliasesSaved) {
     const names = [];
     const add = value => {
       const t = String(value || '').trim();
@@ -722,6 +722,11 @@
     };
     add(display);
     add(code);
+    if (aliasesSaved && Array.isArray(liveAliases)) {
+      liveAliases.forEach(add);
+      return names;
+    }
+    if (Array.isArray(liveAliases)) liveAliases.forEach(add);
     (PRODUCT_ALIASES[display] || []).forEach(add);
     Object.keys(PRODUCT_ALIASES).forEach(key => {
       if (compactProduct(key) === compactProduct(display)) PRODUCT_ALIASES[key].forEach(add);
@@ -740,11 +745,12 @@
       const key = compactProduct(label) + '|' + compactProduct(code);
       if (seen[key]) return;
       seen[key] = true;
+      const liveAliases = raw.aliasList || raw.aliases;
       out.push({
         code: code,
         abbrev: label,
         label: label,
-        aliases: aliasesForProduct(label, code),
+        aliases: aliasesForProduct(label, code, liveAliases, !!raw.aliasesSaved),
       });
     });
     return out;
@@ -1783,7 +1789,7 @@
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, postMeetSpot, usualMeetFor,
-    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, parseProductLine, productSuggestOpen, productSuggestOnly, priceAboveCursor, isPriceLine, isBareAmountLine, isMoneyOrAmountLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert, replaceMeetSpotInText, clearMeetSpotFromText, meetLineMatch, customerAddressLineMatch,
+    postNudges, nudgeLabel, customerPlaceLine, savedAddresses, customerNeedsChoice, customerInsertChoices, defaultCustomerInsert, customerInsertText, customerPrimaryPhone, customerPreviewLine, explicitAddressInPost, suggestComposer, applyComposerInsert, composerToken, seedMeetSpots, productCatalog, aliasesForProduct, parseProductLine, productSuggestOpen, productSuggestOnly, priceAboveCursor, isPriceLine, isBareAmountLine, isMoneyOrAmountLine, meetSpotInsertText, suggestMeetSpots, applyMeetSpotInsert, replaceMeetSpotInText, clearMeetSpotFromText, meetLineMatch, customerAddressLineMatch,
     parseVcf, customerToVcf, customersToVcf, parseCsv, customersToCsv, customersToGoogleCsv, GOOGLE_CSV_HEADERS, parseContactFile,
     findDuplicate, mergeCustomers, previewImport, applyImport,
     isPostKey, customerKey, meetKey, meetSeedKey,
