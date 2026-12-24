@@ -1787,7 +1787,14 @@ const DspUI = {
       });
       return { posts: nextPosts, customers: nextCust, meets: nextMeets };
     }
+    function customersAreaTab(tab) {
+      return tab === 'customers' || tab === 'import';
+    }
+    function clearCustomerSearch() {
+      state.custQuery = '';
+    }
     function paintTabs() {
+      if (!customersAreaTab(state.tab)) clearCustomerSearch();
       const wrap = root.querySelector('#dsp-tabs-wrap');
       if (wrap) wrap.innerHTML = DspDir.tabsHtml(state.tab);
       if (typeof persistDispatchTab === 'function') persistDispatchTab(state.tab);
@@ -5209,6 +5216,7 @@ const DspUI = {
       pull,
       destroy() {
         saveDraft();
+        clearCustomerSearch();
         state.destroyed = true;
         state.editingId = null;
         clearInterval(state.clock);
