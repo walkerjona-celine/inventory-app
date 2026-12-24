@@ -160,7 +160,7 @@ const alertsHead = await page.evaluate(() => {
   };
 });
 if (alertsHead.pocket || alertsHead.sheet || alertsHead.alerts !== 'Alerts' || !alertsHead.inHeader || !alertsHead.countIt) fail('alerts toolbar', JSON.stringify(alertsHead));
-else ok('Alerts stays a compact header bell and Count It sits on the Dispatch strip');
+else ok('Alerts stays a compact header bell and Count It stays available on the feed');
 
 await page.click('#dsp-plus');
 const drawer = await page.evaluate(() => ({

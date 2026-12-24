@@ -839,7 +839,7 @@
       return look('blue', 'Meet Spot · ' + label, delta);
     }
     if (!futureDay && delta <= 60) return look('yellow', 'In ' + delta + ' min · ' + label, delta);
-    return look('yellow', 'Meet Time · ' + label, delta);
+    return look('blue', 'Meet Time · ' + label, delta);
   }
   function isNote(post) {
     return !!(post && (post.is_note || post.kind === 'note'));
