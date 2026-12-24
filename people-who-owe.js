@@ -780,21 +780,8 @@
     setLeaveGuard();
   }
 
-  async function refreshHomeBadge() {
-    const badge = document.getElementById('home-owe-badge');
-    if (!badge) return;
-    try {
-      const posts = await loadAll();
-      const n = posts.length;
-      badge.textContent = String(n);
-      badge.hidden = false;
-    } catch (e) {
-      badge.hidden = true;
-    }
-  }
-
   function homeTileHtml() {
-    return `<div class="home-dispatch-wrap"><button class="big" data-h="#/owe">People Who Owe</button><span class="home-unread-badge" id="home-owe-badge">0</span></div>`;
+    return `<button class="big" data-h="#/owe">People Who Owe</button>`;
   }
 
   const api = {
@@ -804,7 +791,7 @@
     matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, formatFromDispatch,
     buildFromDispatch, loadAll, save, saveAll, remove, ensureFromDispatch, loadCustomers,
     hasSortOrder, nextSortOrder, withSortOrder, movePost, suggestComposer, applyComposerInsert,
-    viewPeopleWhoOwe, refreshHomeBadge, homeTileHtml, pwoTeardown,
+    viewPeopleWhoOwe, homeTileHtml, pwoTeardown,
   };
   root.PeopleWhoOwe = api;
   root.viewPeopleWhoOwe = viewPeopleWhoOwe;
