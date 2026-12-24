@@ -877,8 +877,18 @@ const DspUI = {
     function syncFeedComposerPad() {
       if (!feed) return;
       const obscured = feedObscuredBottom();
-      const next = (obscured > 1 ? Math.ceil(obscured + 16) : 8) + 'px';
+      const next = (obscured > 1 ? Math.ceil(obscured + 20) : 16) + 'px';
       if (feed.style.paddingBottom !== next) feed.style.paddingBottom = next;
+    }
+    function setFeedScrollTop(next) {
+      if (!feed) return;
+      const max = Math.max(0, feed.scrollHeight - feed.clientHeight);
+      const top = Math.max(0, Math.min(max, Number(next) || 0));
+      markFeedScrollProgrammatic();
+      feed.scrollTop = top;
+      if (Math.abs((feed.scrollTop || 0) - top) > 1) {
+        try { feed.scrollTo(0, top); } catch (e) { feed.scrollTop = top; }
+      }
     }
     function pageScrollRoot() {
       return document.scrollingElement || document.documentElement || document.body;
@@ -895,15 +905,12 @@ const DspUI = {
     }
     function pinFeedToBottom() {
       markFeedScrollProgrammatic();
+      syncDirVisibleFrame();
       syncFeedComposerPad();
       const max = Math.max(0, feed.scrollHeight - feed.clientHeight);
-      feed.scrollTop = max;
-      feed.scrollTop = feed.scrollHeight;
-      const rootEl = pageScrollRoot();
-      if (rootEl && rootEl.scrollHeight > rootEl.clientHeight + 1) {
-        rootEl.scrollTop = rootEl.scrollHeight;
-        window.scrollTo(0, rootEl.scrollHeight);
-      }
+      setFeedScrollTop(max);
+      setFeedScrollTop(feed.scrollHeight);
+      if ((window.scrollY || window.pageYOffset || 0) > 0) window.scrollTo(0, 0);
     }
     function feedVisibleLimits() {
       syncFeedComposerPad();
@@ -914,7 +921,7 @@ const DspUI = {
       const frameTop = Number(frame.top) || 0;
       return {
         top: Math.max(feedBox.top, frameTop) + 8,
-        bottom: Math.min(feedBox.bottom, composeTop, visibleViewportBottom()) - 8,
+        bottom: Math.min(feedBox.bottom, composeTop, visibleViewportBottom()) - 12,
       };
     }
     function markFeedScrollProgrammatic() {
@@ -931,8 +938,8 @@ const DspUI = {
       const nameBox = name.getBoundingClientRect();
       const statusBox = status ? status.getBoundingClientRect() : r;
       return nameBox.top >= limits.top - 2
-        && statusBox.bottom <= limits.bottom + 2
-        && r.bottom <= limits.bottom + 4
+        && statusBox.bottom <= limits.bottom + 1
+        && r.bottom <= limits.bottom + 2
         && r.top >= limits.top - 4;
     }
     function placeJumpPill(jump) {
@@ -1724,6 +1731,7 @@ const DspUI = {
     }
     function reveal(el) {
       if (!el) return;
+      syncDirVisibleFrame();
       const limits = feedVisibleLimits();
       const viewH = limits.bottom - limits.top;
       let r = el.getBoundingClientRect();
@@ -1737,12 +1745,30 @@ const DspUI = {
       } else if (r.top < limits.top) {
         delta = r.top - limits.top;
       }
-      if (delta) feed.scrollTop += delta;
+      if (delta) setFeedScrollTop(feed.scrollTop + delta);
       r = el.getBoundingClientRect();
-      if (r.height <= viewH + 2 && r.top < limits.top) feed.scrollTop += r.top - limits.top;
+      if (r.height <= viewH + 2 && r.top < limits.top) setFeedScrollTop(feed.scrollTop + (r.top - limits.top));
       r = el.getBoundingClientRect();
-      if (r.bottom > limits.bottom + 1) scrollWindowBy(r.bottom - limits.bottom);
-      else if (r.top < limits.top - 1) scrollWindowBy(r.top - limits.top);
+      if (r.bottom > limits.bottom + 1) {
+        setFeedScrollTop(feed.scrollTop + (r.bottom - limits.bottom));
+        r = el.getBoundingClientRect();
+        if (r.bottom > limits.bottom + 1) scrollWindowBy(r.bottom - limits.bottom);
+      } else if (r.top < limits.top - 1) {
+        setFeedScrollTop(feed.scrollTop + (r.top - limits.top));
+        r = el.getBoundingClientRect();
+        if (r.top < limits.top - 1) scrollWindowBy(r.top - limits.top);
+      }
+      r = el.getBoundingClientRect();
+      if (r.bottom > limits.bottom + 1 || (r.height <= viewH + 2 && r.top < limits.top - 1)) {
+        try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* keep the scrollTop path */ }
+        const nextLimits = feedVisibleLimits();
+        r = el.getBoundingClientRect();
+        if (r.bottom > nextLimits.bottom) setFeedScrollTop(feed.scrollTop + (r.bottom - nextLimits.bottom));
+        r = el.getBoundingClientRect();
+        if (r.height <= (nextLimits.bottom - nextLimits.top) + 2 && r.top < nextLimits.top) {
+          setFeedScrollTop(feed.scrollTop + (r.top - nextLimits.top));
+        }
+      }
     }
     function cancelPostedReveal() {
       state.postedRevealToken = (state.postedRevealToken || 0) + 1;
@@ -1762,6 +1788,7 @@ const DspUI = {
       if (!postId || state.destroyed) return;
       const el = feed.querySelector('[data-id="' + String(postId).replace(/"/g, '') + '"]');
       if (!el) return;
+      syncDirVisibleFrame();
       syncFeedComposerPad();
       reveal(el);
       const band = el.dataset.band;
@@ -1771,8 +1798,7 @@ const DspUI = {
           const before = feed.scrollTop;
           pinFeedToBottom();
           if (!postedCardFullyVisible(el)) {
-            markFeedScrollProgrammatic();
-            feed.scrollTop = before;
+            setFeedScrollTop(before);
             reveal(el);
           }
         }
@@ -1787,6 +1813,7 @@ const DspUI = {
       state.postedRevealId = postId;
       const run = () => {
         if (state.destroyed || state.postedRevealToken !== token) return;
+        syncDirVisibleFrame();
         showPostedCard(postId);
       };
       run();
@@ -1794,7 +1821,7 @@ const DspUI = {
         run();
         requestAnimationFrame(run);
       });
-      state.postedRevealTimers = [150, 350, 550].map(ms => setTimeout(run, ms));
+      state.postedRevealTimers = [120, 280, 450, 700, 1000, 1400].map(ms => setTimeout(run, ms));
       const onViewport = () => run();
       window.addEventListener('resize', onViewport);
       if (window.visualViewport) {
@@ -1810,12 +1837,13 @@ const DspUI = {
       };
       const onUserScrollIntent = () => {
         if (state.postedRevealToken !== token) return;
+        if (state.feedScrollProgrammatic) return;
         cancelPostedReveal();
       };
-      feed.addEventListener('touchstart', onUserScrollIntent, { passive: true });
+      feed.addEventListener('scroll', onUserScrollIntent, { passive: true });
       feed.addEventListener('wheel', onUserScrollIntent, { passive: true });
       const stopUser = () => {
-        feed.removeEventListener('touchstart', onUserScrollIntent);
+        feed.removeEventListener('scroll', onUserScrollIntent);
         feed.removeEventListener('wheel', onUserScrollIntent);
       };
       state.postedRevealViewportOff = stopViewport;
@@ -1828,7 +1856,7 @@ const DspUI = {
         if (state.postedRevealViewportOff === stopViewport) state.postedRevealViewportOff = null;
         if (state.postedRevealUserOff === stopUser) state.postedRevealUserOff = null;
         state.postedRevealId = '';
-      }, 800));
+      }, 1800));
     }
     function overlayQueued(posts, customers, meets) {
       if (!window.DspSync) return { posts: posts, customers: customers, meets: meets };
@@ -1884,7 +1912,7 @@ const DspUI = {
         paintPanel();
       } else {
         dropLeaflet();
-        clearDirVisibleFrame();
+        syncDirVisibleFrame();
         if (text && !String(text.value || '').trim()) restoreDraft();
         if (text && String(text.value || '').trim()) growComposer();
       }
@@ -2277,7 +2305,9 @@ const DspUI = {
     function syncVisibleViewportVar() {
       const frame = visibleFrame();
       const height = Math.max(0, Number(frame.height) || 0);
+      const top = Math.max(0, Number(frame.top) || 0);
       document.documentElement.style.setProperty('--dsp-vvh', height + 'px');
+      document.documentElement.style.setProperty('--dsp-vv-top', top + 'px');
     }
     function placeOverlay(el) {
       if (!el) return;
@@ -2930,20 +2960,38 @@ const DspUI = {
     }
     function syncDirVisibleFrame() {
       syncVisibleViewportVar();
+      const frame = visibleFrame();
+      const top = Math.max(0, Number(frame.top) || 0);
+      const height = Math.max(0, Number(frame.height) || window.innerHeight || 0);
+      const modalLock = document.body.classList.contains('dsp-modal-lock');
+      const feedOn = document.body.classList.contains('dsp-feed') && state.tab === 'feed';
+      if (feedOn && !modalLock) {
+        document.body.classList.add('dsp-vv-short');
+        document.body.style.top = top + 'px';
+        document.body.style.height = height + 'px';
+        if ((window.scrollY || window.pageYOffset || 0) > 0) window.scrollTo(0, 0);
+        return;
+      }
       const dir = document.body.classList.contains('dsp-dir');
       const modal = !!(document.getElementById('dsp-sheet') || state.editingId);
       const short = dir && !modal && keyboardViewportShort();
       document.body.classList.toggle('dsp-vv-short', short);
       if (short) {
-        const frame = visibleFrame();
-        document.body.style.height = Math.max(0, Number(frame.height) || 0) + 'px';
+        document.body.style.height = height + 'px';
         return;
       }
-      if (!document.body.classList.contains('dsp-modal-lock')) document.body.style.height = '';
+      if (!modalLock) {
+        document.body.style.height = '';
+        document.body.style.top = '';
+      }
     }
     function clearDirVisibleFrame() {
       document.body.classList.remove('dsp-vv-short');
-      if (!document.body.classList.contains('dsp-modal-lock')) document.body.style.height = '';
+      document.documentElement.style.removeProperty('--dsp-vv-top');
+      if (!document.body.classList.contains('dsp-modal-lock')) {
+        document.body.style.height = '';
+        document.body.style.top = '';
+      }
     }
     function revealSuggestPane(list) {
       if (!list) return;
@@ -3950,6 +3998,7 @@ const DspUI = {
           <button type="button" class="dsp-count-it" id="dsp-count-it" data-act="count-it">Count It</button>
         </div>
         ${body}
+        <div class="dsp-feed-clearance" aria-hidden="true"></div>
       </div>`;
     }
     function renderFeed(opts) {
@@ -4991,11 +5040,9 @@ const DspUI = {
     };
     feed.addEventListener('scroll', () => {
       if (!state.feedScrollProgrammatic && state.holdFeedBottom && !feedNearBottom()) state.holdFeedBottom = false;
+      if (!state.feedScrollProgrammatic && state.postedRevealId) cancelPostedReveal();
       paintJump();
     });
-    feed.addEventListener('touchstart', () => {
-      if (state.postedRevealId) cancelPostedReveal();
-    }, { passive: true });
     feed.addEventListener('wheel', () => {
       if (state.postedRevealId) cancelPostedReveal();
     }, { passive: true });
@@ -5116,6 +5163,7 @@ const DspUI = {
         shrinkComposer();
         if (text) text.blur();
         pinMissingStops();
+        syncDirVisibleFrame();
         scheduleShowPostedCard(post.id);
       } finally { state.saving = false; }
     }
@@ -5287,7 +5335,7 @@ const DspUI = {
       window.visualViewport.addEventListener('resize', state.onSuggestViewport);
       window.visualViewport.addEventListener('scroll', state.onSuggestViewport);
     }
-    syncVisibleViewportVar();
+    syncDirVisibleFrame();
     function onVisible() {
       if (document.visibilityState === 'visible' && !state.destroyed) { tick(); pull(); }
     }
