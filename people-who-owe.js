@@ -370,7 +370,6 @@
       <div class="pwo-shell">
         <div id="pwo-feed-wrap">
           <div id="pwo-feed"></div>
-          <button type="button" class="dsp-jump pwo-jump" id="pwo-jump" hidden aria-label="↓ Bottom" title="↓ Bottom">↓ Bottom</button>
           <button type="button" class="dsp-jump pwo-jump" id="pwo-top" hidden aria-label="↑ Top" title="↑ Top">↑ Top</button>
         </div>
         <div class="dsp-compose pwo-compose" id="pwo-compose">
@@ -499,21 +498,10 @@
     const feed = feedEl();
     return !!(feed && feed.scrollHeight - feed.clientHeight > 24);
   }
-  function feedNearBottom() {
-    const feed = feedEl();
-    if (!feed) return true;
-    return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 36;
-  }
   function markFeedScrollProgrammatic() {
     ui.feedScrollProgrammatic = true;
     clearTimeout(ui.feedScrollProgrammaticTimer);
     ui.feedScrollProgrammaticTimer = setTimeout(() => { ui.feedScrollProgrammatic = false; }, 80);
-  }
-  function pinFeedToBottom() {
-    const feed = feedEl();
-    if (!feed) return;
-    markFeedScrollProgrammatic();
-    feed.scrollTop = feed.scrollHeight;
   }
   function postedCardFullyVisible(card) {
     const feed = feedEl();
@@ -592,17 +580,13 @@
     feed.scrollTop = 0;
   }
   function paintJump() {
-    const jump = document.getElementById('pwo-jump');
     const topBtn = document.getElementById('pwo-top');
     const feed = feedEl();
-    if (!jump || !topBtn || !feed) return;
+    if (!topBtn || !feed) return;
     if (ui.editingId || !feedCanScroll()) {
-      jump.hidden = true;
       topBtn.hidden = true;
       return;
     }
-    const nearBottom = feedNearBottom();
-    jump.hidden = nearBottom;
     topBtn.hidden = feed.scrollTop <= 24;
   }
 
@@ -610,7 +594,6 @@
     const ta = textEl();
     const postBtn = document.getElementById('pwo-post');
     const feed = feedEl();
-    const jump = document.getElementById('pwo-jump');
     const topBtn = document.getElementById('pwo-top');
     if (ta) {
       ta.oninput = () => {
@@ -635,7 +618,6 @@
     } else if (feed) {
       feed.onscroll = onFeedScroll;
     }
-    if (jump) jump.onclick = () => { ui.postedRevealToken = (ui.postedRevealToken || 0) + 1; pinFeedToBottom(); paintJump(); };
     if (topBtn) topBtn.onclick = () => { ui.postedRevealToken = (ui.postedRevealToken || 0) + 1; pinFeedToTop(); paintJump(); };
   }
 

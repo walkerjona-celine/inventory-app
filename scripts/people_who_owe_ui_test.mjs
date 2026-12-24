@@ -180,6 +180,8 @@ const opened = await page.evaluate(() => {
     nearBottom: feed ? feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 48 : false,
     bodyFeed: document.body.classList.contains('pwo-feed'),
     move: !!document.querySelector('[data-pwo-move], [data-pwo-move-dir], [data-pwo-move-done]'),
+    bottomJump: !!document.getElementById('pwo-jump') || /↓ Bottom/.test(document.getElementById('app').innerText || ''),
+    topHidden: !!(document.getElementById('pwo-top') && document.getElementById('pwo-top').hidden),
   };
 });
 if (!opened.search && !opened.add && !opened.copy && opened.placeholder === 'Paste or type...' && opened.post === 'Post' && /Alex Park/.test(opened.first) && opened.bodyFeed)
@@ -187,11 +189,50 @@ if (!opened.search && !opened.add && !opened.copy && opened.placeholder === 'Pas
 else fail('People Who Owe opens as a feed with a bottom composer and no search bar', JSON.stringify(opened));
 if (opened.canScroll && opened.nearTop && !opened.nearBottom) ok('Opening People Who Owe starts at the top of the A–Z list');
 else fail('Opening People Who Owe starts at the top of the A–Z list', JSON.stringify(opened));
+if (!opened.bottomJump && opened.topHidden) ok('People Who Owe has no ↓ Bottom jump and hides ↑ Top at the top');
+else fail('People Who Owe has no ↓ Bottom jump and hides ↑ Top at the top', JSON.stringify(opened));
 if (opened.ids.join(',') === 'alex-old,alex-new,casey,drew,jordan,riley,sam' && opened.names[0] === 'Alex Park' && opened.names[1] === 'Alex Park')
   ok('People Who Owe lists posts A–Z and groups the same person oldest first');
 else fail('People Who Owe lists posts A–Z and groups the same person oldest first', JSON.stringify(opened));
 if (!opened.move) ok('People Who Owe cards have no Move controls');
 else fail('People Who Owe cards have no Move controls', JSON.stringify(opened));
+
+await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  if (feed) feed.scrollTop = feed.scrollHeight;
+});
+await delay(40);
+const scrolled = await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  const topBtn = document.getElementById('pwo-top');
+  const firstIcons = document.querySelector('.pwo-card.has-phone .dsp-phone-icons');
+  const topBox = topBtn && !topBtn.hidden ? topBtn.getBoundingClientRect() : null;
+  const iconBox = firstIcons ? firstIcons.getBoundingClientRect() : null;
+  return {
+    scrollTop: feed ? feed.scrollTop : 0,
+    topHidden: !topBtn || topBtn.hidden,
+    topText: topBtn ? topBtn.textContent.trim() : '',
+    bottomJump: !!document.getElementById('pwo-jump'),
+    overlap: !!(topBox && iconBox && topBox.left < iconBox.right && topBox.right > iconBox.left && topBox.top < iconBox.bottom && topBox.bottom > iconBox.top),
+  };
+});
+if (scrolled.scrollTop > 24 && !scrolled.topHidden && scrolled.topText === '↑ Top' && !scrolled.bottomJump)
+  ok('↑ Top appears after scrolling down and ↓ Bottom stays gone');
+else fail('↑ Top appears after scrolling down and ↓ Bottom stays gone', JSON.stringify(scrolled));
+await page.click('#pwo-top');
+await delay(40);
+const backTop = await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  const topBtn = document.getElementById('pwo-top');
+  return {
+    scrollTop: feed ? feed.scrollTop : -1,
+    topHidden: !topBtn || topBtn.hidden,
+    bottomJump: !!document.getElementById('pwo-jump'),
+  };
+});
+if (backTop.scrollTop <= 24 && backTop.topHidden && !backTop.bottomJump)
+  ok('↑ Top returns the A–Z list to the first card');
+else fail('↑ Top returns the A–Z list to the first card', JSON.stringify(backTop));
 
 await setComposer(page, 'Al');
 await page.waitForSelector('#pwo-suggest .chip');
