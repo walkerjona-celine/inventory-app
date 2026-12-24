@@ -226,7 +226,8 @@ ok('driver cannot see access admin', !L.canSeeSection(driver, 'access'));
 ok('driver can change password', L.canSeeSection(driver, 'password'));
 eq('driver home buttons', L.homeButtons(driver).map(b => b.section).join(','), 'dispatch');
 const full = L.effectiveAccess(null, 'lee@inventory.local', known);
-eq('full home includes dispatch', L.homeButtons(full).map(b => b.section).join(','), 'dispatch,inventory,boxtiers,retail,mainpay,wholesale,retailacct');
+eq('full home includes dispatch', L.homeButtons(full).map(b => b.section).join(','), 'dispatch,retail,inventory,boxtiers,mainpay,wholesale,retailacct');
+eq('retail night end sits directly below dispatch', L.homeButtons(full).map(b => b.label).slice(0, 2).join(','), 'Dispatch,Retail Night End');
 ok('full can open access', L.canSeeSection(full, 'access'));
 const custom = L.effectiveAccess({ role: 'custom', sections: ['dispatch', 'mainpay'] }, 'sam@inventory.local', known);
 ok('custom sees paid to main', L.canSeeSection(custom, 'mainpay'));
@@ -238,6 +239,7 @@ eq('count route is inventory', L.pageSection('count', '3'), 'inventory');
 eq('night end route', L.pageSection('nightend', ''), 'retail');
 eq('home route', L.pageSection('', ''), 'home');
 eq('dispatch route', L.pageSection('dispatch', ''), 'dispatch');
+eq('people who owe route uses dispatch access', L.pageSection('owe', ''), 'dispatch');
 
 eq('two full admins by default', L.fullCount({}, known), 2);
 eq('one full admin left', L.fullCount({ 'lee@inventory.local': { role: 'driver' } }, known), 1);

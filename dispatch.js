@@ -1,6 +1,6 @@
 /* Dispatch feed, customer cards, meet spots, and section access.
    Posts, customers, meet spots, SMS templates, and roles live in app_settings
-   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, dsp:sms_templates, access:role:<email>), the same
+   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, dsp:sms_templates, access:role:<email>, pwo:<id>), the same
    store Accounts already uses, so this works on the current Supabase project with no new table.
    Compressed Dispatch photos live under media:dsp:<id>, which dsp:% queries skip.
    Customer addresses are delivery addresses. Meet pins are saved spots.
@@ -112,7 +112,9 @@ function paintAccess() {
       </div>
       <button type="button" class="big" id="access-add-save">Save access</button>
       <p class="muted">Saving access does not create a password. They sign in with Someone else and the password already on their Depot login.</p>
-    </div>`;
+    </div>
+    <button type="button" class="big alt" data-h="#/password">Change Password</button>`;
+  root.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { if (typeof go === 'function') go(b.dataset.h); });
   root.querySelectorAll('[data-save-email]').forEach(btn => btn.onclick = () => saveAccessCard(btn.dataset.saveEmail));
   root.querySelectorAll('[data-remove-email]').forEach(btn => btn.onclick = () => removeAccess(btn.dataset.removeEmail));
   root.querySelectorAll('.access-card').forEach(card => {
@@ -4007,6 +4009,10 @@ const DspUI = {
       if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); rememberCache(); return; }
       await queueOrSave('post', post);
       if (gone.length) await dropRemovedMedia(gone);
+      if (post.outcome === 'Delivered / Owes' && window.PeopleWhoOwe && PeopleWhoOwe.ensureFromDispatch) {
+        try { await PeopleWhoOwe.ensureFromDispatch(post, state.customers); }
+        catch (e) { dspToast('Could not add that name to People Who Owe.'); }
+      }
       if (!dspOnline() || (window.DspSync && DspSync.queueCount())) paintSyncChip();
     }
     async function onAct(id, act, extra) {

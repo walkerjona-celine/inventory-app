@@ -7,9 +7,9 @@
   const SECTIONS = ['inventory', 'boxtiers', 'retail', 'mainpay', 'wholesale', 'retailacct', 'dispatch'];
   const HOME_BUTTONS = [
     { section: 'dispatch', label: 'Dispatch', hash: '#/dispatch', primary: true },
+    { section: 'retail', label: 'Retail Night End', hash: '#/retail', primary: true },
     { section: 'inventory', label: 'Inventory', hash: '#/inventory', primary: true },
     { section: 'boxtiers', label: 'Box Count Tiers', hash: '#/boxtiers', primary: true },
-    { section: 'retail', label: 'Retail Night End', hash: '#/retail', primary: true },
     { section: 'mainpay', label: 'Paid to Main', hash: '#/mainpay', primary: true },
     { section: 'wholesale', label: 'Wholesale Accounts', hash: '#/accounts/wholesale', primary: true },
     { section: 'retailacct', label: 'Retail Accounts', hash: '#/accounts/retail', primary: true },
@@ -810,6 +810,8 @@
     const nowMin = parts.hour * 60 + parts.minute;
     const time = meetTimeOf(post, parts);
     const futureDay = post.status === 'scheduled' && post.scheduled_for && post.scheduled_for > parts.iso;
+    // Future-day cards stay on the plain Future look until that day arrives.
+    if (futureDay) return null;
     if (!isMeet && !time) return null;
     function look(tone, badge, delta) {
       return {
@@ -826,7 +828,7 @@
     if (!time) return look('blue', 'Meet Spot', null);
     const delta = time.min - nowMin;
     const label = time.label;
-    if (!futureDay && delta <= 15) {
+    if (delta <= 15) {
       let head;
       if (delta === 0) head = isMeet ? 'Meet Spot · Now' : 'Now';
       else if (delta < 0) head = isMeet ? 'Meet Spot · Overdue' : 'Overdue';
@@ -834,10 +836,10 @@
       return look('red', head + ' · ' + label, delta);
     }
     if (isMeet) {
-      if (!futureDay && delta <= 60) return look('yellow', 'Meet Spot · In ' + delta + ' min · ' + label, delta);
+      if (delta <= 60) return look('yellow', 'Meet Spot · In ' + delta + ' min · ' + label, delta);
       return look('blue', 'Meet Spot · ' + label, delta);
     }
-    if (!futureDay && delta <= 60) return look('yellow', 'In ' + delta + ' min · ' + label, delta);
+    if (delta <= 60) return look('yellow', 'In ' + delta + ' min · ' + label, delta);
     return look('blue', 'Meet Time · ' + label, delta);
   }
   function isNote(post) {
@@ -1165,6 +1167,7 @@
     if (page === 'password') return 'password';
     if (page === 'access') return 'access';
     if (page === 'dispatch') return 'dispatch';
+    if (page === 'owe') return 'dispatch';
     if (page === 'boxtiers') return 'boxtiers';
     if (page === 'mainpay') return 'mainpay';
     if (page === 'accounts') {

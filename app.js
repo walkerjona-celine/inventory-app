@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224f';
+const APP_VERSION = 'v20261224h';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -266,23 +266,31 @@ async function viewHome() {
   try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { /* home still opens */ }
   const access = window.DepotAccess && DepotAccess.access;
   const buttons = window.DspLogic ? DspLogic.homeButtons(access) : [
+    { label: 'Retail Night End', hash: '#/retail' },
     { label: 'Inventory', hash: '#/inventory' },
     { label: 'Box Count Tiers', hash: '#/boxtiers' },
-    { label: 'Retail Night End', hash: '#/retail' },
     { label: 'Paid to Main', hash: '#/mainpay' },
     { label: 'Wholesale Accounts', hash: '#/accounts/wholesale' },
     { label: 'Retail Accounts', hash: '#/accounts/retail' },
   ];
   const showAccess = window.DepotAccess && DepotAccess.canSee('access');
   const showPassword = window.DepotAccess && !DepotAccess.canSee('inventory');
-  $app.innerHTML = buttons.map(b => b.hash === '#/dispatch'
-      ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>`
-      : `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
+  const canOwe = !window.DepotAccess || DepotAccess.canSee('dispatch');
+  const oweTile = canOwe && window.PeopleWhoOwe ? PeopleWhoOwe.homeTileHtml() : '';
+  const oweAfter = buttons.some(b => b.hash === '#/retail') ? '#/retail' : '#/dispatch';
+  $app.innerHTML = buttons.map(b => {
+      const btn = b.hash === '#/dispatch'
+        ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>`
+        : `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`;
+      return btn + (b.hash === oweAfter ? oweTile : '');
+    }).join('')
+    + (canOwe && oweTile && !buttons.some(b => b.hash === oweAfter) ? oweTile : '')
     + (showAccess ? '<button class="big alt" data-h="#/access">Access</button>' : '')
     + (showPassword ? '<button class="big alt" data-h="#/password">Change Password</button>' : '')
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   if (window.DspPush && DspPush.refreshHomeUnread) DspPush.refreshHomeUnread();
+  if (window.PeopleWhoOwe && PeopleWhoOwe.refreshHomeBadge) PeopleWhoOwe.refreshHomeBadge();
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
   paintHomeNight();
   const nightBtn = document.getElementById('home-night');
@@ -329,7 +337,6 @@ async function viewInventoryMenu() {
     <button class="big alt" data-h="#/trades">Trades</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
-    <button class="big alt" data-h="#/password">Change Password</button>
     <p class="prod-edit-entry"><button type="button" class="prod-edit-link" id="prod-edit-open">Product list</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   const open = document.getElementById('prod-edit-open');
@@ -2829,6 +2836,7 @@ async function route() {
     else if (page === 'inventory') await viewInventoryMenu();
     else if (page === 'products') await viewProductEditor(a);
     else if (page === 'access') await viewAccess();
+    else if (page === 'owe') await viewPeopleWhoOwe();
     else if (page === 'boxtiers') await viewBoxTiers(a);
     else if (page === 'nightend') await viewNightEnds(a);
     else if (page === 'retail') await viewRetailMenu();

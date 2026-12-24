@@ -127,16 +127,30 @@ function cardInfo(match) {
     const style = getComputedStyle(el);
     const bannerStyle = banner ? getComputedStyle(banner) : null;
     const statusBtn = el.querySelector('button.dsp-status');
+    const statusStyle = statusBtn ? getComputedStyle(statusBtn) : null;
+    const statusBox = statusBtn ? statusBtn.getBoundingClientRect() : null;
+    const moreBtn = el.querySelector('button[data-act="more"]');
+    const moreBox = moreBtn ? moreBtn.getBoundingClientRect() : null;
     return {
       meet: el.classList.contains('meet-spot'),
       timed: el.classList.contains('meet-time'),
       urgent: el.classList.contains('meet-urgent'),
+      scheduled: el.classList.contains('scheduled'),
+      band: el.getAttribute('data-band') || '',
+      futureBadge: (el.querySelector('.dsp-badge.future') || {}).textContent || '',
       tone: el.getAttribute('data-tone') || '',
       yellow: el.classList.contains('tone-yellow'),
       blue: el.classList.contains('tone-blue') || (el.classList.contains('meet-spot') && !el.classList.contains('tone-yellow') && !el.classList.contains('tone-red')),
       red: el.classList.contains('tone-red'),
       badge: badge ? badge.textContent.trim() : '',
       banner: banner ? banner.textContent.trim() : '',
+      borderWidth: parseFloat(style.borderTopWidth) || 0,
+      statusWidth: statusBox ? Math.round(statusBox.width) : 0,
+      statusHeight: statusBox ? Math.round(statusBox.height) : 0,
+      statusBorder: statusStyle ? statusStyle.borderTopColor : '',
+      statusBorderWidth: statusStyle ? parseFloat(statusStyle.borderTopWidth) || 0 : 0,
+      moreWidth: moreBox ? Math.round(moreBox.width) : 0,
+      moreHeight: moreBox ? Math.round(moreBox.height) : 0,
       bannerUrgent: !!(banner && banner.classList.contains('urgent')),
       bannerBg: bannerStyle ? bannerStyle.backgroundColor : '',
       bannerColor: bannerStyle ? bannerStyle.color : '',
@@ -204,6 +218,28 @@ function plainCard(info) {
     && info.status.indexOf('Status') >= 0
     && near(info.statusBg, [37, 99, 235]) && near(info.statusColor, [255, 255, 255])
     && !isGreen(info.statusBg) && !isGreen(info.bg));
+}
+function plainFutureCard(info) {
+  return !!(info && info.scheduled && info.band === 'scheduled' && /Future/.test(info.futureBadge)
+    && !info.meet && !info.timed && !info.urgent && !info.tone && !info.badge && !info.banner
+    && info.stripeWidth < 6 && info.borderWidth <= 2
+    && info.status.indexOf('Status') >= 0
+    && info.statusWidth > 0 && info.statusHeight > 0);
+}
+function sameStatusButton(a, b) {
+  return !!(a && b
+    && Math.abs(a.statusWidth - b.statusWidth) <= 1
+    && Math.abs(a.statusHeight - b.statusHeight) <= 1
+    && a.statusBg === b.statusBg
+    && a.statusColor === b.statusColor
+    && a.statusBorder === b.statusBorder
+    && a.statusBorderWidth === b.statusBorderWidth
+    && Math.abs(a.moreWidth - b.moreWidth) <= 1
+    && Math.abs(a.moreHeight - b.moreHeight) <= 1);
+}
+function sameFutureLook(a, b) {
+  return !!(a && b && a.bg === b.bg && a.border === b.border && a.stripeWidth === b.stripeWidth && a.borderWidth === b.borderWidth
+    && Math.abs(a.cardWidth - b.cardWidth) <= 1 && sameStatusButton(a, b));
 }
 function readableOnBlue(info) {
   return !!(info && near(info.text, [27, 27, 27], 12) && near(info.meta, [30, 58, 95], 16)
@@ -287,16 +323,26 @@ const timedSoonCard = await cardInfo('Customer S');
 if (!yellowCard(timedSoonCard) || !timedSoonCard.timed || timedSoonCard.meet || !/^In \d+ min · /.test(timedSoonCard.badge)) fail('yellow soon timed post card', JSON.stringify(timedSoonCard));
 else ok('a regular post with a meet time 16-60 minutes away today uses the yellow countdown card');
 
-await page.evaluate(farTime => {
+await page.evaluate(() => {
   const L = DspLogic;
   const st = window._dspHandle.getState();
   const zone = st.timeZone || 'America/Regina';
   const today = L.zoneParts(new Date(), zone).iso;
   const tomorrow = L.addDays(today, 1);
   const stamp = L.zonedIso(today + 'T10:23', zone);
-  const post = Object.assign(L.blankPost('Jordan Hale\n40 River Road\nAt 11 am'), {
+  const plain = Object.assign(L.blankPost('Riley Chen\n12 Example Street\n2 boxes\n$40'), {
+    id: 'future-plain',
+    text: 'Riley Chen\n12 Example Street\n2 boxes\n$40',
+    status: 'scheduled',
+    scheduled_for: tomorrow,
+    schedule_manual: true,
+    created_at: stamp,
+    updated_at: stamp,
+    by: 'Lee',
+  });
+  const timed = Object.assign(L.blankPost('Morgan Blake\n88 Harbor Ave\nAt 11 am'), {
     id: 'future-timed',
-    text: 'Jordan Hale\n40 River Road\nAt 11 am',
+    text: 'Morgan Blake\n88 Harbor Ave\nAt 11 am',
     status: 'scheduled',
     scheduled_for: tomorrow,
     schedule_manual: true,
@@ -306,20 +352,71 @@ await page.evaluate(farTime => {
     updated_at: stamp,
     by: 'Lee',
   });
-  st.posts.push(post);
-  window.__store.settings.push({ key: 'dsp:' + post.id, value: JSON.stringify(post), updated_at: stamp });
+  const meet = Object.assign(L.blankPost('Casey Quinn\nSample Cafe\nAt 11 am'), {
+    id: 'future-meet',
+    text: 'Casey Quinn\nSample Cafe\nAt 11 am',
+    status: 'scheduled',
+    scheduled_for: tomorrow,
+    schedule_manual: true,
+    meet_time: '11:00',
+    meet_time_manual: true,
+    meet_spot_id: 'sample-cafe',
+    created_at: stamp,
+    updated_at: stamp,
+    by: 'Lee',
+  });
+  [plain, timed, meet].forEach(post => {
+    st.posts.push(post);
+    window.__store.settings.push({ key: 'dsp:' + post.id, value: JSON.stringify(post), updated_at: stamp });
+  });
   window._dspHandle.softRender();
-}, far);
-await delay(40);
-const futureTimed = await cardInfo('Jordan Hale');
-if (!timedBlueCard(futureTimed) || !futureTimed.timed || futureTimed.meet || !/^Meet Time · 11:00 AM$/.test(futureTimed.badge)) fail('future-day timed post stays blue', JSON.stringify(futureTimed));
-else ok('a future-day timed post stays blue with a Meet Time banner and blue Status');
-await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Jordan Hale/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
-  if (el) el.scrollIntoView({ block: 'center' });
 });
 await delay(40);
-await page.screenshot({ path: path.join(ARTIFACTS, 'dispatch_future_timed_blue_mobile.png') });
+const futurePlain = await cardInfo('Riley Chen');
+const futureTimed = await cardInfo('Morgan Blake');
+const futureMeet = await cardInfo('Casey Quinn');
+if (!plainFutureCard(futurePlain)) fail('plain future-day card', JSON.stringify(futurePlain));
+else ok('a future-day post with no time keeps the plain Future card look');
+if (!plainFutureCard(futureTimed) || !sameFutureLook(futurePlain, futureTimed)) fail('future-day timed post stays plain', JSON.stringify({ futurePlain, futureTimed }));
+else ok('a future-day timed post matches a regular Future card, including Status button size, colors, and no Meet Time banner');
+if (!plainFutureCard(futureMeet) || !sameFutureLook(futurePlain, futureMeet)) fail('future-day Meet Spot stays plain', JSON.stringify({ futurePlain, futureMeet }));
+else ok('a future-day Meet Spot matches a regular Future card, including Status button size and no Meet Spot banner');
+
+await page.evaluate(() => { if (window.applyNight) window.applyNight(true); });
+await delay(60);
+await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+await page.evaluate(() => {
+  const first = [...document.querySelectorAll('#dsp-feed article')].find(node => /Riley Chen/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  if (first) first.scrollIntoView({ block: 'start' });
+});
+await delay(40);
+const nightPlain = await cardInfo('Riley Chen');
+const nightTimed = await cardInfo('Morgan Blake');
+const nightMeet = await cardInfo('Casey Quinn');
+if (!plainFutureCard(nightPlain) || !plainFutureCard(nightTimed) || !plainFutureCard(nightMeet) || !sameFutureLook(nightPlain, nightTimed) || !sameFutureLook(nightPlain, nightMeet)) {
+  fail('night future-day cards stay plain', JSON.stringify({ nightPlain, nightTimed, nightMeet }));
+} else ok('night mode keeps future-day timed and Meet Spot cards on the plain Future look, including Status button size and colors');
+await page.screenshot({ path: path.join(ARTIFACTS, 'dispatch_future_timed_plain_mobile.png') });
+await page.evaluate(() => { if (window.applyNight) window.applyNight(false); });
+await delay(40);
+
+await page.evaluate(() => {
+  const L = DspLogic;
+  const st = window._dspHandle.getState();
+  const zone = st.timeZone || 'America/Regina';
+  const today = L.zoneParts(new Date(), zone).iso;
+  const timed = st.posts.find(p => p.id === 'future-timed');
+  if (timed) {
+    const surfaced = L.surfaceDue(Object.assign({}, timed, { scheduled_for: today }), today);
+    Object.assign(timed, surfaced);
+  }
+  window._dspHandle.softRender();
+});
+await delay(40);
+const dueTodayTimed = await cardInfo('Morgan Blake');
+if (!dueTodayTimed || dueTodayTimed.scheduled || !dueTodayTimed.timed || dueTodayTimed.meet || !dueTodayTimed.banner || !/11:00 AM/.test(dueTodayTimed.badge) || !dueTodayTimed.tone) {
+  fail('same-day timed post gets Meet Time styling', JSON.stringify(dueTodayTimed));
+} else ok('once the scheduled day arrives, a timed post uses Meet Time styling');
 
 await post('Customer D\n$22');
 await page.evaluate(() => {

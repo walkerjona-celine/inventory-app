@@ -44,7 +44,7 @@ await page.goto('http://127.0.0.1:' + PORT + '/scripts/product_editor_harness.ht
 try {
   await page.waitForSelector('#prod-edit-open', { timeout: 8000 });
   const inventory = await page.evaluate(() => document.getElementById('app').innerText);
-  if (/Product list/.test(inventory) && /Change Password/.test(inventory) && !/Unlock editing/.test(inventory))
+  if (/Product list/.test(inventory) && !/Change Password/.test(inventory) && !/Unlock editing/.test(inventory))
     ok('inventory tucks the product list under the other buttons');
   else fail('inventory tucks the product list under the other buttons', inventory);
   await page.screenshot({ path: path.join(ART, 'product_editor_inventory_mobile.png'), fullPage: true });
