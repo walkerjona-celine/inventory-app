@@ -256,46 +256,76 @@ await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true
 await page.evaluate(() => { delete window.__dspVisibleFrame; window.dispatchEvent(new Event('resize')); });
 await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.waitForSelector('#dsp-text');
+await page.evaluate(async () => {
+  const now = new Date().toISOString();
+  for (let i = 1; i <= 8; i++) {
+    const meet = { id: 'sample-river-' + i, name: 'River Hall ' + i, aliases: ['Sample River ' + i], address: i + '23 River Ave' };
+    window.__store.settings.push({ key: 'dsp:meet:' + meet.id, value: JSON.stringify(meet), updated_at: now });
+  }
+  await window._dspHandle.pull();
+});
+await delay(80);
 await page.click('#dsp-plus');
 await page.click('#dsp-meet');
 await page.waitForSelector('#dsp-meet-pick-q');
 await shortenViewport(page);
+await page.evaluate(() => {
+  const list = document.getElementById('dsp-meet-pick-list');
+  const sheet = document.querySelector('#dsp-sheet .dsp-sheet');
+  if (list) list.scrollTop = list.scrollHeight;
+  if (sheet) sheet.scrollTop = sheet.scrollHeight;
+});
 await page.click('#dsp-meet-pick-q');
-await page.type('#dsp-meet-pick-q', 'sample');
-await page.waitForSelector('#dsp-meet-pick-map .dsp-place-hit', { timeout: 4000 });
-await delay(80);
+await page.type('#dsp-meet-pick-q', 'River Hall');
+await delay(420);
 const pickOpen = await page.evaluate((view) => {
   const sheet = document.querySelector('#dsp-sheet .dsp-sheet');
-  const list = document.querySelector('#dsp-meet-pick-map .dsp-addr-suggest');
-  const hits = [...(list ? list.querySelectorAll('.dsp-place-hit') : [])];
+  const list = document.getElementById('dsp-meet-pick-list');
+  const search = document.getElementById('dsp-meet-pick-q');
+  const rows = [...document.querySelectorAll('#dsp-meet-pick-list .dsp-meet-pick-row')];
+  const first = rows[0];
   const sheetBox = sheet && sheet.getBoundingClientRect();
   const listBox = list && list.getBoundingClientRect();
+  const searchBox = search && search.getBoundingClientRect();
+  const firstBox = first && first.getBoundingClientRect();
   return {
-    hits: hits.length,
+    rows: rows.length,
+    mapBox: !!document.getElementById('dsp-meet-pick-map'),
+    mapText: /Map results/.test((document.getElementById('dsp-sheet') || {}).innerText || ''),
+    sheetScroll: sheet ? sheet.scrollTop : -1,
+    listScroll: list ? list.scrollTop : -1,
     listCanScroll: !!(list && list.scrollHeight > list.clientHeight + 1),
     listInSheet: !!(listBox && sheetBox && listBox.top >= sheetBox.top - 2 && listBox.bottom <= sheetBox.bottom + 2),
     listInView: !!(listBox && listBox.bottom <= view.height + 2 && listBox.height >= 80),
+    searchVisible: !!(searchBox && searchBox.top >= -1 && searchBox.bottom <= view.height + 2),
+    firstVisible: !!(firstBox && listBox && firstBox.top >= listBox.top - 1 && firstBox.top < listBox.bottom),
   };
 }, VIEW);
-if (pickOpen.hits < 4 || !pickOpen.listCanScroll || !pickOpen.listInSheet || !pickOpen.listInView) fail('picker map results clipped', JSON.stringify(pickOpen));
-else ok('Meet Spot picker map results stay inside the visible modal and can scroll');
+if (pickOpen.mapBox || pickOpen.mapText) fail('picker stayed free of map results', JSON.stringify(pickOpen));
+else ok('Meet Spot picker shows saved meet spots with no Map results');
+if (pickOpen.rows < 4 || !pickOpen.listCanScroll || !pickOpen.listInSheet || !pickOpen.listInView) fail('picker saved list clipped', JSON.stringify(pickOpen));
+else ok('Meet Spot picker saved list stays inside the visible modal and can scroll');
+if (pickOpen.sheetScroll > 2 || pickOpen.listScroll > 2 || !pickOpen.searchVisible || !pickOpen.firstVisible) fail('picker typing stayed at the top', JSON.stringify(pickOpen));
+else ok('typing in the Meet Spot picker keeps the search and top saved matches in view');
 await page.evaluate(() => {
-  const list = document.querySelector('#dsp-meet-pick-map .dsp-addr-suggest');
+  const list = document.getElementById('dsp-meet-pick-list');
   if (list) list.scrollTop = list.scrollHeight;
 });
 await delay(40);
 const pickLast = await page.evaluate((view) => {
   const sheet = document.querySelector('#dsp-sheet .dsp-sheet');
-  const last = document.querySelector('#dsp-meet-pick-map .dsp-place-hit:last-child');
+  const list = document.getElementById('dsp-meet-pick-list');
+  const last = document.querySelector('#dsp-meet-pick-list .dsp-meet-pick-row:last-child');
   const sheetBox = sheet && sheet.getBoundingClientRect();
+  const listBox = list && list.getBoundingClientRect();
   const lastBox = last && last.getBoundingClientRect();
   return {
     text: last ? last.innerText : '',
-    visible: !!(lastBox && sheetBox && lastBox.top >= sheetBox.top - 1 && lastBox.bottom <= sheetBox.bottom + 1 && lastBox.bottom <= view.height + 1),
+    visible: !!(lastBox && sheetBox && listBox && lastBox.top >= listBox.top - 1 && lastBox.bottom <= listBox.bottom + 1 && lastBox.bottom <= sheetBox.bottom + 1 && lastBox.bottom <= view.height + 1),
   };
 }, VIEW);
-if (!pickLast.visible) fail('picker last map result stays hidden', JSON.stringify(pickLast));
-else ok('the last Meet Spot picker map result can be scrolled into view');
+if (!pickLast.visible) fail('picker last saved meet stays hidden', JSON.stringify(pickLast));
+else ok('the last saved Meet Spot in the picker can be scrolled into view');
 await page.click('#sheet-cancel');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
