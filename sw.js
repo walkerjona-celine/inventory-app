@@ -1,5 +1,5 @@
 /* Depot service worker: Dispatch Web Push, Home Screen icon badge, and notification tap. */
-const APP_VERSION = 'v20261224h';
+const APP_VERSION = 'v20261224i';
 const DISPATCH_URL = './#/dispatch';
 const ICON = './icons/icon-192.png';
 

@@ -662,13 +662,12 @@
       </article>`;
     }).join('');
     return `<div class="dsp-sheet-wrap dsp-sheet-bg" id="dsp-sheet">
-      <div class="dsp-sheet" role="dialog" aria-label="Meet Spot">
+      <div class="dsp-sheet dsp-meet-pick-sheet" role="dialog" aria-label="Meet Spot">
         ${sheetTop('Meet Spot')}
         <label for="dsp-meet-pick-q">Search meet spots</label>
         <input type="text" id="dsp-meet-pick-q" value="${esc(query)}" placeholder="Name, alias, address" autocomplete="off">
         <button type="button" class="big" id="dsp-meet-pick-add">Add meet spot</button>
         <div id="dsp-meet-pick-list">${list || '<p class="card">No meet spots match that search.</p>'}</div>
-        ${meetPlaceBoxHtml('dsp-meet-pick-map')}
         <button type="button" class="big alt" id="sheet-cancel">Close</button>
       </div>
     </div>`;

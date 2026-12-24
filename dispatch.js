@@ -2135,7 +2135,9 @@ const DspUI = {
       }
     }
     function placeSheetWindow() {
-      placeOverlay(document.getElementById('dsp-sheet'));
+      const wrap = document.getElementById('dsp-sheet');
+      placeOverlay(wrap);
+      if (wrap) wrap.classList.toggle('dsp-sheet-tight', visibleFrame().height < 520);
       fitAddressSuggestLists({ reveal: false });
     }
     function lockPageScroll() {
@@ -2831,10 +2833,11 @@ const DspUI = {
       return draft;
     }
     function meetPlaceBox(target) {
-      return document.getElementById(target === 'pick' ? 'dsp-meet-pick-map' : 'dsp-meet-map');
+      if (target === 'pick') return null;
+      return document.getElementById('dsp-meet-map');
     }
     function meetPlaceQuery(target) {
-      if (target === 'pick') return String(state.meetPickQuery || '').trim();
+      if (target === 'pick') return '';
       return String(state.meetQuery || '').trim();
     }
     function renderMeetPlaceBox(target) {
@@ -2890,10 +2893,11 @@ const DspUI = {
         const hit = results[Number(btn.dataset.meetPlaceHit)];
         if (!hit) return;
         const typed = meetPlaceQuery(target);
-        openMeetSheet(meetPlaceDraft(hit, typed), target === 'pick' ? { fromPick: true } : null);
+        openMeetSheet(meetPlaceDraft(hit, typed), null);
       });
     }
     function scheduleMeetPlaceSearch(target) {
+      if (target === 'pick') return;
       const query = meetPlaceQuery(target);
       const place = state.meetPlace || (state.meetPlace = { query: '', results: [], status: '', seq: 0, timer: null, target: '' });
       clearTimeout(place.timer);
@@ -3170,6 +3174,14 @@ const DspUI = {
       mountSheet(DspDir.pickMeetSheetHtml(state));
       bindPickMeetSheet();
     }
+    function resetMeetPickScroll() {
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap || !wrap.querySelector('.dsp-meet-pick-sheet')) return;
+      const sheet = wrap.querySelector('.dsp-sheet');
+      const list = document.getElementById('dsp-meet-pick-list');
+      if (sheet) sheet.scrollTop = 0;
+      if (list) list.scrollTop = 0;
+    }
     function bindPickMeetSheet() {
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
@@ -3190,12 +3202,14 @@ const DspUI = {
           const next = fresh.querySelector('#dsp-meet-pick-list');
           if (next) list.innerHTML = next.innerHTML;
           bindPickMeetRows();
-          scheduleMeetPlaceSearch('pick');
+          resetMeetPickScroll();
+        });
+        search.addEventListener('focus', () => {
+          resetMeetPickScroll();
+          setTimeout(resetMeetPickScroll, 60);
         });
         search.focus();
       }
-      restoreMeetPlaceBox('pick');
-      scheduleMeetPlaceSearch('pick');
       const addBtn = document.getElementById('dsp-meet-pick-add');
       if (addBtn) addBtn.onclick = e => {
         e.preventDefault();
@@ -3204,6 +3218,9 @@ const DspUI = {
         openMeetSheet(DspContacts.blankMeet(typed), { fromPick: true });
       };
       bindPickMeetRows();
+      resetMeetPickScroll();
+      requestAnimationFrame(resetMeetPickScroll);
+      setTimeout(resetMeetPickScroll, 80);
     }
     function bindPickMeetRows() {
       const wrap = document.getElementById('dsp-sheet');
