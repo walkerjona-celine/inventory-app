@@ -382,6 +382,7 @@
           <button type="button" class="chip dsp-row-remove sheet-addr-remove" aria-label="Remove address">✕</button>
         </div>
       </div>
+      <p class="muted dsp-maps-status" hidden></p>
     </div>`;
   }
 
@@ -430,6 +431,7 @@
           ${field('sheet-meet-pin', 'Paste pin', pin, 'placeholder="lat, lng or maps link"')}
           <button type="button" class="big alt" id="sheet-meet-here">Use current location</button>
         </div>
+        <p class="muted dsp-maps-status" id="sheet-meet-maps-status" hidden></p>
         <div class="chips" id="sheet-pin-kind">
           <button type="button" class="chip${exact ? ' on' : ''}" data-pin="exact">Exact pin</button>
           <button type="button" class="chip${exact ? '' : ' on'}" data-pin="approx">Nearby / approximate</button>

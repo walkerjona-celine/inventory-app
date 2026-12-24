@@ -592,6 +592,8 @@ body.night .dsp-addr-row { border-bottom-color: #2F3640; }
 .dsp-addr-suggest { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; position: relative; z-index: 12; max-height: min(46dvh, calc(var(--dsp-vvh, 100dvh) * 0.42)); overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; min-height: 0; }
 .dsp-addr-suggest[hidden] { display: none; }
 .dsp-addr-status { margin: 6px 0 0; }
+.dsp-maps-status { margin: 6px 0 0; }
+.dsp-maps-status[hidden] { display: none; }
 .dsp-addr-acts { display: flex; gap: 8px; align-items: center; }
 .dsp-addr-acts .sheet-addr-here { flex: 1 1 auto; }
 .dsp-addr-acts .dsp-row-remove { flex: 0 0 48px; width: 48px; min-width: 48px; }

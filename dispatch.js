@@ -2528,7 +2528,8 @@ const DspUI = {
       }));
       draft.addresses = [...document.querySelectorAll('#sheet-addresses .dsp-addr-row')].map(row => {
         const text = ((row.querySelector('.sheet-addr-text') || {}).value || '').trim();
-        const pin = DspMap.parsePin((row.querySelector('.sheet-addr-pin') || {}).value || '');
+        const pin = DspMap.parsePin((row.querySelector('.sheet-addr-pin') || {}).value || '')
+          || DspMap.parsePin(text);
         const address = DspContacts.blankAddress(text, (row.querySelector('.sheet-addr-label') || {}).value || 'Home');
         if (pin) { address.lat = pin.lat; address.lng = pin.lng; }
         return (text || pin) ? address : null;
@@ -2545,7 +2546,8 @@ const DspUI = {
       draft.name = (document.getElementById('sheet-meet-name') || {}).value || '';
       draft.aliases = DspContacts.asList((document.getElementById('sheet-meet-aliases') || {}).value || '');
       draft.address = (document.getElementById('sheet-meet-address') || {}).value || '';
-      const pasted = DspMap.parsePin((document.getElementById('sheet-meet-pin') || {}).value || '');
+      const pasted = DspMap.parsePin((document.getElementById('sheet-meet-pin') || {}).value || '')
+        || DspMap.parsePin(draft.address);
       const lat = (document.getElementById('sheet-meet-lat') || {}).value;
       const lng = (document.getElementById('sheet-meet-lng') || {}).value;
       draft.lat = lat === '' ? (pasted ? pasted.lat : null) : Number(lat);
@@ -2591,6 +2593,7 @@ const DspUI = {
       const save = document.getElementById('sheet-save');
       if (save) save.onclick = async () => {
         try {
+          await waitMapsResolve();
           if (state.sheet && state.sheet.kind === 'customer') {
             const rec = readCustomerSheet();
             if (!String(rec.name || rec.first_name || rec.company || '').trim()) { dspToast('Type a name.'); return; }
@@ -2648,10 +2651,12 @@ const DspUI = {
         box.insertAdjacentHTML('beforeend', DspDir.addressRowHtml({ text: '', label: 'Home' }, box.children.length));
         bindCustomerRowActs();
         bindAddressAutocomplete(document.getElementById('dsp-sheet'));
+        bindMapsLinkPaste(document.getElementById('dsp-sheet'));
       };
       bindCustomerRowActs();
       bindAddressAutocomplete(wrap);
       bindMeetPinSync();
+      bindMapsLinkPaste(wrap);
     }
     function bindMeetPinSync() {
       const pinEl = document.getElementById('sheet-meet-pin');
@@ -2665,6 +2670,156 @@ const DspUI = {
         if (latEl) latEl.value = String(pin.lat);
         if (lngEl) lngEl.value = String(pin.lng);
       });
+    }
+    function mapsStatusEl(kind, addrRow) {
+      if (kind === 'meet') return document.getElementById('sheet-meet-maps-status');
+      return addrRow ? addrRow.querySelector('.dsp-maps-status') : null;
+    }
+    function setMapsStatus(kind, addrRow, text) {
+      const el = mapsStatusEl(kind, addrRow);
+      if (!el) return;
+      const msg = String(text || '').trim();
+      el.hidden = !msg;
+      el.textContent = msg;
+    }
+    function pinText(pin) {
+      return pin ? (pin.lat + ', ' + pin.lng) : '';
+    }
+    function fillCustomerPin(addrRow, pin) {
+      const pinEl = (addrRow && addrRow.querySelector('.sheet-addr-pin')) || document.getElementById('sheet-pin');
+      if (pinEl && pin) pinEl.value = pinText(pin);
+    }
+    function fillMeetPin(pin) {
+      if (!pin) return;
+      const latEl = document.getElementById('sheet-meet-lat');
+      const lngEl = document.getElementById('sheet-meet-lng');
+      const pinEl = document.getElementById('sheet-meet-pin');
+      if (latEl) latEl.value = String(pin.lat);
+      if (lngEl) lngEl.value = String(pin.lng);
+      if (pinEl) pinEl.value = pinText(pin);
+    }
+    function streetLooksLikeMapsPaste(value) {
+      const raw = String(value || '').trim();
+      if (!raw) return true;
+      return !!(DspMap.mapsLinkIn(raw) || DspMap.isShortMapsLink(raw) || DspMap.mapsUrlIn(raw));
+    }
+    function applyResolvedMapsPlace(opts) {
+      const kind = opts.kind;
+      const addrRow = opts.addrRow;
+      const pin = DspMap.finitePin(opts.lat, opts.lng);
+      if (!pin) return;
+      const address = String(opts.address || '').trim() || pinText(pin);
+      const fromStreet = !!opts.fromStreet;
+      if (kind === 'meet') {
+        fillMeetPin(pin);
+        const street = document.getElementById('sheet-meet-address');
+        if (street && (fromStreet || streetLooksLikeMapsPaste(street.value))) street.value = address;
+      } else {
+        fillCustomerPin(addrRow, pin);
+        const street = addrRow && addrRow.querySelector('.sheet-addr-text');
+        if (street && (fromStreet || streetLooksLikeMapsPaste(street.value))) street.value = address;
+      }
+    }
+    async function invokeResolveMapsLink(url) {
+      if (typeof window.__dspResolveMapsLink === 'function') return window.__dspResolveMapsLink(url);
+      const base = (typeof C !== 'undefined' && C.url) ? String(C.url).replace(/\/$/, '') : '';
+      if (!base) throw new Error('missing');
+      const session = (typeof sb !== 'undefined' && sb.auth && sb.auth.getSession) ? await sb.auth.getSession() : null;
+      const token = session && session.data && session.data.session && session.data.session.access_token;
+      const headers = { 'Content-Type': 'application/json', apikey: (C && C.key) || '' };
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(base + '/functions/v1/resolve-maps-link', {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({ url: url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok === false) {
+        const err = new Error((data && data.error) || 'resolve');
+        err.payload = data;
+        throw err;
+      }
+      return data;
+    }
+    async function resolveMapsPaste(input, opts) {
+      if (!input || !window.DspMap) return;
+      const kind = (opts && opts.kind) || 'customer';
+      const addrRow = (opts && opts.addrRow) || input.closest('.dsp-addr-row');
+      const fromStreet = !!(opts && opts.fromStreet);
+      const raw = String(input.value || '').trim();
+      if (!raw) { setMapsStatus(kind, addrRow, ''); return; }
+
+      const localPin = DspMap.parsePin(raw);
+      if (localPin) {
+        if (kind === 'meet') fillMeetPin(localPin);
+        else fillCustomerPin(addrRow, localPin);
+        if (fromStreet) {
+          const named = DspMap.placeNameFromMapsUrl(raw);
+          input.value = named || pinText(localPin);
+        } else if (DspMap.mapsLinkIn(raw) && !/^-?\d/.test(raw)) {
+          input.value = pinText(localPin);
+        }
+        setMapsStatus(kind, addrRow, '');
+        return;
+      }
+
+      const needsResolve = DspMap.mapsLinkNeedsResolve(raw) || DspMap.isShortMapsLink(raw);
+      if (!needsResolve) { setMapsStatus(kind, addrRow, ''); return; }
+      const url = DspMap.extractShortMapsUrl(raw) || DspMap.mapsUrlIn(raw) || raw;
+      const seq = (input._mapsSeq = (input._mapsSeq || 0) + 1);
+      setMapsStatus(kind, addrRow, 'Resolving maps link...');
+      try {
+        const found = await invokeResolveMapsLink(url);
+        if (seq !== input._mapsSeq) return;
+        if (!found || found.lat == null || found.lng == null) throw new Error('resolve');
+        applyResolvedMapsPlace({
+          kind: kind,
+          addrRow: addrRow,
+          fromStreet: fromStreet,
+          lat: found.lat,
+          lng: found.lng,
+          address: found.address,
+        });
+        if (!fromStreet) input.value = pinText({ lat: found.lat, lng: found.lng });
+        setMapsStatus(kind, addrRow, '');
+      } catch (e) {
+        if (seq !== input._mapsSeq) return;
+        const offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+        setMapsStatus(kind, addrRow, offline
+          ? 'Could not resolve that maps link. Check the connection and try again.'
+          : 'Could not resolve that maps link. Paste lat, lng or a full maps URL with coordinates.');
+      }
+    }
+    function bindMapsLinkField(input, opts) {
+      if (!input || input._mapsBound) return;
+      input._mapsBound = true;
+      const run = () => { resolveMapsPaste(input, opts); };
+      input.addEventListener('paste', () => { setTimeout(run, 0); });
+      input.addEventListener('change', run);
+      input.addEventListener('blur', run);
+      input.addEventListener('input', () => {
+        clearTimeout(input._mapsTimer);
+        const raw = String(input.value || '').trim();
+        if (!(DspMap.mapsLinkNeedsResolve(raw) || DspMap.isShortMapsLink(raw) || (opts.fromStreet && DspMap.mapsLinkIn(raw)))) return;
+        input._mapsTimer = setTimeout(run, 180);
+      });
+    }
+    async function waitMapsResolve() {
+      const started = Date.now();
+      while (Date.now() - started < 5000) {
+        const busy = [...document.querySelectorAll('.dsp-maps-status')].some(el => !el.hidden && /Resolving maps link/.test(el.textContent || ''));
+        if (!busy) return;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+    }
+    function bindMapsLinkPaste(wrap) {
+      if (!wrap) return;
+      wrap.querySelectorAll('.dsp-addr-row').forEach(row => {
+        bindMapsLinkField(row.querySelector('.sheet-addr-text'), { kind: 'customer', addrRow: row, fromStreet: true });
+        bindMapsLinkField(row.querySelector('.sheet-addr-pin'), { kind: 'customer', addrRow: row, fromStreet: false });
+      });
+      bindMapsLinkField(document.getElementById('sheet-meet-address'), { kind: 'meet', fromStreet: true });
+      bindMapsLinkField(document.getElementById('sheet-meet-pin'), { kind: 'meet', fromStreet: false });
     }
     function hideAddressSuggest(lookup) {
       if (!lookup) return;
@@ -2867,6 +3022,10 @@ const DspUI = {
           clearTimeout(input._addrTimer);
           const query = String(input.value || '').trim();
           if (query.length < 3) { hideAddressSuggest(lookup); return; }
+          if (window.DspMap && (DspMap.mapsLinkIn(query) || DspMap.isShortMapsLink(query) || DspMap.mapsUrlIn(query))) {
+            hideAddressSuggest(lookup);
+            return;
+          }
           input._addrTimer = setTimeout(() => {
             if (seq !== input._addrSeq) return;
             runAddressSuggest(input, lookup, seq);
@@ -2902,6 +3061,10 @@ const DspUI = {
       const list = lookup.querySelector('.dsp-addr-suggest');
       const query = String(input.value || '').trim();
       if (query.length < 3) { hideAddressSuggest(lookup); return; }
+      if (window.DspMap && (DspMap.mapsLinkIn(query) || DspMap.isShortMapsLink(query) || DspMap.mapsUrlIn(query))) {
+        hideAddressSuggest(lookup);
+        return;
+      }
       if (status) { status.hidden = false; status.textContent = 'Searching…'; }
       let found;
       try { found = await DspMap.searchPlaces(query); }
