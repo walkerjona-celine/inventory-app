@@ -23,7 +23,7 @@ const rec = P.blankPost('owe1', '  Alex Park\n2 boxes\n$40\nDelivered / Owes  ',
 });
 eq('build trims the post text', rec.text, 'Alex Park\n2 boxes\n$40\nDelivered / Owes');
 eq('build keeps dispatch_id', rec.dispatch_id, 'dsp1');
-ok('new posts omit sort_order until a custom order exists', rec.sort_order == null);
+ok('new posts omit sort_order', rec.sort_order == null);
 const parsed = P.parse(P.serialize(rec), 'owe1');
 eq('round trip keeps text', parsed.text, rec.text);
 eq('round trip keeps dispatch_id', parsed.dispatch_id, 'dsp1');
@@ -34,41 +34,48 @@ const legacy = P.parse(JSON.stringify({
   text: 'Sam Rivera\n$10',
   created_at: '2026-12-23T12:00:00.000Z',
   updated_at: '2026-12-23T12:00:00.000Z',
+  sort_order: 0,
 }), 'legacy1');
-eq('legacy rows without sort_order still load', legacy.id, 'legacy1');
+eq('legacy rows with sort_order still load', legacy.id, 'legacy1');
 eq('legacy rows keep their text', legacy.text, 'Sam Rivera\n$10');
-ok('legacy parse does not invent sort_order', legacy.sort_order == null);
+ok('legacy parse ignores sort_order', legacy.sort_order == null);
 ok('legacy serialize stays free of sort_order', P.serialize(legacy).indexOf('sort_order') < 0);
+
+eq('sort name uses the first non-empty line', P.sortName({ text: '\n  Riley Chen  \n$12' }), 'Riley Chen');
+eq('blank leading lines are skipped', P.firstNonEmptyLine('\n\nJordan Lee\n$15'), 'Jordan Lee');
 
 const rows = P.indexRows([
   { key: 'dsp:keep', value: '{"id":"keep"}' },
-  { key: 'pwo:old', value: JSON.stringify({ id: 'old', text: 'Sam Rivera\n$10', created_at: '2026-12-23T12:00:00.000Z', updated_at: '2026-12-23T12:00:00.000Z' }) },
-  { key: 'pwo:new', value: JSON.stringify({ id: 'new', text: 'Alex Park\n$40', created_at: '2026-12-24T18:00:00.000Z', updated_at: '2026-12-24T18:00:00.000Z', dispatch_id: 'dsp1' }) },
+  { key: 'pwo:sam', value: JSON.stringify({ id: 'sam', text: 'Sam Rivera\n$10', created_at: '2026-12-23T12:00:00.000Z', updated_at: '2026-12-23T12:00:00.000Z', sort_order: 0 }) },
+  { key: 'pwo:alex-new', value: JSON.stringify({ id: 'alex-new', text: 'Alex Park\n$40', created_at: '2026-12-24T18:00:00.000Z', updated_at: '2026-12-24T18:00:00.000Z', dispatch_id: 'dsp1', sort_order: 9 }) },
+  { key: 'pwo:alex-old', value: JSON.stringify({ id: 'alex-old', text: '  alex park\n$20', created_at: '2026-12-22T09:00:00.000Z', updated_at: '2026-12-22T09:00:00.000Z' }) },
+  { key: 'pwo:jordan', value: JSON.stringify({ id: 'jordan', text: 'Jordan Lee\n$15', created_at: '2026-12-24T19:00:00.000Z', updated_at: '2026-12-24T19:00:00.000Z' }) },
 ]);
-eq('index ignores dispatch keys', rows.length, 2);
-eq('oldest post is first', rows[0].id, 'old');
-eq('newest post is last', rows[1].id, 'new');
-eq('find by dispatch_id', P.findByDispatchId(rows, 'dsp1').id, 'new');
+eq('index ignores dispatch keys', rows.length, 4);
+eq('A-Z puts Alex first even with a later created_at', rows[0].id, 'alex-old');
+eq('same person stays grouped oldest first', rows[1].id, 'alex-new');
+eq('Jordan follows Alex', rows[2].id, 'jordan');
+eq('Sam is last in A-Z despite a legacy sort_order of 0', rows[3].id, 'sam');
+eq('find by dispatch_id', P.findByDispatchId(rows, 'dsp1').id, 'alex-new');
 eq('missing dispatch_id is empty', P.findByDispatchId(rows, 'nope'), null);
-eq('search matches a name', P.filterPosts(rows, 'alex').map(p => p.id).join(','), 'new');
-eq('blank search keeps every post', P.filterPosts(rows, '').length, 2);
+eq('search matches a name', P.filterPosts(rows, 'alex').map(p => p.id).join(','), 'alex-old,alex-new');
+eq('blank search keeps every post', P.filterPosts(rows, '').length, 4);
 
-const movedUp = P.movePost(rows, 'new', 'up');
-eq('move up puts the newer post first', movedUp.map(p => p.id).join(','), 'new,old');
-eq('move up writes sort_order 0 on the moved post', movedUp[0].sort_order, 0);
-eq('move up writes sort_order 1 on the other post', movedUp[1].sort_order, 1);
-const movedDown = P.movePost(movedUp, 'new', 'down');
-eq('move down restores oldest-first after one swap', movedDown.map(p => p.id).join(','), 'old,new');
-const movedBottom = P.movePost(movedDown, 'old', 'bottom');
-eq('move bottom sends a post to the newest end', movedBottom.map(p => p.id).join(','), 'new,old');
-const persisted = P.indexRows(movedBottom.map(p => ({ key: P.key(p.id), value: P.serialize(p) })));
-eq('custom order survives a reload', persisted.map(p => p.id).join(','), 'new,old');
-eq('reloaded custom order keeps sort_order', persisted[0].sort_order, 0);
+const natural = P.sortPosts([
+  P.blankPost('ten', 'Riley 10\n$10', { created_at: '2026-12-24T10:00:00.000Z' }),
+  P.blankPost('two', 'Riley 2\n$10', { created_at: '2026-12-24T11:00:00.000Z' }),
+]);
+eq('natural compare puts Riley 2 before Riley 10', natural.map(p => p.id).join(','), 'two,ten');
 
-const afterReorder = P.withSortOrder(P.blankPost('later', 'Jordan Lee\n$15', {
-  created_at: '2026-12-24T20:00:00.000Z',
-}), persisted);
-eq('a new post after reorder lands at the bottom', P.sortPosts(persisted.concat([afterReorder])).map(p => p.id).join(','), 'new,old,later');
+const tied = P.sortPosts([
+  P.blankPost('b', 'Casey Quinn\n$8', { created_at: '2026-12-24T12:00:00.000Z' }),
+  P.blankPost('a', 'Casey Quinn\n$9', { created_at: '2026-12-24T12:00:00.000Z' }),
+]);
+eq('same name and created_at uses the id tie-breaker', tied.map(p => p.id).join(','), 'a,b');
+
+const persisted = P.indexRows(rows.map(p => ({ key: P.key(p.id), value: P.serialize(p) })));
+eq('A-Z order survives a reload without sort_order', persisted.map(p => p.id).join(','), 'alex-old,alex-new,jordan,sam');
+ok('reloaded rows stay free of sort_order', persisted.every(p => p.sort_order == null));
 
 ok('phone-only line is detected', P.isPhoneOnlyLine('306-555-0142'));
 ok('product line is not a phone', !P.isPhoneOnlyLine('2 boxes'));
@@ -94,6 +101,7 @@ const built = P.buildFromDispatch({
 }, []);
 eq('auto-add record links dispatch_id', built.dispatch_id, 'dsp9');
 ok('auto-add record stores formatted text', /Jordan Lee/.test(built.text) && /Delivered \/ Owes/.test(built.text));
+ok('auto-add record omits sort_order', built.sort_order == null);
 
 const customers = [
   C.coerceCustomer({ id: 'alex', name: 'Alex Park', first_name: 'Alex', last_name: 'Park', phones: ['3065550142'] }),
@@ -116,6 +124,7 @@ eq('tapping a contact bubble writes the name', inserted.text, 'Alex Park');
 eq('home tile is a plain People Who Owe button', P.homeTileHtml(), '<button class="big" data-h="#/owe">People Who Owe</button>');
 ok('home tile has no count badge', P.homeTileHtml().indexOf('home-owe-badge') < 0 && P.homeTileHtml().indexOf('home-unread-badge') < 0);
 ok('home badge refresh helper is gone', typeof P.refreshHomeBadge !== 'function');
+ok('move helpers are gone', typeof P.movePost !== 'function' && typeof P.withSortOrder !== 'function');
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

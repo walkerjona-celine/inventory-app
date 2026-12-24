@@ -1,6 +1,7 @@
 /* People Who Owe feed. Open posts live in app_settings under pwo:<id>
-   so the app and external automation can read, add, edit, move, and delete them.
-   Deleting a post removes the key. There is no paid-history ledger. */
+   so the app and external automation can read, add, edit, and delete them.
+   The board lists posts A–Z by customer name. Deleting a post removes the key.
+   There is no paid-history ledger. */
 (function (root) {
   const PREFIX = 'pwo:';
   const LIKE = 'pwo:%';
@@ -22,10 +23,18 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   }
   function nowIso() { return new Date().toISOString(); }
-  function hasSortOrder(post) {
-    return !!(post && post.sort_order != null && post.sort_order !== '' && isFinite(Number(post.sort_order)));
+  function firstNonEmptyLine(text) {
+    const lines = String(text == null ? '' : text).replace(/\r/g, '').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = String(lines[i] || '').trim();
+      if (line) return line;
+    }
+    return '';
   }
-  function sortOrderOf(post) { return hasSortOrder(post) ? Number(post.sort_order) : null; }
+  function sortName(post) { return firstNonEmptyLine(post && post.text); }
+  function compareSortNames(a, b) {
+    return sortName(a).localeCompare(sortName(b), undefined, { numeric: true, sensitivity: 'accent' });
+  }
 
   function parse(value, fallbackId) {
     if (value == null || value === '') return null;
@@ -51,7 +60,6 @@
       updated_at: obj.updated_at ? String(obj.updated_at) : (obj.created_at ? String(obj.created_at) : ''),
     };
     if (obj.dispatch_id) rec.dispatch_id = String(obj.dispatch_id);
-    if (hasSortOrder(obj)) rec.sort_order = Number(obj.sort_order);
     return rec;
   }
 
@@ -64,7 +72,6 @@
       updated_at: (extra && extra.updated_at) || stamp,
     };
     if (extra && extra.dispatch_id) rec.dispatch_id = String(extra.dispatch_id);
-    if (extra && hasSortOrder(extra)) rec.sort_order = Number(extra.sort_order);
     return rec;
   }
 
@@ -76,7 +83,6 @@
       updated_at: (rec && rec.updated_at) || '',
     };
     if (rec && rec.dispatch_id) row.dispatch_id = String(rec.dispatch_id);
-    if (hasSortOrder(rec)) row.sort_order = Number(rec.sort_order);
     return JSON.stringify(row);
   }
 
@@ -91,52 +97,14 @@
   }
 
   function sortPosts(posts) {
-    const list = (posts || []).slice();
-    const anyOrder = list.some(hasSortOrder);
-    return list.sort((a, b) => {
-      if (anyOrder) {
-        const ao = hasSortOrder(a);
-        const bo = hasSortOrder(b);
-        if (ao && bo && sortOrderOf(a) !== sortOrderOf(b)) return sortOrderOf(a) - sortOrderOf(b);
-        if (ao !== bo) return ao ? -1 : 1;
-      }
+    return (posts || []).slice().sort((a, b) => {
+      const names = compareSortNames(a, b);
+      if (names) return names;
       const ta = String((a && a.created_at) || '');
       const tb = String((b && b.created_at) || '');
       if (ta !== tb) return ta < tb ? -1 : 1;
       return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
     });
-  }
-
-  function nextSortOrder(posts) {
-    const ordered = (posts || []).filter(hasSortOrder);
-    if (!ordered.length) return null;
-    return Math.max.apply(null, ordered.map(sortOrderOf)) + 1;
-  }
-
-  function withSortOrder(rec, posts) {
-    const next = nextSortOrder(posts);
-    if (next == null) return rec;
-    return Object.assign({}, rec, { sort_order: next });
-  }
-
-  function movePost(posts, id, dir) {
-    const ordered = sortPosts(posts);
-    const from = ordered.findIndex(p => p && p.id === id);
-    if (from < 0) return ordered.map((p, i) => Object.assign({}, p, { sort_order: i }));
-    let to = from;
-    if (dir === 'up') to = Math.max(0, from - 1);
-    else if (dir === 'down') to = Math.min(ordered.length - 1, from + 1);
-    else if (dir === 'bottom') to = ordered.length - 1;
-    const next = ordered.slice();
-    if (to !== from) {
-      const item = next.splice(from, 1)[0];
-      next.splice(to, 0, item);
-    }
-    const stamp = nowIso();
-    return next.map((p, i) => Object.assign({}, p, {
-      sort_order: i,
-      updated_at: p.id === id ? stamp : p.updated_at,
-    }));
   }
 
   function findByDispatchId(posts, dispatchId) {
@@ -297,7 +265,7 @@
     const existingPosts = await loadAll();
     const existing = findByDispatchId(existingPosts, post.id);
     if (existing) return existing;
-    const rec = withSortOrder(buildFromDispatch(post, customers), existingPosts);
+    const rec = buildFromDispatch(post, customers);
     await save(rec);
     return rec;
   }
@@ -354,7 +322,6 @@
     posts: [],
     customers: [],
     editingId: '',
-    movingId: '',
     draft: '',
     editDraft: '',
     suggestHold: null,
@@ -372,7 +339,6 @@
 
   function cardHtml(post) {
     const editing = ui.editingId === post.id;
-    const moving = ui.movingId === post.id;
     const fake = { id: post.id, text: post.text };
     const phones = collectPhones(fake, ui.customers);
     const icons = phones.length ? phoneIconsHtml(fake, ui.customers) : '';
@@ -384,23 +350,14 @@
            <button type="button" class="chip on" data-pwo-save="${escHtml(post.id)}">Save</button>
            <button type="button" class="chip" data-pwo-cancel>Cancel</button>
          </div>`;
-    } else if (moving) {
-      body = `<div class="pwo-card-top">${icons}<pre class="pwo-text">${escHtml(post.text)}</pre></div>
-         <div class="pwo-acts pwo-acts-move">
-           <button type="button" class="chip" data-pwo-move-dir="up" data-pwo-id="${escHtml(post.id)}">↑ Up</button>
-           <button type="button" class="chip" data-pwo-move-dir="down" data-pwo-id="${escHtml(post.id)}">↓ Down</button>
-           <button type="button" class="chip" data-pwo-move-dir="bottom" data-pwo-id="${escHtml(post.id)}">⤓ Bottom</button>
-           <button type="button" class="chip on" data-pwo-move-done>Done</button>
-         </div>`;
     } else {
       body = `<div class="pwo-card-top">${icons}<pre class="pwo-text">${escHtml(post.text)}</pre></div>
          <div class="pwo-acts">
            <button type="button" class="chip" data-pwo-edit-btn="${escHtml(post.id)}">Edit</button>
-           <button type="button" class="chip" data-pwo-move="${escHtml(post.id)}">Move</button>
            <button type="button" class="chip pwo-del" data-pwo-del="${escHtml(post.id)}">Delete</button>
          </div>`;
     }
-    return `<article class="pwo-card${phones.length ? ' has-phone' : ''}${editing ? ' editing' : ''}${moving ? ' moving' : ''}" data-pwo-id="${escHtml(post.id)}">${body}</article>`;
+    return `<article class="pwo-card${phones.length ? ' has-phone' : ''}${editing ? ' editing' : ''}" data-pwo-id="${escHtml(post.id)}">${body}</article>`;
   }
 
   function feedEl() { return document.getElementById('pwo-feed'); }
@@ -450,8 +407,8 @@
         box.setSelectionRange(box.value.length, box.value.length);
         paintEditSuggest();
       }
-    } else if (opts && opts.scrollBottom) {
-      pinFeedToBottom();
+    } else if (opts && opts.scrollTop) {
+      pinFeedToTop();
     } else if (opts && opts.keepScroll) {
       markFeedScrollProgrammatic();
       host.scrollTop = keep;
@@ -574,7 +531,6 @@
   function revealPostedCard(card) {
     const feed = feedEl();
     if (!feed || !card) return;
-    pinFeedToBottom();
     if (postedCardFullyVisible(card)) return;
     const feedBox = feed.getBoundingClientRect();
     const compose = document.getElementById('pwo-compose');
@@ -587,10 +543,10 @@
       if (r.bottom > bottomLimit) feed.scrollTop += r.bottom - bottomLimit;
       r = card.getBoundingClientRect();
       if (r.top < topLimit) feed.scrollTop += r.top - topLimit;
-    } else if (r.bottom > bottomLimit) {
-      feed.scrollTop += r.bottom - bottomLimit;
     } else if (r.top < topLimit) {
       feed.scrollTop += r.top - topLimit;
+    } else if (r.bottom > bottomLimit) {
+      feed.scrollTop += r.bottom - bottomLimit;
     }
   }
   function scheduleShowPostedCard(postId) {
@@ -647,7 +603,7 @@
     }
     const nearBottom = feedNearBottom();
     jump.hidden = nearBottom;
-    topBtn.hidden = nearBottom ? feed.scrollTop <= 24 : true;
+    topBtn.hidden = feed.scrollTop <= 24;
   }
 
   function bindShell() {
@@ -688,7 +644,6 @@
     if (!app) return;
     app.querySelectorAll('[data-pwo-edit-btn]').forEach(btn => {
       btn.onclick = () => {
-        if (ui.movingId) ui.movingId = '';
         const post = ui.posts.find(p => p.id === btn.dataset.pwoEditBtn);
         if (!post) return;
         ui.editingId = post.id;
@@ -710,19 +665,6 @@
       box.oninput = () => { ui.editDraft = box.value; paintEditSuggest(); setLeaveGuard(); };
       box.onkeyup = () => { paintEditSuggest(); };
       box.onclick = () => { paintEditSuggest(); };
-    });
-    app.querySelectorAll('[data-pwo-move]').forEach(btn => {
-      btn.onclick = () => {
-        if (ui.editingId) { toastMsg('Save or cancel the open edit first.'); return; }
-        ui.movingId = btn.dataset.pwoMove;
-        paintFeed({ keepScroll: true });
-      };
-    });
-    app.querySelectorAll('[data-pwo-move-done]').forEach(btn => {
-      btn.onclick = () => { ui.movingId = ''; paintFeed({ keepScroll: true }); };
-    });
-    app.querySelectorAll('[data-pwo-move-dir]').forEach(btn => {
-      btn.onclick = () => moveCard(btn.dataset.pwoId, btn.dataset.pwoMoveDir);
     });
     app.querySelectorAll('[data-pwo-del]').forEach(btn => {
       btn.onclick = () => deletePost(btn.dataset.pwoDel);
@@ -756,7 +698,7 @@
   async function saveNew(text) {
     const clean = trimText(text);
     if (!clean) { toastMsg('Write the post first.'); return; }
-    const rec = withSortOrder(blankPost(newId(), clean), ui.posts);
+    const rec = blankPost(newId(), clean);
     try {
       await save(rec);
       ui.posts = sortPosts(ui.posts.concat([rec]));
@@ -768,7 +710,7 @@
       leaveGuardClear();
       if (ta) ta.blur();
       growComposer();
-      paintFeed({ scrollBottom: true });
+      paintFeed();
       scheduleShowPostedCard(rec.id);
       toastMsg('Saved');
       setLeaveGuard();
@@ -789,30 +731,12 @@
       ui.editingId = '';
       ui.editDraft = '';
       leaveGuardClear();
-      paintFeed({ keepScroll: true });
+      paintFeed();
+      scheduleShowPostedCard(id);
       toastMsg('Saved');
       setLeaveGuard();
     } catch (e) {
       toastMsg('Could not save that post.');
-    }
-  }
-
-  async function moveCard(id, dir) {
-    const prev = ui.posts.slice();
-    const next = movePost(ui.posts, id, dir);
-    ui.posts = next;
-    ui.movingId = id;
-    paintFeed({ keepScroll: true });
-    try {
-      const changed = next.filter(p => {
-        const old = prev.find(x => x.id === p.id);
-        return !old || Number(old.sort_order) !== Number(p.sort_order) || String(old.updated_at || '') !== String(p.updated_at || '');
-      });
-      await saveAll(changed.length ? changed : next);
-    } catch (e) {
-      ui.posts = prev;
-      paintFeed({ keepScroll: true });
-      toastMsg('Could not move that post.');
     }
   }
 
@@ -821,7 +745,6 @@
     const prev = ui.posts.slice();
     ui.posts = ui.posts.filter(p => p.id !== id);
     if (ui.editingId === id) { ui.editingId = ''; ui.editDraft = ''; }
-    if (ui.movingId === id) ui.movingId = '';
     paintFeed({ keepScroll: true });
     try {
       await remove(id);
@@ -842,7 +765,6 @@
     document.body.classList.remove('pwo-on');
     document.body.classList.remove('pwo-feed');
     ui.editingId = '';
-    ui.movingId = '';
     ui.feedBound = false;
     ui.suggestHold = null;
   }
@@ -850,7 +772,6 @@
   async function viewPeopleWhoOwe() {
     if (typeof setHead === 'function') setHead('People Who Owe');
     ui.editingId = '';
-    ui.movingId = '';
     ui.editDraft = '';
     ui.feedBound = false;
     leaveGuardClear();
@@ -866,7 +787,7 @@
       if (!missingTable(e) && typeof fail === 'function') fail(e);
     }
     paintShell();
-    paintFeed({ scrollBottom: true });
+    paintFeed({ scrollTop: true });
     setLeaveGuard();
   }
 
@@ -878,9 +799,9 @@
     PREFIX, LIKE, OUTCOME,
     key, likePattern, idFromKey, isPostKey, newId, trimText, isEmptyText,
     parse, blankPost, serialize, indexRows, sortPosts, findByDispatchId,
-    matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, formatFromDispatch,
+    firstNonEmptyLine, sortName, matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, formatFromDispatch,
     buildFromDispatch, loadAll, save, saveAll, remove, ensureFromDispatch, loadCustomers,
-    hasSortOrder, nextSortOrder, withSortOrder, movePost, suggestComposer, applyComposerInsert,
+    suggestComposer, applyComposerInsert,
     viewPeopleWhoOwe, homeTileHtml, pwoTeardown,
   };
   root.PeopleWhoOwe = api;
