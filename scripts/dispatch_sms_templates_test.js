@@ -23,7 +23,7 @@ eq('sms templates key', M.smsTemplatesKey(), 'dsp:sms_templates');
 ok('sms templates key is not a post', !C.isPostKey(M.smsTemplatesKey()));
 eq('seven default presets', M.defaultSmsTemplates().length, 7);
 eq('default 1', M.defaultSmsTemplates()[0], "I'm on my way!");
-eq('default 2', M.defaultSmsTemplates()[1], 'Be there in 5 minutes');
+eq('default 2', M.defaultSmsTemplates()[1], 'In 5 minutes');
 eq('default 3', M.defaultSmsTemplates()[2], '10 minutes');
 eq('default 4', M.defaultSmsTemplates()[3], '15 minutes');
 eq('default 5', M.defaultSmsTemplates()[4], 'Just pulled up / outside now');
@@ -32,7 +32,7 @@ eq('default 7', M.defaultSmsTemplates()[6], 'White Pick Up');
 
 eq('blank text stays sms without a body', M.smsHref('306-555-0100'), 'sms:3065550100');
 eq('ios preset uses ampersand body', M.smsHref('3065550100', "I'm on my way!", 'iPhone'), "sms:3065550100&body=I'm%20on%20my%20way!");
-eq('ipad preset uses ampersand body', M.smsHref('3065550100', 'Be there in 5 minutes', 'iPad'), 'sms:3065550100&body=Be%20there%20in%205%20minutes');
+eq('ipad preset uses ampersand body', M.smsHref('3065550100', 'In 5 minutes', 'iPad'), 'sms:3065550100&body=In%205%20minutes');
 eq('android preset uses question body', M.smsHref('3065550100', "I'm on my way!", 'Android'), "sms:3065550100?body=I'm%20on%20my%20way!");
 eq('desktop preset uses question body', M.smsHref('3065550100', '10 minutes', 'Linux'), 'sms:3065550100?body=10%20minutes');
 ok('preset body is uri encoded', /body=Just%20pulled%20up%20%2F%20outside%20now/.test(M.smsHref('3065550100', 'Just pulled up / outside now', 'Android')));
