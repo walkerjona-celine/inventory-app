@@ -212,6 +212,45 @@ if (manualTop.scrollTop > 8 || !manualTop.doneInView) fail('manual scroll into D
 else ok('manual scrolling up into Done stays put');
 
 await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  feed.scrollTop = feed.scrollHeight;
+  feed.dispatchEvent(new Event('scroll'));
+  const el = [...document.querySelectorAll('#dsp-feed article[data-band="active"]')].find(node => /Open stop 9/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="status"]').click();
+});
+await page.waitForSelector('#dsp-close-menu');
+await page.evaluate(async () => { await window._dspHandle.pull(); });
+await page.evaluate(() => {
+  [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid').click();
+});
+await delay(80);
+await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  feed.scrollTop = 0;
+  feed.dispatchEvent(new Event('scroll'));
+  const el = [...document.querySelectorAll('#dsp-feed article[data-band="done"]')].find(node => /Open stop 9/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="reopen"]').click();
+});
+await page.waitForSelector('#undo-confirm');
+const undoHeld = await page.evaluate(() => {
+  const nine = [...document.querySelectorAll('#dsp-feed article')].find(node => /Open stop 9/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const ten = [...document.querySelectorAll('#dsp-feed article')].find(node => /Open stop 10/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const st = window._dspHandle.getState();
+  return {
+    nineBand: nine && nine.dataset.band,
+    tenBand: ten && ten.dataset.band,
+    nineStatus: (st.posts.find(p => /Open stop 9/.test(p.text || '')) || {}).status,
+    tenStatus: (st.posts.find(p => /Open stop 10/.test(p.text || '')) || {}).status,
+    doneHead: (document.getElementById('dsp-done') || {}).textContent || '',
+  };
+});
+if (undoHeld.nineBand !== 'done' || undoHeld.tenBand !== 'done' || undoHeld.nineStatus !== 'done' || undoHeld.tenStatus !== 'done') {
+  fail('Undo sheet keeps recent Paid posts Done', JSON.stringify(undoHeld));
+} else ok('opening Undo after a paused feed pull keeps recent Paid posts in Done');
+await page.click('#undo-cancel');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+
+await page.evaluate(() => {
   const el = [...document.querySelectorAll('#dsp-feed article[data-band="done"]')].find(node => /Open stop 10/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   el.querySelector('button[data-act="reopen"]').click();
 });

@@ -903,6 +903,16 @@ const DspUI = {
       });
       return [...byId.values()];
     }
+    function takeHeldPosts() {
+      if (!state.held) return;
+      const byId = new Map(state.held.map(p => [p.id, p]));
+      state.posts.forEach(local => {
+        if (!local || !local.id || !state.localTouch[local.id]) return;
+        byId.set(local.id, local);
+      });
+      state.posts = [...byId.values()];
+      state.held = null;
+    }
     function recentLocalIds(mapped) {
       const skip = new Set();
       Object.keys(state.localTouch).forEach(id => {
@@ -1285,7 +1295,7 @@ const DspUI = {
         if (typing || state.editingId || sheetLocked()) return;
         state.paused = false;
         state.frozenIds = null;
-        if (state.held) { state.posts = state.held; state.held = null; }
+        takeHeldPosts();
         renderFeed({ force: true });
       }, 400);
     }
@@ -2000,7 +2010,7 @@ const DspUI = {
       if (typing) return;
       state.paused = false;
       state.frozenIds = null;
-      if (state.held) { state.posts = state.held; state.held = null; }
+      takeHeldPosts();
       if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
     }
     function placeCloseMenu(menu, btn) {
@@ -2295,7 +2305,7 @@ const DspUI = {
         if (!typing) {
           state.paused = false;
           state.frozenIds = null;
-          if (state.held) { state.posts = state.held; state.held = null; }
+          takeHeldPosts();
           if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
         }
       }
