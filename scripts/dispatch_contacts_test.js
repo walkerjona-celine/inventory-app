@@ -348,6 +348,8 @@ eq('Meet Spot picker replaces a previous Meet Spot line', C.applyMeetSpotInsert(
 eq('Meet Spot picker swaps an auto-filled home address', C.applyMeetSpotInsert('Sam Lee\n44 Pine\n2 CF', 10, 'Saskatoon Inn', { placed: true, replace: true, meets: seedMeets, customer: samCard }).text, 'Sam Lee\nSaskatoon Inn\n2 CF');
 ok('parser still matches a Meet Spot after the product line', C.matchMeet('Sam Lee\n2 CF\nCheese Toast\n$40', seedMeets, [samCard]).kind === 'match' && C.matchMeet('Sam Lee\n2 CF\nCheese Toast\n$40', seedMeets, [samCard]).meet.name === 'Cheesetoast Restaurant');
 ok('parser still matches a Meet Spot after a $ price line', C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet && C.matchMeet('Sam Lee\n2 CF\n$40\nSaskatoon Inn', seedMeets, [samCard]).meet.name === 'Saskatoon Inn');
+ok('a $ price line is not a saved home address', !C.customerAddressLineMatch('$40', samCard));
+ok('a $ price line is not a Meet Spot line', !C.meetLineMatch('$40', seedMeets));
 eq('product lines are not treated as a post address', C.explicitAddressInPost('Sam Lee\n2 CF\nCheese Toast\n$40'), '');
 eq('a street address is still read from the post', C.explicitAddressInPost('Sam Lee\n44 Pine\n2 CF\n$40'), '44 Pine');
 eq('a phone on line 3 is not read as the post address', C.explicitAddressInPost('Sam Lee\n44 Pine\n306-555-0144\n2 CF\n$40'), '44 Pine');

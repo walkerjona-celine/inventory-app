@@ -116,5 +116,30 @@ ok('Post actions hides Call, Text, and ETAs when the post has no phone', /Google
 const noteHtml = D.postActionsSheetHtml({ id: 'p-note', kind: 'note', is_note: true, text: 'Yard note' }, { band: 'active' });
 ok('note Post actions stay Edit then Delete', />Edit</.test(noteHtml) && />Delete</.test(noteHtml) && !/Google Maps/.test(noteHtml) && noteHtml.indexOf('>Edit<') < noteHtml.indexOf('>Delete<'));
 
+const riverMeet = C.coerceMeet({ id: 'm-river', name: 'Riverfront Hotel', aliases: ['Riverfront'], address: '200 River Rd', lat: 52.13, lng: -106.67 });
+const alex = C.coerceCustomer({
+  id: 'c-alex',
+  first_name: 'Alex',
+  last_name: 'Park',
+  phones: [{ number: '3065550100', type: 'Mobile' }],
+  addresses: [{ label: 'Home', text: '2401 River Rd' }],
+});
+ok('a $240 line is not treated as a saved home address', !C.customerAddressLineMatch('$240', alex));
+ok('a 240$ line is not treated as a saved home address', !C.customerAddressLineMatch('240$', alex));
+ok('a bare 240 line is not treated as a saved home address', !C.customerAddressLineMatch('240', alex));
+ok('a $240 line is not treated as a Meet Spot line', !C.meetLineMatch('$240', [riverMeet]));
+ok('a 240$ line is not treated as a Meet Spot line', !C.meetLineMatch('240$', [riverMeet]));
+ok('the saved home street still matches', C.customerAddressLineMatch('2401 River Rd', alex));
+ok('a partial street still matches the saved home address', C.customerAddressLineMatch('2401 River', alex));
+const paidMeetPost = { text: 'Alex Park\nRiverfront Hotel\n4 CO\n4 CL\n\n$240\nLeave at the desk', meet_spot_id: 'm-river', status: 'done', outcome: 'Paid' };
+const paidCard = D.postTextHtml(paidMeetPost, [alex], [riverMeet], { card: true });
+ok('Meet Spot card keeps the $240 line after a blank line', /\$240/.test(paidCard) && /4 CO/.test(paidCard) && /4 CL/.test(paidCard) && /Leave at the desk/.test(paidCard));
+const trailingPaidCard = D.postTextHtml({ text: 'Alex Park\nRiverfront Hotel\n4 CO\n4 CL\n240$', meet_spot_id: 'm-river' }, [alex], [riverMeet], { card: true });
+ok('Meet Spot card keeps a 240$ money line', /240\$/.test(trailingPaidCard));
+const paidBody = D.cardBodyHtml(paidMeetPost, [alex], [riverMeet], '');
+ok('Meet Spot card body puts the customer name above the Meet Spot', paidBody.indexOf('dsp-text-name') >= 0 && paidBody.indexOf('Alex Park') < paidBody.indexOf('dsp-dest') && paidBody.indexOf('dsp-dest') < paidBody.indexOf('4 CO'));
+ok('Meet Spot card body keeps products, $240, and notes under the address', paidBody.indexOf('200 River Rd') < paidBody.indexOf('4 CO') && paidBody.indexOf('4 CO') < paidBody.indexOf('$240') && paidBody.indexOf('$240') < paidBody.indexOf('Leave at the desk'));
+eq('Meet Spot replace keeps a $240 line', C.replaceMeetSpotInText('Alex Park\nRiverfront Hotel\n4 CO\n4 CL\n$240', { name: 'Riverfront Hotel' }, [riverMeet], alex).text, 'Alex Park\nRiverfront Hotel\n4 CO\n4 CL\n$240');
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all maps link checks passed');
