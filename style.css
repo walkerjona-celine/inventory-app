@@ -838,19 +838,15 @@ body.pwo-on.pwo-feed main { flex: 1; min-height: 0; height: auto; display: flex;
 .pwo-compose[hidden] { display: none !important; }
 .pwo-jump { top: 8px; }
 .pwo-card { position: relative; background: var(--surface); border: 1px solid #d5dee8; border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
-.pwo-card.moving { border-color: var(--chrome); box-shadow: 0 0 0 2px #bfdbfe; }
 .pwo-card-top { position: relative; }
 .pwo-card.has-phone .pwo-text { padding-right: 78px; }
 .pwo-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; font-size: 16px; line-height: 1.35; }
-.pwo-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.pwo-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .pwo-acts-edit { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.pwo-acts-move { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pwo-acts .chip { width: 100%; min-width: 0; min-height: 44px; height: 44px; padding: 0 6px; font-size: 16px; font-weight: 800; text-align: center; line-height: 1.1; }
-.pwo-acts-move .chip { font-size: 13px; padding: 0 2px; white-space: nowrap; }
 .pwo-del { color: #b91c1c; border-color: #f87171; }
 .pwo-edit { display: block; width: 100%; min-height: 140px; font-size: 17px; line-height: 1.35; }
 .pwo-empty { margin: 8px 0; }
 body.night .pwo-card { background: #1f2937; color: #ECEFF4; border-color: #3d4b61; }
 body.night .pwo-compose { background: #1c2636; border-top-color: #3d4b61; }
 body.night .pwo-del { color: #fecaca; border-color: #f87171; }
-body.night .pwo-card.moving { box-shadow: 0 0 0 2px #2563eb; }
