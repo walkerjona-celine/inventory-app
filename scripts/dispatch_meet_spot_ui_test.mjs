@@ -340,50 +340,157 @@ ok('saving a map result adds the meet spot in one tap');
 
 await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.waitForSelector('#dsp-text');
+await page.evaluate(async () => {
+  const now = new Date().toISOString();
+  const meets = [
+    { id: 'sample-north-plaza', name: 'North Plaza', aliases: ['North Lot'], address: '123 River Ave' },
+    { id: 'sample-north-hall', name: 'North Hall', aliases: ['North Community Hall'], address: '45 Sample Crescent' },
+    { id: 'sample-long-north', name: 'North Plaza Community Hall and Recreation Centre Beside the River Walk', address: '88 Sample Crescent' },
+  ];
+  meets.forEach(meet => {
+    window.__store.settings.push({ key: 'dsp:meet:' + meet.id, value: JSON.stringify(meet), updated_at: now });
+  });
+  await window._dspHandle.pull();
+});
+await delay(80);
 await setField(page, '#dsp-text', 'Riley');
 await openDrawer(page);
 await page.click('#dsp-meet');
 await page.waitForSelector('#dsp-meet-pick-q');
+await page.evaluate(() => { window.__placeUrls = []; });
 await setMeetQuery(page, '#dsp-meet-pick-q', 'North Bean');
-await page.waitForSelector('#dsp-meet-pick-map .dsp-place-hit', { timeout: 4000 });
-const pickHit = await page.$eval('#dsp-meet-pick-map', el => el.innerText);
-if (!/Map results/.test(pickHit) || !/North Bean Cafe/.test(pickHit)) fail('picker map results', pickHit);
-else ok('Meet Spot picker shows map results under the saved matches');
-await page.click('#dsp-meet-pick-map .dsp-place-hit');
-await page.waitForSelector('#sheet-meet-name');
-const pickPrefill = await page.$eval('#sheet-meet-name', el => el.value);
-if (pickPrefill !== 'North Bean Cafe') fail('picker map prefill', pickPrefill);
-else ok('tapping a picker map result opens Add meet spot with the official name');
-await dismissToast(page);
-await page.click('#sheet-save');
+await delay(420);
+const pickSavedOnly = await page.evaluate(() => ({
+  mapBox: !!document.getElementById('dsp-meet-pick-map'),
+  mapText: /Map results/.test((document.getElementById('dsp-sheet') || {}).innerText || ''),
+  urls: (window.__placeUrls || []).length,
+  add: ((document.getElementById('dsp-meet-pick-add') || {}).textContent || '').trim(),
+  sheetScroll: (document.querySelector('#dsp-sheet .dsp-sheet') || {}).scrollTop || 0,
+  listScroll: (document.getElementById('dsp-meet-pick-list') || {}).scrollTop || 0,
+}));
+if (pickSavedOnly.mapBox || pickSavedOnly.mapText || pickSavedOnly.urls) fail('picker stayed on saved meet spots', JSON.stringify(pickSavedOnly));
+else ok('Meet Spot picker shows only saved meet spots and skips map lookup');
+if (pickSavedOnly.add !== 'Add meet spot') fail('picker add still present', JSON.stringify(pickSavedOnly));
+else ok('Meet Spot picker still offers Add meet spot');
+await setMeetQuery(page, '#dsp-meet-pick-q', 'North Plaza');
+await delay(80);
+const pickFilter = await page.evaluate(() => ({
+  names: [...document.querySelectorAll('#dsp-meet-pick-list .dsp-meet-pick strong')].map(el => el.textContent.trim()),
+  mapBox: !!document.getElementById('dsp-meet-pick-map'),
+  sheetScroll: (document.querySelector('#dsp-sheet .dsp-sheet') || {}).scrollTop || 0,
+  listScroll: (document.getElementById('dsp-meet-pick-list') || {}).scrollTop || 0,
+}));
+if (!pickFilter.names.some(name => name === 'North Plaza') || pickFilter.mapBox) fail('picker saved filter', JSON.stringify(pickFilter));
+else ok('Meet Spot picker filters the saved list as you type');
+if (pickFilter.sheetScroll > 2 || pickFilter.listScroll > 2) fail('picker stayed scrolled to top while typing', JSON.stringify(pickFilter));
+else ok('Meet Spot picker keeps the saved list scrolled to the top while typing');
+await page.click('#sheet-cancel');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
-const pickInsert = await page.$eval('#dsp-text', el => el.value);
-if (pickInsert !== 'Riley\nNorth Bean Cafe') fail('picker map insert', pickInsert);
-else ok('saving a picker map result inserts the new meet spot into the composer');
 
-await setField(page, '#dsp-text', 'Map edit stop\n2 co');
+await setField(page, '#dsp-text', 'Sam Rivera\nNorth Plaza');
 await page.click('#dsp-post');
 await delay(80);
 await page.evaluate(() => {
-  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Map edit stop/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sam Rivera/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet [data-act="meet-change"]');
+const changeLabel = await page.$eval('#dsp-sheet [data-act="meet-change"]', el => el.textContent.trim());
+if (changeLabel !== 'Change Meet Spot') fail('change meet spot label', changeLabel);
+else ok('a posted Meet Spot card offers Change Meet Spot');
+await page.click('#dsp-sheet [data-act="meet-change"]');
+await page.waitForSelector('#dsp-meet-pick-q');
+await page.evaluate(() => { window.__placeUrls = []; });
+const changeOpen = await page.evaluate(() => {
+  const sheet = document.querySelector('#dsp-sheet .dsp-sheet');
+  const list = document.getElementById('dsp-meet-pick-list');
+  const search = document.getElementById('dsp-meet-pick-q');
+  const first = document.querySelector('#dsp-meet-pick-list .dsp-meet-pick-row');
+  const sheetBox = sheet && sheet.getBoundingClientRect();
+  const searchBox = search && search.getBoundingClientRect();
+  const firstBox = first && first.getBoundingClientRect();
+  return {
+    mapBox: !!document.getElementById('dsp-meet-pick-map'),
+    mapText: /Map results/.test((document.getElementById('dsp-sheet') || {}).innerText || ''),
+    sheetScroll: sheet ? sheet.scrollTop : -1,
+    listScroll: list ? list.scrollTop : -1,
+    searchVisible: !!(searchBox && sheetBox && searchBox.top >= sheetBox.top - 1 && searchBox.bottom <= sheetBox.bottom + 1),
+    firstVisible: !!(firstBox && sheetBox && firstBox.top >= sheetBox.top - 1 && firstBox.top < sheetBox.bottom),
+  };
+});
+if (changeOpen.mapBox || changeOpen.mapText) fail('change meet spot opened without map results', JSON.stringify(changeOpen));
+else ok('Change Meet Spot opens on the saved meet list with no Map results');
+if (changeOpen.sheetScroll > 2 || changeOpen.listScroll > 2 || !changeOpen.searchVisible || !changeOpen.firstVisible) fail('change meet spot opened at the top', JSON.stringify(changeOpen));
+else ok('Change Meet Spot opens with the search and first saved spots in view');
+await page.evaluate(() => {
+  const list = document.getElementById('dsp-meet-pick-list');
+  const sheet = document.querySelector('#dsp-sheet .dsp-sheet');
+  if (list) list.scrollTop = list.scrollHeight;
+  if (sheet) sheet.scrollTop = sheet.scrollHeight;
+});
+await page.click('#dsp-meet-pick-q');
+await page.type('#dsp-meet-pick-q', 'North');
+await delay(420);
+const changeTyped = await page.evaluate(() => {
+  const sheet = document.querySelector('#dsp-sheet .dsp-sheet');
+  const list = document.getElementById('dsp-meet-pick-list');
+  const search = document.getElementById('dsp-meet-pick-q');
+  const names = [...document.querySelectorAll('#dsp-meet-pick-list .dsp-meet-pick strong')].map(el => el.textContent.trim());
+  const first = document.querySelector('#dsp-meet-pick-list .dsp-meet-pick-row');
+  const longName = [...document.querySelectorAll('#dsp-meet-pick-list .dsp-meet-pick strong')].find(el => /Recreation Centre/.test(el.textContent));
+  const next = longName && longName.closest('.dsp-meet-pick-row') && longName.closest('.dsp-meet-pick-row').nextElementSibling;
+  const sheetBox = sheet && sheet.getBoundingClientRect();
+  const searchBox = search && search.getBoundingClientRect();
+  const firstBox = first && first.getBoundingClientRect();
+  const longBox = longName && longName.getBoundingClientRect();
+  const nextBox = next && next.getBoundingClientRect();
+  return {
+    names,
+    urls: (window.__placeUrls || []).length,
+    mapBox: !!document.getElementById('dsp-meet-pick-map'),
+    mapText: /Map results/.test((document.getElementById('dsp-sheet') || {}).innerText || ''),
+    sheetScroll: sheet ? sheet.scrollTop : -1,
+    listScroll: list ? list.scrollTop : -1,
+    searchVisible: !!(searchBox && sheetBox && searchBox.top >= sheetBox.top - 1 && searchBox.bottom <= sheetBox.bottom + 1),
+    firstVisible: !!(firstBox && sheetBox && firstBox.top >= sheetBox.top - 1 && firstBox.bottom <= sheetBox.bottom + 2),
+    longWraps: !!(longBox && longBox.height > 24 && longBox.width <= (sheetBox ? sheetBox.width : 0)),
+    longClear: !nextBox || !longBox || longBox.bottom <= nextBox.top + 1,
+  };
+});
+if (changeTyped.mapBox || changeTyped.mapText || changeTyped.urls) fail('change meet spot typing stayed saved-only', JSON.stringify(changeTyped));
+else ok('typing in Change Meet Spot keeps Map results and geocoder lookup out of the picker');
+if (!changeTyped.names.some(name => name === 'North Plaza') || !changeTyped.names.some(name => /Recreation Centre/.test(name))) fail('change meet spot saved matches', JSON.stringify(changeTyped.names));
+else ok('Change Meet Spot filters the saved meet list while typing');
+if (changeTyped.sheetScroll > 2 || changeTyped.listScroll > 2 || !changeTyped.searchVisible || !changeTyped.firstVisible) fail('change meet spot typing stayed at the top', JSON.stringify(changeTyped));
+else ok('typing in Change Meet Spot keeps the search and top saved matches in view');
+if (!changeTyped.longWraps || !changeTyped.longClear) fail('long meet spot names wrap cleanly', JSON.stringify(changeTyped));
+else ok('long meet spot names wrap without overlapping the next card');
+await page.click('#sheet-cancel');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Sam Rivera/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   el.querySelector('button[data-act="more"]').click();
 });
 await page.waitForSelector('#dsp-sheet [data-act="edit"]');
 await page.click('#dsp-sheet [data-act="edit"]');
 await page.waitForSelector('textarea.dsp-edit');
-await setField(page, 'textarea.dsp-edit', 'Map edit stop\n2 co\nunsaved map note', 'Map edit stop\n2 co\nunsaved map note'.length);
+await setField(page, 'textarea.dsp-edit', 'Sam Rivera\n2 co\nunsaved map note', 'Sam Rivera\n2 co\nunsaved map note'.length);
 await page.click('button[data-act="edit-meet"]');
 await page.waitForSelector('#dsp-meet-pick-q');
+await page.evaluate(() => { window.__placeUrls = []; });
 await setMeetQuery(page, '#dsp-meet-pick-q', 'North Bean');
-await page.waitForSelector('#dsp-meet-pick-map .dsp-place-hit', { timeout: 4000 });
-await page.click('#dsp-meet-pick-map .dsp-place-hit');
-await page.waitForSelector('#sheet-save');
-await dismissToast(page);
-await page.click('#sheet-save');
+await delay(420);
+const editPick = await page.evaluate(() => ({
+  mapBox: !!document.getElementById('dsp-meet-pick-map'),
+  mapText: /Map results/.test((document.getElementById('dsp-sheet') || {}).innerText || ''),
+  urls: (window.__placeUrls || []).length,
+  add: !!document.getElementById('dsp-meet-pick-add'),
+}));
+if (editPick.mapBox || editPick.mapText || editPick.urls || !editPick.add) fail('edit picker saved only', JSON.stringify(editPick));
+else ok('Edit post Meet Spot picker stays on the saved list with no Map results');
+await page.click('#sheet-cancel');
 await page.waitForFunction(() => !document.getElementById('dsp-sheet') && document.querySelector('textarea.dsp-edit'));
-const editMapInsert = await page.$eval('textarea.dsp-edit', el => el.value);
-if (editMapInsert !== 'Map edit stop\n2 co\nunsaved map note\nNorth Bean Cafe') fail('edit map insert', editMapInsert);
-else ok('saving a picker map result from Edit post keeps unsaved edits and inserts the meet spot');
 await dismissToast(page);
 await page.click('button[data-act="cancel"]');
 
