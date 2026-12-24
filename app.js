@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224b';
+const APP_VERSION = 'v20261224c';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -146,13 +146,49 @@ function famGroups(list) { const out = []; let cur = null; for (const p of list)
 function numVal(el) { const v = (el.value || '').trim().replace(',', '.'); if (v === '') return 0; const n = Number(v); return isFinite(n) && n >= 0 ? n : NaN; }
 
 // ---------- data ----------
+async function loadProductAliasState(products) {
+  S.productAliasStore = {};
+  S.productAliasCol = Array.isArray(products) && products.some(row => Object.prototype.hasOwnProperty.call(row, 'aliases'));
+  if (!S.productAliasCol) {
+    try {
+      await q(sb.from('products').select('id, aliases').limit(1));
+      S.productAliasCol = true;
+    } catch (e) { S.productAliasCol = false; }
+  }
+  try {
+    const key = (window.ProductCatalog && ProductCatalog.aliasKey) ? ProductCatalog.aliasKey() : 'products:aliases';
+    const rows = await q(sb.from('app_settings').select('key,value').eq('key', key));
+    S.productAliasStore = window.ProductCatalog ? ProductCatalog.parseStore(rows[0] && rows[0].value) : {};
+  } catch (e) {
+    S.productAliasStore = {};
+  }
+}
+function builtinAliasList(p) {
+  const PC = window.ProductCatalog;
+  let raw = [];
+  if (window.DspContacts && DspContacts.aliasesForProduct) raw = DspContacts.aliasesForProduct(p.display_name, p.code);
+  else {
+    Object.keys(PRODUCT_ALIASES).forEach(k => { if (PRODUCT_ALIASES[k] === p.display_name) raw.push(k); });
+  }
+  return PC ? PC.extraAliases(raw, p.display_name, p.code) : raw;
+}
+function attachProductAliases(list) {
+  const PC = window.ProductCatalog;
+  return (list || []).map(p => {
+    const saved = PC ? PC.savedAliasesFor(p, S.productAliasStore || {}, !!S.productAliasCol) : null;
+    const aliasList = saved != null ? saved : builtinAliasList(p);
+    return Object.assign({}, p, { aliasList, aliasesSaved: saved != null });
+  });
+}
 async function loadRef() {
   const [p, l, ppl] = await Promise.all([
     q(sb.from('products').select('*').order('sort_order')),
     q(sb.from('locations').select('*').order('sort_order')),
     q(sb.from('people').select('*')),
   ]);
-  S.allProducts = p; S.products = p.filter(x => x.active); S.locations = l; S.people = {};
+  await loadProductAliasState(p);
+  const attached = attachProductAliases(p);
+  S.allProducts = attached; S.products = attached.filter(x => x.active); S.locations = l; S.people = {};
   ppl.forEach(x => S.people[x.user_id] = x.display_name);
   S.name = S.people[S.user.id] || S.user.user_metadata?.display_name || S.user.email.split('@')[0];
 }
@@ -293,8 +329,14 @@ async function viewInventoryMenu() {
     <button class="big alt" data-h="#/trades">Trades</button>
     <button class="big alt" data-h="#/value">Current Value</button>
     <button class="big alt" data-h="#/places">Storages (add or rename)</button>
-    <button class="big alt" data-h="#/password">Change Password</button>`;
+    <button class="big alt" data-h="#/password">Change Password</button>
+    <p class="prod-edit-entry"><button type="button" class="prod-edit-link" id="prod-edit-open">Product list</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  const open = document.getElementById('prod-edit-open');
+  if (open) open.onclick = () => {
+    if (!confirm('Open the product list? You can review names, short codes, and abbreviations. Editing stays locked until you tap Unlock.')) return;
+    go('#/products');
+  };
 }
 
 // ---------- Retail Night End (read-only copy of every day's posted Night End, Dec 8 2026) ----------
@@ -1560,6 +1602,208 @@ async function viewPlaces() {
   };
 }
 
+// ---------- product list editor (tucked in Inventory; unlock before edits) ----------
+let productEditorUnlocked = false;
+let productEditorShowArchived = false;
+function productCategories() {
+  const extra = (S.allProducts || []).map(p => p.family).filter(Boolean);
+  const base = (window.ProductCatalog && ProductCatalog.CATEGORIES) ? ProductCatalog.CATEGORIES.slice() : FAMILIES.slice();
+  extra.forEach(f => { if (base.indexOf(f) < 0) base.push(f); });
+  return base;
+}
+async function saveProductAliasStore(store) {
+  const PC = window.ProductCatalog;
+  const key = PC.aliasKey();
+  await q(sb.from('app_settings').upsert({ key, value: PC.serializeStore(store), updated_at: new Date().toISOString() }));
+  S.productAliasStore = store;
+}
+async function saveProductAliases(productId, aliases) {
+  const PC = window.ProductCatalog;
+  const store = Object.assign({}, S.productAliasStore || {});
+  store[String(productId)] = PC.parseAliasText((aliases || []).join(', '));
+  await saveProductAliasStore(store);
+  if (S.productAliasCol) {
+    try { await q(sb.from('products').update({ aliases: PC.serializeColumn(store[String(productId)]) }).eq('id', productId)); }
+    catch (e) { if (!/aliases|schema cache|does not exist|PGRST|42703/i.test((e && e.message) || '')) throw e; }
+  }
+}
+function readProductForm() {
+  const familyPick = (document.getElementById('pe-family') || {}).value || '';
+  const familyOther = ((document.getElementById('pe-family-other') || {}).value || '').trim();
+  return {
+    display_name: ((document.getElementById('pe-name') || {}).value || '').trim(),
+    code: ((document.getElementById('pe-code') || {}).value || '').trim(),
+    family: familyPick === '__other__' ? familyOther : familyPick,
+    cartons_per_box: Number(((document.getElementById('pe-cartons') || {}).value || '').trim()),
+    aliases: ProductCatalog.parseAliasText((document.getElementById('pe-aliases') || {}).value || ''),
+  };
+}
+function productFormHtml(p, unlocked) {
+  const cats = productCategories();
+  const family = (p && p.family) || cats[0] || 'Regular';
+  const known = cats.indexOf(family) >= 0;
+  const aliases = p ? ProductCatalog.aliasText(p.aliasList || []) : '';
+  const disabled = unlocked ? '' : 'disabled';
+  return `
+    <label for="pe-name">Name</label>
+    <input type="text" id="pe-name" value="${esc(p ? p.display_name : '')}" ${disabled} autocomplete="off">
+    <label for="pe-code">Short code</label>
+    <input type="text" id="pe-code" value="${esc(p ? p.code : '')}" ${disabled} autocomplete="off" placeholder="RS">
+    <label for="pe-aliases">Aliases / abbreviations</label>
+    <textarea id="pe-aliases" rows="3" ${disabled} placeholder="river slim, rs box">${esc(aliases)}</textarea>
+    <p class="muted">Separate aliases with commas. Dispatch bubbles and text matching use these.</p>
+    <label for="pe-cartons">Cartons per box</label>
+    <input type="text" id="pe-cartons" inputmode="numeric" pattern="[0-9]*" value="${esc(p ? p.cartons_per_box : 50)}" ${disabled}>
+    <label for="pe-family">Category</label>
+    <select id="pe-family" ${disabled}>
+      ${cats.map(f => `<option value="${esc(f)}"${known && f === family ? ' selected' : ''}>${esc(f)}</option>`).join('')}
+      <option value="__other__"${known ? '' : ' selected'}>Other</option>
+    </select>
+    <input type="text" id="pe-family-other" value="${known ? '' : esc(family)}" ${disabled} ${known ? 'hidden' : ''} placeholder="New category">`;
+}
+function bindProductFormBits() {
+  const sel = document.getElementById('pe-family');
+  const other = document.getElementById('pe-family-other');
+  if (sel && other) sel.onchange = () => { other.hidden = sel.value !== '__other__'; };
+}
+async function viewProductEditor(editId) {
+  setHead('Product list');
+  const PC = window.ProductCatalog;
+  if (!PC) { $app.innerHTML = '<p class="err">Product list helpers did not load.</p>'; return; }
+  const editing = editId && editId !== 'new' ? (S.allProducts || []).find(p => String(p.id) === String(editId)) : null;
+  if (editId && editId !== 'new' && !editing) { toast('That product is no longer on the list.'); return go('#/products'); }
+  if (editId) {
+    if (!productEditorUnlocked) { toast('Unlock editing first.'); return go('#/products'); }
+    $app.innerHTML = `<h2>${editing ? 'Edit product' : 'Add product'}</h2>
+      <p class="muted">Changes sync to every phone. Count sheets, box sizes, and Dispatch suggestions use this list.</p>
+      <div class="card">${productFormHtml(editing, true)}</div>
+      <p id="pe-msg" class="err"></p>
+      <button class="big" id="pe-save">${editing ? 'Save product' : 'Add product'}</button>
+      <button class="big alt" data-h="#/products">Cancel</button>`;
+    bindProductFormBits();
+    $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+    document.getElementById('pe-save').onclick = async () => {
+      const draft = readProductForm();
+      const err = PC.validateProduct(draft, S.allProducts, editing && editing.id);
+      const msg = document.getElementById('pe-msg');
+      if (err) { msg.textContent = err; return; }
+      try {
+        document.getElementById('pe-save').disabled = true;
+        if (editing) {
+          const patch = { display_name: draft.display_name, code: draft.code, family: draft.family, cartons_per_box: draft.cartons_per_box };
+          if (draft.family !== editing.family) {
+            const others = S.allProducts.filter(p => p.id != editing.id);
+            patch.sort_order = PC.nextSortOrder(others, draft.family);
+            const bumps = PC.sortBumps(others, draft.family, patch.sort_order);
+            for (const b of bumps) await q(sb.from('products').update({ sort_order: b.sort_order }).eq('id', b.id));
+          }
+          await q(sb.from('products').update(patch).eq('id', editing.id));
+          await saveProductAliases(editing.id, draft.aliases);
+          toast('Product saved');
+        } else {
+          const sort = PC.nextSortOrder(S.allProducts, draft.family);
+          const bumps = PC.sortBumps(S.allProducts, draft.family, sort);
+          for (const b of bumps) await q(sb.from('products').update({ sort_order: b.sort_order }).eq('id', b.id));
+          const inserted = await q(sb.from('products').insert({
+            code: draft.code, display_name: draft.display_name, family: draft.family,
+            cartons_per_box: draft.cartons_per_box, sort_order: sort, active: true,
+          }).select('*'));
+          const row = Array.isArray(inserted) ? inserted[0] : inserted;
+          if (!row || row.id == null) throw new Error('The new product was not saved.');
+          await saveProductAliases(row.id, draft.aliases);
+          toast('Product added');
+        }
+        await loadRef();
+        go('#/products');
+      } catch (e) { fail(e); document.getElementById('pe-save').disabled = false; }
+    };
+    return;
+  }
+
+  const active = PC.activeProducts(S.allProducts);
+  const archived = PC.archivedProducts(S.allProducts);
+  const card = p => `<div class="card prod-card${p.active === false ? ' archived' : ''}">
+      <div class="row"><b>${esc(p.display_name)}</b><span class="muted">${esc(p.code)}</span></div>
+      <div class="muted">${esc(p.family)} · ${esc(p.cartons_per_box)} cartons/box${p.active === false ? ' · Archived' : ''}</div>
+      <div class="muted">${(p.aliasList || []).length ? esc(PC.aliasText(p.aliasList)) : 'No extra aliases'}</div>
+      ${productEditorUnlocked ? `<div class="chips">
+        <button class="chip" data-edit="${p.id}">Edit</button>
+        ${p.active === false
+          ? `<button class="chip" data-restore="${p.id}">Restore</button>`
+          : `<button class="chip" data-archive="${p.id}">Archive</button>`}
+      </div>` : ''}
+    </div>`;
+  $app.innerHTML = `<h2>Product list</h2>
+    <p class="muted">Names, short codes, aliases, cartons per box, and categories. This list feeds Inventory counts, box sizes, and Dispatch suggestions.</p>
+    ${productEditorUnlocked
+      ? '<p class="card">Editing is unlocked on this phone until you leave this page.</p>'
+      : '<p class="card">Review only. Tap Unlock and confirm before changing anything.</p><button class="big" id="pe-unlock">Unlock editing</button>'}
+    <h3>Active products</h3>
+    ${active.length ? active.map(card).join('') : '<p class="muted">No active products.</p>'}
+    ${productEditorUnlocked ? '<button class="big" id="pe-add">Add a product</button>' : ''}
+    <h3>Archived products</h3>
+    <p class="muted">Archived products leave count sheets and Dispatch suggestions. Past counts, movements, and Night Ends stay as they are.</p>
+    ${archived.length
+      ? (productEditorShowArchived || productEditorUnlocked
+        ? archived.map(card).join('')
+        : `<button class="chip" id="pe-show-arch">Show ${archived.length} archived</button>`)
+      : '<p class="muted">None archived.</p>'}
+    ${productEditorUnlocked ? '<button class="big alt" id="pe-reset-aliases">Reset aliases to defaults</button><button class="big alt" id="pe-lock">Lock editing</button>' : ''}
+    <button class="big alt" data-h="#/inventory">Back to Inventory</button>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  const unlock = document.getElementById('pe-unlock');
+  if (unlock) unlock.onclick = () => {
+    if (!confirm('Unlock editing? Changes sync to every phone and affect counts, box sizes, and Dispatch suggestions.')) return;
+    productEditorUnlocked = true;
+    viewProductEditor();
+  };
+  const lock = document.getElementById('pe-lock');
+  if (lock) lock.onclick = () => { productEditorUnlocked = false; viewProductEditor(); };
+  const add = document.getElementById('pe-add');
+  if (add) add.onclick = () => go('#/products/new');
+  const showArch = document.getElementById('pe-show-arch');
+  if (showArch) showArch.onclick = () => { productEditorShowArchived = true; viewProductEditor(); };
+  $app.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => go('#/products/' + b.dataset.edit));
+  $app.querySelectorAll('[data-archive]').forEach(b => b.onclick = async () => {
+    const p = S.allProducts.find(x => x.id == b.dataset.archive);
+    if (!p) return;
+    if (!confirm('Archive ' + p.display_name + '? It will leave count sheets and Dispatch suggestions. Past counts, movements, and Night Ends stay as they are.')) return;
+    try {
+      await q(sb.from('products').update({ active: false }).eq('id', p.id));
+      await loadRef();
+      toast('Product archived');
+      viewProductEditor();
+    } catch (e) { fail(e); }
+  });
+  $app.querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => {
+    const p = S.allProducts.find(x => x.id == b.dataset.restore);
+    if (!p) return;
+    if (!confirm('Restore ' + p.display_name + ' to the active product list?')) return;
+    try {
+      await q(sb.from('products').update({ active: true }).eq('id', p.id));
+      await loadRef();
+      toast('Product restored');
+      viewProductEditor();
+    } catch (e) { fail(e); }
+  });
+  const reset = document.getElementById('pe-reset-aliases');
+  if (reset) reset.onclick = async () => {
+    if (!confirm('Reset aliases to the built-in defaults? Saved alias edits will be cleared. Product names and codes stay as they are.')) return;
+    try {
+      await q(sb.from('app_settings').delete().eq('key', PC.aliasKey()));
+      if (S.productAliasCol) {
+        for (const p of S.allProducts) {
+          try { await q(sb.from('products').update({ aliases: null }).eq('id', p.id)); }
+          catch (e) { if (!/aliases|schema cache|does not exist|PGRST|42703/i.test((e && e.message) || '')) throw e; }
+        }
+      }
+      await loadRef();
+      toast('Aliases reset to defaults');
+      viewProductEditor();
+    } catch (e) { fail(e); }
+  };
+}
+
 
 // ---------- change password ----------
 function viewPassword() {
@@ -2353,7 +2597,8 @@ function findProduct(name, date) {
   const all = S.products;   // retired products are never matched by the paste/CSV import (Dec 10 2026)
   const cs = csOverride(name, n, date, all); if (cs) return cs;
   let p = all.find(x => normName(x.display_name) === n) || all.find(x => normName(x.code) === n);
-  if (!p) { const aliasKey = Object.keys(PRODUCT_ALIASES).find(k => normName(k) === n); if (aliasKey) p = all.find(x => x.display_name === PRODUCT_ALIASES[aliasKey]); }
+  if (!p) p = all.find(x => (x.aliasList || []).some(a => normName(a) === n));
+  if (!p) { const aliasKey = Object.keys(PRODUCT_ALIASES).find(k => normName(k) === n); if (aliasKey) p = all.find(x => x.display_name === PRODUCT_ALIASES[aliasKey] && !x.aliasesSaved); }
   return p || null;
 }
 function findLocation(name) {
@@ -2527,6 +2772,7 @@ async function route() {
   }
   const [, page, a, b] = (location.hash || '#/').split('/');
   const parts = (location.hash || '#/').split('/');
+  if (page !== 'products') { productEditorUnlocked = false; productEditorShowArchived = false; }
   if (window.dspTeardown && page !== 'dispatch') dspTeardown();
   window.scrollTo(0, 0);
   try {
@@ -2581,6 +2827,7 @@ async function route() {
     else if (page === 'places') await viewPlaces();
     else if (page === 'password') viewPassword();
     else if (page === 'inventory') await viewInventoryMenu();
+    else if (page === 'products') await viewProductEditor(a);
     else if (page === 'access') await viewAccess();
     else if (page === 'boxtiers') await viewBoxTiers(a);
     else if (page === 'nightend') await viewNightEnds(a);
