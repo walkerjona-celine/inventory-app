@@ -496,6 +496,11 @@ const DspUI = {
       holdFeedBottom: false,
       feedScrollProgrammatic: false,
       feedScrollProgrammaticTimer: null,
+      postedRevealToken: 0,
+      postedRevealId: '',
+      postedRevealTimer: null,
+      postedRevealTimerLate: null,
+      postedRevealViewportOff: null,
       lastIso: '',
       timeZone: L.resolveZone({ intlZone: readBrowserZone() }),
       clock: null,
@@ -850,10 +855,36 @@ const DspUI = {
       return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 36;
     }
     function pinFeedToBottom() {
-      state.feedScrollProgrammatic = true;
+      markFeedScrollProgrammatic();
       feed.scrollTop = feed.scrollHeight;
+    }
+    function feedVisibleLimits() {
+      const feedBox = feed.getBoundingClientRect();
+      const compose = root.querySelector('.dsp-compose');
+      const composeVisible = compose && !compose.hidden && getComputedStyle(compose).display !== 'none';
+      const composeTop = composeVisible ? compose.getBoundingClientRect().top : feedBox.bottom;
+      return {
+        top: feedBox.top + 8,
+        bottom: Math.min(feedBox.bottom, composeTop) - 8,
+      };
+    }
+    function markFeedScrollProgrammatic() {
+      state.feedScrollProgrammatic = true;
       clearTimeout(state.feedScrollProgrammaticTimer);
-      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 0);
+      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 80);
+    }
+    function postedCardFullyVisible(el) {
+      if (!el) return false;
+      const limits = feedVisibleLimits();
+      const r = el.getBoundingClientRect();
+      const name = el.querySelector('.dsp-text-name, .dsp-text') || el;
+      const status = el.querySelector('button[data-act="status"]') || el.querySelector('.dsp-actions button');
+      const nameBox = name.getBoundingClientRect();
+      const statusBox = status ? status.getBoundingClientRect() : r;
+      return nameBox.top >= limits.top - 2
+        && statusBox.bottom <= limits.bottom + 2
+        && r.bottom <= limits.bottom + 4
+        && r.top >= limits.top - 4;
     }
     function placeJumpPill(jump) {
       const head = root.querySelector('.dsp-head');
@@ -1644,13 +1675,86 @@ const DspUI = {
     }
     function reveal(el) {
       if (!el) return;
-      const compose = root.querySelector('.dsp-compose');
-      const head = root.querySelector('.dsp-head');
-      const topLimit = (head ? head.getBoundingClientRect().bottom : 0) + 8;
-      const bottomLimit = (compose ? compose.getBoundingClientRect().top : window.innerHeight) - 8;
-      const r = el.getBoundingClientRect();
-      if (r.bottom > bottomLimit) feed.scrollTop += r.bottom - bottomLimit;
-      else if (r.top < topLimit) feed.scrollTop += r.top - topLimit;
+      const limits = feedVisibleLimits();
+      const viewH = limits.bottom - limits.top;
+      let r = el.getBoundingClientRect();
+      markFeedScrollProgrammatic();
+      if (r.height <= viewH + 2) {
+        if (r.bottom > limits.bottom) feed.scrollTop += r.bottom - limits.bottom;
+        r = el.getBoundingClientRect();
+        if (r.top < limits.top) feed.scrollTop += r.top - limits.top;
+      } else if (r.bottom > limits.bottom) {
+        feed.scrollTop += r.bottom - limits.bottom;
+      } else if (r.top < limits.top) {
+        feed.scrollTop += r.top - limits.top;
+      }
+    }
+    function cancelPostedReveal() {
+      state.postedRevealToken = (state.postedRevealToken || 0) + 1;
+      state.postedRevealId = '';
+      clearTimeout(state.postedRevealTimer);
+      clearTimeout(state.postedRevealTimerLate);
+      if (state.postedRevealViewportOff) {
+        state.postedRevealViewportOff();
+        state.postedRevealViewportOff = null;
+      }
+    }
+    function showPostedCard(postId) {
+      if (!postId || state.destroyed) return;
+      const el = feed.querySelector('[data-id="' + String(postId).replace(/"/g, '') + '"]');
+      if (!el) return;
+      reveal(el);
+      const band = el.dataset.band;
+      if (band === 'active' || band === 'circle') {
+        const last = [...feed.querySelectorAll('article[data-band="' + band + '"]')].pop();
+        if (last === el) {
+          const before = feed.scrollTop;
+          pinFeedToBottom();
+          if (!postedCardFullyVisible(el)) {
+            markFeedScrollProgrammatic();
+            feed.scrollTop = before;
+            reveal(el);
+          }
+        }
+      }
+    }
+    function scheduleShowPostedCard(postId) {
+      if (!postId) return;
+      cancelPostedReveal();
+      const token = (state.postedRevealToken || 0) + 1;
+      state.postedRevealToken = token;
+      state.postedRevealId = postId;
+      const run = () => {
+        if (state.destroyed || state.postedRevealToken !== token) return;
+        showPostedCard(postId);
+      };
+      run();
+      requestAnimationFrame(() => {
+        run();
+        requestAnimationFrame(run);
+      });
+      state.postedRevealTimer = setTimeout(run, 90);
+      state.postedRevealTimerLate = setTimeout(run, 340);
+      const onViewport = () => run();
+      window.addEventListener('resize', onViewport);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', onViewport);
+        window.visualViewport.addEventListener('scroll', onViewport);
+      }
+      const stop = () => {
+        window.removeEventListener('resize', onViewport);
+        if (window.visualViewport) {
+          window.visualViewport.removeEventListener('resize', onViewport);
+          window.visualViewport.removeEventListener('scroll', onViewport);
+        }
+      };
+      state.postedRevealViewportOff = stop;
+      setTimeout(() => {
+        if (state.postedRevealToken !== token) return;
+        stop();
+        if (state.postedRevealViewportOff === stop) state.postedRevealViewportOff = null;
+        state.postedRevealId = '';
+      }, 520);
     }
     function overlayQueued(posts, customers, meets) {
       if (!window.DspSync) return { posts: posts, customers: customers, meets: meets };
@@ -3692,8 +3796,7 @@ const DspUI = {
       if (state.editingId) hydratePhotos(document.getElementById('dsp-edit-wrap'));
       bindEditPhotoFile();
       if (pinBottom && state.didScroll) feed.scrollTop = feed.scrollHeight;
-      clearTimeout(state.feedScrollProgrammaticTimer);
-      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 0);
+      markFeedScrollProgrammatic();
       stick();
       paintJump();
       syncModalChrome();
@@ -4631,15 +4734,18 @@ const DspUI = {
     if (window.DspPush) DspPush.bindAlertsButton(document.getElementById('dsp-push-alerts'));
     root.querySelector('#dsp-jump').onclick = () => {
       state.holdFeedBottom = false;
+      cancelPostedReveal();
       const el = document.getElementById('dsp-active');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     root.querySelector('#dsp-top').onclick = () => {
       state.holdFeedBottom = false;
+      cancelPostedReveal();
       feed.scrollTo({ top: 0, behavior: 'smooth' });
     };
     feed.addEventListener('scroll', () => {
       if (!state.feedScrollProgrammatic && state.holdFeedBottom && !feedNearBottom()) state.holdFeedBottom = false;
+      if (!state.feedScrollProgrammatic && state.postedRevealId) cancelPostedReveal();
       paintJump();
     });
     function openGoogleSheet() {
@@ -4759,6 +4865,7 @@ const DspUI = {
         shrinkComposer();
         if (text) text.blur();
         pinMissingStops();
+        scheduleShowPostedCard(post.id);
       } finally { state.saving = false; }
     }
 
@@ -4946,6 +5053,7 @@ const DspUI = {
         clearInterval(state.meetClock);
         clearTimeout(state.resumeTimer);
         clearTimeout(state.feedScrollProgrammaticTimer);
+        cancelPostedReveal();
         if (state.stopZone) state.stopZone();
         document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('online', onOnline);
