@@ -147,23 +147,29 @@ const feed = await page.evaluate(() => {
   const street = [...document.querySelectorAll('#dsp-feed article')].find(node => /101 Centennial Dr/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
   const meet = [...document.querySelectorAll('#dsp-feed article')].find(node => /Cheesetoast Restaurant|Cheese Toast/.test(node.innerText || ''));
   const streetText = street && street.querySelector('.dsp-text');
-  const meetText = meet && meet.querySelector('.dsp-text');
+  const meetTexts = meet ? [...meet.querySelectorAll('.dsp-text')] : [];
+  const meetText = meetTexts[0];
   const streetAddr = streetText && [...streetText.querySelectorAll('a.dsp-addr-link')].find(a => a.textContent.trim() === '101 Centennial Dr');
   const meetAddr = meet && [...meet.querySelectorAll('.dsp-dest a.dsp-addr-link, a.dsp-addr-link')].find(a => /Cheesetoast Restaurant|Cheese Toast/.test(a.textContent.trim()));
+  const meetName = meet && meet.querySelector('.dsp-text-name');
+  const meetDest = meet && meet.querySelector('.dsp-dest');
   return {
     streetRaw: streetText && streetText.textContent,
-    meetRaw: meetText && meetText.textContent,
+    meetRaw: meetTexts.map(el => el.textContent).join('\n'),
+    meetNameFirst: !!(meetName && meetDest && (meetName.compareDocumentPosition(meetDest) & Node.DOCUMENT_POSITION_FOLLOWING)),
     name: streetText && streetText.querySelector('.dsp-cust-link') && streetText.querySelector('.dsp-cust-link').textContent.trim(),
     streetHref: streetAddr && streetAddr.getAttribute('href'),
     meetHref: meetAddr && meetAddr.getAttribute('href'),
     productPlain: streetText && ![...streetText.querySelectorAll('a')].some(a => /^(2 co|1 r|3 cf|\$60|\$120)$/.test(a.textContent.trim())),
-    pricePlain: meetText && ![...meetText.querySelectorAll('a')].some(a => /^\$/.test(a.textContent.trim()) || /^(2 co|1 r|3 cf)$/.test(a.textContent.trim())),
+    pricePlain: meet && ![...meet.querySelectorAll('.dsp-text a')].some(a => /^\$/.test(a.textContent.trim()) || /^(2 co|1 r|3 cf)$/.test(a.textContent.trim())),
   };
 });
 if (feed.streetRaw !== 'Riley Cho\n101 Centennial Dr\n2 co\n$60') fail('street post stayed multi-line', JSON.stringify(feed.streetRaw));
 else ok('Feed street-address post keeps each line verbatim');
 if (feed.meetRaw !== 'Riley Cho\n1 r\n$120') fail('meet post stayed multi-line', JSON.stringify(feed.meetRaw));
 else ok('Feed Meet Spot post keeps the remaining lines and shows the spot in the address slot');
+if (!feed.meetNameFirst) fail('meet card puts the customer name above the Meet Spot', JSON.stringify(feed));
+else ok('Feed Meet Spot card keeps the customer name above the Meet Spot');
 if (feed.name !== 'Riley Cho') fail('feed customer name link', JSON.stringify(feed));
 else ok('saved customer name on the Feed stays tappable');
 if (!mapsHref(feed.streetHref) || !/101%20Centennial%20Dr/.test(feed.streetHref || '')) fail('feed street maps link', feed.streetHref);

@@ -1026,7 +1026,7 @@
     return raw.split('\n').map((line, idx) => {
       if (idx > 0 && lineIsPhoneOnly(line)) return null;
       let next = idx > 0 ? stripPhonesFromLine(line) : line;
-      if (meet && idx > 0) {
+      if (meet && idx > 0 && !(C.isMoneyOrAmountLine && C.isMoneyOrAmountLine(next)) && !(C.isPriceLine && C.isPriceLine(next))) {
         if (C.customerAddressLineMatch && C.customerAddressLineMatch(next, customer)) return null;
         if (C.meetLineMatch && C.meetLineMatch(next, [meet])) return null;
       }
@@ -1071,6 +1071,40 @@
       ? `<div class="dsp-dest-addr">${C.meetHasPlace(meet) ? addrLinkHtml(addr, stop) : esc(addr)}</div>`
       : '';
     return `<div class="dsp-dest dsp-space-row"><div class="dsp-dest-name">${nameHtml}</div>${addrHtml}</div>`;
+  }
+  function cardLineHtml(line, ctx, card) {
+    const html = feedLineHtml(line, ctx);
+    if (card && /dsp-addr-link/.test(html)) return '<span class="dsp-space-row dsp-addr-row">' + html + '</span>';
+    return html;
+  }
+  function cardBodyHtml(post, customers, meets, bannerHtml) {
+    const dest = cardDestHtml(post, customers, meets);
+    const banner = bannerHtml || '';
+    if (!dest) {
+      return banner + `<pre class="dsp-text">${postTextHtml(post, customers, meets, { card: true })}</pre>`;
+    }
+    const rawLines = cardDisplayLines(post, customers, meets);
+    const customer = matchedFeedCustomer(post, customers);
+    const linkName = customer && customer.name ? customer.name : '';
+    const first = rawLines[0] || '';
+    const nameOnFirst = !!(linkName && first.toLowerCase().indexOf(linkName.toLowerCase()) >= 0);
+    const nameHtml = cardLineHtml(first, {
+      customer: customer,
+      meets: meets || [],
+      isFirst: true,
+      linkName: nameOnFirst ? linkName : '',
+      customerId: customer && customer.id,
+      hidePhones: true,
+    }, true);
+    const restHtml = rawLines.slice(1).map(line => cardLineHtml(line, {
+      customer: customer,
+      meets: meets || [],
+      isFirst: false,
+      linkName: '',
+      customerId: customer && customer.id,
+      hidePhones: true,
+    }, true)).join('\n');
+    return `<div class="dsp-card-copy"><pre class="dsp-text dsp-text-name">${nameHtml}</pre>${banner}${dest}${restHtml ? `<pre class="dsp-text dsp-text-rest">${restHtml}</pre>` : ''}</div>`;
   }
   function collectPostPhones(post, customers) {
     const seen = {};
@@ -1196,7 +1230,7 @@
     tabsHtml, customersHtml, meetsHtml, mapHtml, mapStopsHtml, importHtml, customerCardHtml, meetCardHtml,
     customerSheetHtml, meetSheetHtml, parkSheetHtml, googleSheetHtml, postActionsSheetHtml, undoSheetHtml, callTextSheetHtml, smsTemplatesEditorHtml, nudgesHtml, savePinHtml, stopToolsHtml,
     suggestHtml, phoneRowHtml, addressRowHtml, addressLookupHtml, placeResultsHtml, meetPlaceResultsHtml, pickCustomerSheetHtml, pickMeetSheetHtml, contactSheetHtml, shareFile,
-    postTextHtml, cardDestHtml, cardPhoneIconsHtml, collectPostPhones, phonePickSheetHtml, paidMissingSheetHtml, countItCardHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
+    postTextHtml, cardDestHtml, cardBodyHtml, cardPhoneIconsHtml, collectPostPhones, phonePickSheetHtml, paidMissingSheetHtml, countItCardHtml, addressRowsPreview, addrLinkHtml, findActiveLinks, findActivePhones, urlLinkHtml, telLinkHtml, safeActiveHref, safeTelHref, stripUrlTail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.DspDir;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

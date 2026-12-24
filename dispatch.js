@@ -1347,9 +1347,7 @@ const DspUI = {
              <button type="button" class="go-quiet" data-act="cancel">Cancel</button>
            </div>`
         : `${DspDir.cardPhoneIconsHtml(post, state.customers)}
-           ${meetLook ? `<div class="dsp-meet-banner tone-${dspEsc(meetLook.tone || 'blue')}${meetLook.urgent ? ' urgent' : ''}"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : ''}
-           ${DspDir.cardDestHtml(post, state.customers, state.meets)}
-           <pre class="dsp-text">${postTextHtml(post)}</pre>
+           ${DspDir.cardBodyHtml(post, state.customers, state.meets, meetLook ? `<div class="dsp-meet-banner tone-${dspEsc(meetLook.tone || 'blue')}${meetLook.urgent ? ' urgent' : ''}"><span class="dsp-badge meet${meetLook.urgent ? ' urgent' : ''}">${dspEsc(meetLook.badge)}</span></div>` : '')}
            ${photosHtml(post, false)}
            ${scanCardActionsHtml(post, band)}
            ${notes.length && !L.isNote(post) ? `<p class="dsp-notes">${dspEsc(notes.join(' · '))}</p>` : ''}
