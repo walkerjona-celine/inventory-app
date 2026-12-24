@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224f';
+const APP_VERSION = 'v20261224g';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -275,14 +275,18 @@ async function viewHome() {
   ];
   const showAccess = window.DepotAccess && DepotAccess.canSee('access');
   const showPassword = window.DepotAccess && !DepotAccess.canSee('inventory');
+  const canOwe = !window.DepotAccess || DepotAccess.canSee('dispatch');
+  const oweTile = canOwe && window.PeopleWhoOwe ? PeopleWhoOwe.homeTileHtml() : '';
   $app.innerHTML = buttons.map(b => b.hash === '#/dispatch'
-      ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>`
+      ? `<div class="home-dispatch-wrap"><button class="big" data-h="${b.hash}">${esc(b.label)}</button><span class="home-unread-badge" id="home-dispatch-badge" hidden></span></div>` + oweTile
       : `<button class="big" data-h="${b.hash}">${esc(b.label)}</button>`).join('')
+    + (canOwe && oweTile && !buttons.some(b => b.hash === '#/dispatch') ? oweTile : '')
     + (showAccess ? '<button class="big alt" data-h="#/access">Access</button>' : '')
     + (showPassword ? '<button class="big alt" data-h="#/password">Change Password</button>' : '')
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   if (window.DspPush && DspPush.refreshHomeUnread) DspPush.refreshHomeUnread();
+  if (window.PeopleWhoOwe && PeopleWhoOwe.refreshHomeBadge) PeopleWhoOwe.refreshHomeBadge();
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
   paintHomeNight();
   const nightBtn = document.getElementById('home-night');
@@ -2829,6 +2833,7 @@ async function route() {
     else if (page === 'inventory') await viewInventoryMenu();
     else if (page === 'products') await viewProductEditor(a);
     else if (page === 'access') await viewAccess();
+    else if (page === 'owe') await viewPeopleWhoOwe();
     else if (page === 'boxtiers') await viewBoxTiers(a);
     else if (page === 'nightend') await viewNightEnds(a);
     else if (page === 'retail') await viewRetailMenu();

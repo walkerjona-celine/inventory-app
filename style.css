@@ -233,7 +233,9 @@ body.dsp-on header #who { display: none; }
 .dsp-empty { margin-top: 8px; }
 .dsp-count { font-size: 14px; color: #3d4c5c; }
 .dsp-card { position: relative; background: var(--surface); border: 1px solid #d5dee8; border-radius: 14px; padding: 8px 10px; margin: 6px 0; }
-.dsp-card.has-phone { padding-right: 78px; }
+.dsp-card.has-phone .dsp-card-copy > .dsp-text-name,
+.dsp-card.has-phone > pre.dsp-text,
+.dsp-card.has-phone > .dsp-meet-banner { padding-right: 78px; }
 .dsp-phone-icons { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; z-index: 2; }
 .dsp-phone-ico { width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
 .dsp-phone-text { background: #fff; border: 2px solid #2563eb; }
@@ -791,3 +793,19 @@ body.night .dsp-meet-banner.urgent { background: #dc2626; color: #fff; }
 body.night .dsp-badge.meet { background: transparent; color: inherit; }
 body.night .dsp-badge.meet.urgent { background: transparent; color: #fff; }
 body.night .dsp-card.circle { background: #2d301c; border-color: #facc15; }
+
+/* People Who Owe bulletin board */
+.pwo-toolbar { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; }
+.pwo-search { flex: 1 1 auto; min-height: 48px; }
+.pwo-toolbar .chip { flex: 0 0 auto; min-height: 48px; }
+.pwo-count { margin: 0 0 8px; }
+.pwo-card { position: relative; background: var(--surface); border: 1px solid #d5dee8; border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
+.pwo-card.has-phone { padding-right: 78px; }
+.pwo-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; font-size: 16px; line-height: 1.35; }
+.pwo-acts { display: flex; gap: 8px; margin-top: 10px; }
+.pwo-acts .chip { flex: 1 1 auto; }
+.pwo-del { color: #b91c1c; border-color: #f87171; }
+.pwo-edit { display: block; width: 100%; min-height: 140px; font-size: 17px; line-height: 1.35; }
+.pwo-compose { margin: 8px 0 12px; }
+body.night .pwo-card, body.night .pwo-compose { background: #1f2937; color: #ECEFF4; border-color: #3d4b61; }
+body.night .pwo-del { color: #fecaca; border-color: #f87171; }

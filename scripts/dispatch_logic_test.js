@@ -238,6 +238,7 @@ eq('count route is inventory', L.pageSection('count', '3'), 'inventory');
 eq('night end route', L.pageSection('nightend', ''), 'retail');
 eq('home route', L.pageSection('', ''), 'home');
 eq('dispatch route', L.pageSection('dispatch', ''), 'dispatch');
+eq('people who owe route uses dispatch access', L.pageSection('owe', ''), 'dispatch');
 
 eq('two full admins by default', L.fullCount({}, known), 2);
 eq('one full admin left', L.fullCount({ 'lee@inventory.local': { role: 'driver' } }, known), 1);

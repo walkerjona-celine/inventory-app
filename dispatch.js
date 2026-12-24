@@ -1,6 +1,6 @@
 /* Dispatch feed, customer cards, meet spots, and section access.
    Posts, customers, meet spots, SMS templates, and roles live in app_settings
-   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, dsp:sms_templates, access:role:<email>), the same
+   (dsp:<id>, dsp:cust:<id>, dsp:meet:<id>, dsp:sms_templates, access:role:<email>, pwo:<id>), the same
    store Accounts already uses, so this works on the current Supabase project with no new table.
    Compressed Dispatch photos live under media:dsp:<id>, which dsp:% queries skip.
    Customer addresses are delivery addresses. Meet pins are saved spots.
@@ -3997,6 +3997,10 @@ const DspUI = {
       if (!state.storageOk) { dspToast('Showing it here only. Dispatch storage is not ready.'); rememberCache(); return; }
       await queueOrSave('post', post);
       if (gone.length) await dropRemovedMedia(gone);
+      if (post.outcome === 'Delivered / Owes' && window.PeopleWhoOwe && PeopleWhoOwe.ensureFromDispatch) {
+        try { await PeopleWhoOwe.ensureFromDispatch(post, state.customers); }
+        catch (e) { dspToast('Could not add that name to People Who Owe.'); }
+      }
       if (!dspOnline() || (window.DspSync && DspSync.queueCount())) paintSyncChip();
     }
     async function onAct(id, act, extra) {

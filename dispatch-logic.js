@@ -1167,6 +1167,7 @@
     if (page === 'password') return 'password';
     if (page === 'access') return 'access';
     if (page === 'dispatch') return 'dispatch';
+    if (page === 'owe') return 'dispatch';
     if (page === 'boxtiers') return 'boxtiers';
     if (page === 'mainpay') return 'mainpay';
     if (page === 'accounts') {
