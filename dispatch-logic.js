@@ -970,10 +970,13 @@
     if (post.status === 'circle') return 'circle';
     return 'active';
   }
+  function completionStamp(post) {
+    return String((post && (post.completed_at || post.updated_at || post.created_at)) || '');
+  }
   function sortBand(list, band, now) {
     const arr = list.slice();
     if (band === 'done') {
-      arr.sort((a, b) => String(b.completed_at || b.updated_at || '').localeCompare(String(a.completed_at || a.updated_at || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      arr.sort((a, b) => completionStamp(a).localeCompare(completionStamp(b)) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
     } else if (band === 'scheduled') {
       arr.sort((a, b) => String(a.scheduled_for || '').localeCompare(String(b.scheduled_for || '')) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
     } else if (band === 'circle') {
@@ -1037,7 +1040,7 @@
     return res;
   }
   function postDay(post, timeZone) {
-    const stamp = (post && (post.completed_at || post.updated_at || post.created_at)) || '';
+    const stamp = completionStamp(post);
     if (!stamp) return '';
     const parts = zoneParts(stamp, timeZone || 'America/Regina');
     return (parts && parts.iso) || '';
@@ -1057,7 +1060,7 @@
     return (posts || []).filter(p => isPastDone(p, todayIso, timeZone)).slice().sort((a, b) => {
       const day = String(postDay(b, timeZone)).localeCompare(String(postDay(a, timeZone)));
       if (day) return day;
-      return String(b.completed_at || b.updated_at || '').localeCompare(String(a.completed_at || a.updated_at || ''));
+      return completionStamp(a).localeCompare(completionStamp(b)) || String(a.created_at || '').localeCompare(String(b.created_at || ''));
     });
   }
   function closedDaySet(closedDays) {
@@ -1236,7 +1239,7 @@
     isCloseOutcome, smartCloseOutcome, doneOutcomeLabel, isDoneStatus, stripDonePhotos, keepOpenPhotos, saleAmount,
     normalizeMeetTime, meetMinutes, parseMeetTime, meetTimeOf, meetTimeInputValue, isClosedMeetPost, meetSpotLook,
     blankPost, isNote, applyText, setStatus, parkPost, surfaceDue, resyncForToday, bandOf, orderPosts,
-    postDay, isPastDone, isTodayDone, todayFeedPosts, pastDonePosts, undoLocked, localStampValue, zonedIso, insertCreatedAt,
+    completionStamp, postDay, isPastDone, isTodayDone, todayFeedPosts, pastDonePosts, undoLocked, localStampValue, zonedIso, insertCreatedAt,
     parseMoney, amountsIn,
     effectiveAccess, canSeeSection, pageSection, homeButtons, fullCount, roleRecord,
     DISPATCH_TABS, isBlankAppHash, normalizeAppHash, dispatchTabFromHash, hashForDispatchTab, restoreAppHash,

@@ -1,4 +1,4 @@
-/* Browser checks that Status → Paid keeps the feed in Active, plus the ↑ Top pill. */
+/* Browser checks that Status → Paid keeps the just-completed post visible, plus the ↑ Top pill. */
 import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -155,11 +155,14 @@ const afterPaid = await page.evaluate(() => {
     const doneBox = done ? done.getBoundingClientRect() : null;
     const maxScroll = Math.max(0, feed.scrollHeight - feed.clientHeight);
     const paid = [...feed.querySelectorAll('article')].find(node => /Open stop 10/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+    const doneCards = [...feed.querySelectorAll('article[data-band="done"]')];
+    const lastDone = doneCards[doneCards.length - 1];
     const activeCards = [...feed.querySelectorAll('article[data-band="active"]')];
     const visibleActive = activeCards.filter(card => {
       const r = card.getBoundingClientRect();
       return r.bottom > box.top + 8 && r.top < box.bottom - 8;
     }).length;
+    const paidBox = paid ? paid.getBoundingClientRect() : null;
     return {
       scrollTop: feed.scrollTop,
       maxScroll,
@@ -169,6 +172,9 @@ const afterPaid = await page.evaluate(() => {
         return r.bottom > box.top + 8 && r.top < box.bottom - 8;
       }),
       doneTopInView: !!(doneBox && doneBox.top >= box.top - 4 && doneBox.top < box.bottom - 8),
+      paidVisible: !!(paidBox && paidBox.bottom > box.top + 8 && paidBox.top < box.bottom - 8),
+      paidIsLastDone: !!(lastDone && paid && lastDone === paid),
+      jumpedToTop: feed.scrollTop <= 8,
       visibleActive,
       jumpHidden: !jump || jump.hidden,
       paidBand: paid && paid.dataset.band,
@@ -179,19 +185,40 @@ const afterPaid = await page.evaluate(() => {
 });
 if (afterPaid.paidBand !== 'done') fail('Paid post moved to Done', JSON.stringify(afterPaid));
 else ok('Status Paid moves the completed post into Done');
-if (!afterPaid.nearBottom || !afterPaid.activeInView || afterPaid.visibleActive < 1 || afterPaid.doneTopInView || !afterPaid.jumpHidden) {
-  fail('Paid keeps the viewport in Active', JSON.stringify(afterPaid));
-} else ok('Status Paid leaves the viewport at the bottom of Active');
+if (!afterPaid.paidVisible || !afterPaid.paidIsLastDone || afterPaid.jumpedToTop || afterPaid.doneTopInView) {
+  fail('Paid keeps the just-completed post visible', JSON.stringify(afterPaid));
+} else ok('Status Paid keeps the just-completed post visible at the bottom of Done');
 
 await page.evaluate(async () => {
   window._dspHandle.softRender();
   await window._dspHandle.pull();
 });
 await delay(80);
-const afterRefresh = await page.evaluate(feedView);
-if (!afterRefresh.nearBottom || !afterRefresh.activeInView || afterRefresh.visibleActive < 1 || afterRefresh.doneInView) {
-  fail('refresh keeps Active anchored', JSON.stringify(afterRefresh));
-} else ok('a feed refresh after Paid still stays at the bottom of Active');
+const afterRefreshPaid = await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  const box = feed.getBoundingClientRect();
+  const paid = [...feed.querySelectorAll('article')].find(node => /Open stop 10/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  const paidBox = paid ? paid.getBoundingClientRect() : null;
+  return {
+    paidVisible: !!(paidBox && paidBox.bottom > box.top + 8 && paidBox.top < box.bottom - 8),
+    jumpedToTop: feed.scrollTop <= 8,
+    paidBand: paid && paid.dataset.band,
+  };
+});
+if (!afterRefreshPaid.paidVisible || afterRefreshPaid.jumpedToTop || afterRefreshPaid.paidBand !== 'done') {
+  fail('refresh keeps the just-completed post visible', JSON.stringify(afterRefreshPaid));
+} else ok('a feed refresh after Paid still keeps the just-completed post visible');
+
+await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  feed.scrollTop = feed.scrollHeight;
+  feed.dispatchEvent(new Event('scroll'));
+});
+await delay(40);
+const atActiveBottom = await page.evaluate(feedView);
+if (!atActiveBottom.nearBottom || atActiveBottom.topHidden || atActiveBottom.topText !== '↑ Top') {
+  fail('↑ Top shows at Active bottom after Paid', JSON.stringify(atActiveBottom));
+} else ok('after Paid, scrolling to Active still shows ↑ Top');
 
 await page.click('#dsp-top');
 await page.waitForFunction(() => document.getElementById('dsp-feed').scrollTop <= 8, { timeout: 2500 }).catch(() => {});
