@@ -3989,9 +3989,9 @@ const DspUI = {
       const nextBand = L.bandOf(post);
       const closedToDone = nextBand === 'done' && prevBand && prevBand !== 'done';
       const undoneFromDone = prevBand === 'done' && nextBand !== 'done';
-      if (closedToDone && (state.holdFeedBottom || feedNearBottom())) state.holdFeedBottom = true;
+      if (closedToDone) state.holdFeedBottom = false;
       renderFeed({ force: true });
-      if (!closedToDone && !undoneFromDone) {
+      if (!undoneFromDone) {
         reveal(feed.querySelector('[data-id="' + String(post.id).replace(/"/g, '') + '"]'));
       } else if (state.holdFeedBottom) {
         pinFeedToBottom();
