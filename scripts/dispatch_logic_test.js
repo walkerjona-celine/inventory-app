@@ -165,6 +165,8 @@ eq('undo clears outcome', L.setStatus(paidTap, 'reopen', '2026-12-21T22:11:00Z')
 eq('undo reopens', L.setStatus(paidTap, 'reopen', '2026-12-21T22:11:00Z').status, 'open');
 eq('undo clears Done outcome', L.setStatus(doneTap, 'reopen', '2026-12-21T22:11:30Z').outcome, '');
 eq('undo reopens a Done post', L.setStatus(doneTap, 'reopen', '2026-12-21T22:11:30Z').status, 'open');
+eq('Paid tap stores completed_at', paidTap.completed_at, '2026-12-21T22:10:00Z');
+eq('undo clears completed_at', L.setStatus(paidTap, 'reopen', '2026-12-21T22:11:00Z').completed_at, '');
 
 // Money parsing: cash, expenses, e-transfer, comma amounts, equations, deductions, unit rates, and partial pays.
 const money = L.parseMoney('Delivered $200 cash, gas $20, e-transfer $50');
@@ -314,6 +316,37 @@ const untouched = L.setStatus({
   text: 'Store C\n$8', status: 'open', created_at: '2026-12-20T18:00:00.000Z',
 }, 'close', '2026-12-21T18:00:00.000Z', 'Paid');
 eq('completion without a set time uses now', untouched.completed_at, '2026-12-21T18:00:00.000Z');
+
+const newerCreated = {
+  id: 'newer-created', text: 'Alex Park\n2 boxes\n$40', status: 'open',
+  created_at: '2026-12-21T22:23:00.000Z', updated_at: '2026-12-21T22:23:00.000Z',
+};
+const olderCreated = {
+  id: 'older-created', text: 'Sam Rivera\n1 box\n$20', status: 'open',
+  created_at: '2026-12-21T17:58:00.000Z', updated_at: '2026-12-21T17:58:00.000Z',
+};
+const newerDone = L.setStatus(newerCreated, 'close', '2026-12-21T22:40:00.000Z', 'Paid');
+const olderDone = L.setStatus(olderCreated, 'close', '2026-12-21T22:45:00.000Z', 'Paid');
+const stillOpen = { id: 'still-open', text: 'Mina Cole\n1 box\n$15', status: 'open', created_at: '2026-12-21T22:50:00.000Z' };
+eq('later completion of an earlier-created post lands at the bottom of Done', L.orderPosts([olderDone, newerDone, stillOpen], afternoon).map(p => p.id).join(','), 'newer-created,older-created,still-open');
+eq('Done sorts by completion time ascending', L.orderPosts([
+  { id: 'done-late', status: 'done', completed_at: '2026-12-21T21:00:00.000Z', created_at: '2026-12-21T16:00:00.000Z' },
+  { id: 'done-early', status: 'done', completed_at: '2026-12-21T18:00:00.000Z', created_at: '2026-12-21T17:00:00.000Z' },
+], afternoon).map(p => p.id).join(','), 'done-early,done-late');
+const undoneOlder = L.setStatus(olderDone, 'reopen', '2026-12-21T22:46:00.000Z');
+eq('undo clears the earlier completion stamp', undoneOlder.completed_at, '');
+const redoneOlder = L.setStatus(undoneOlder, 'close', '2026-12-21T22:50:00.000Z', 'Paid');
+eq('re-completing updates completion order to the bottom', L.orderPosts([redoneOlder, newerDone], afternoon).map(p => p.id).join(','), 'newer-created,older-created');
+eq('re-complete stores the new completed_at', redoneOlder.completed_at, '2026-12-21T22:50:00.000Z');
+const legacyEarly = { id: 'legacy-early', status: 'done', updated_at: '2026-12-21T18:10:00.000Z', created_at: '2026-12-21T17:00:00.000Z' };
+const legacyLate = { id: 'legacy-late', status: 'done', created_at: '2026-12-21T19:10:00.000Z' };
+const stampedDone = { id: 'stamped-done', status: 'done', completed_at: '2026-12-21T20:00:00.000Z', created_at: '2026-12-21T16:30:00.000Z' };
+eq('legacy Done posts without completed_at still sort', L.orderPosts([stampedDone, legacyLate, legacyEarly], afternoon).map(p => p.id).join(','), 'legacy-early,legacy-late,stamped-done');
+eq('legacy completion stamp falls back to updated_at then created_at', L.completionStamp(legacyEarly) + '|' + L.completionStamp(legacyLate), '2026-12-21T18:10:00.000Z|2026-12-21T19:10:00.000Z');
+const pastEarly = { id: 'past-early', status: 'done', completed_at: '2026-12-20T18:00:00.000Z', created_at: '2026-12-20T17:00:00.000Z' };
+const pastLate = { id: 'past-late', status: 'done', completed_at: '2026-12-20T21:00:00.000Z', created_at: '2026-12-20T16:00:00.000Z' };
+const pastLegacy = { id: 'past-legacy', status: 'done', updated_at: '2026-12-20T19:30:00.000Z', created_at: '2026-12-20T15:00:00.000Z' };
+eq('past days Done sorts by completion time ascending', L.pastDonePosts([pastLate, pastLegacy, pastEarly], TODAY, ZONE).map(p => p.id).join(','), 'past-early,past-legacy,past-late');
 
 // Edit post save uses the same parkPost rules as the Future Post sheet.
 const openStop = { id: 'edit-park', text: 'Customer A\n$20', status: 'open', created_at: '2026-12-21T18:00:00.000Z' };

@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224j';
+const APP_VERSION = 'v20261224l';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -290,7 +290,6 @@ async function viewHome() {
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   if (window.DspPush && DspPush.refreshHomeUnread) DspPush.refreshHomeUnread();
-  if (window.PeopleWhoOwe && PeopleWhoOwe.refreshHomeBadge) PeopleWhoOwe.refreshHomeBadge();
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
   paintHomeNight();
   const nightBtn = document.getElementById('home-night');
