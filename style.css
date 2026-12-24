@@ -428,13 +428,14 @@ body.dsp-lightbox-open { overflow: hidden; }
 .dsp-park-chip .chip { min-height: 40px; }
 .dsp-post { flex: 0 0 auto; min-width: 72px; min-height: 44px; border: 0; border-radius: 18px; background: var(--chrome); color: #fff; font-size: 17px; font-weight: 800; touch-action: manipulation; padding: 0 14px; }
 body.dsp-on main { padding: 8px 10px 0; margin: 0 auto; max-width: 720px; width: 100%; display: flex; flex-direction: column; }
-body.dsp-on.dsp-feed { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+body.dsp-on.dsp-feed { display: flex; flex-direction: column; position: fixed; left: 0; right: 0; width: 100%; top: var(--dsp-vv-top, 0px); height: var(--dsp-vvh, 100dvh); overflow: hidden; }
 body.dsp-on.dsp-feed header#top { flex: 0 0 auto; position: relative; }
 body.dsp-on.dsp-feed main { flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 body.dsp-on.dsp-feed #dsp-tabs-wrap { flex: 0 0 auto; }
 body.dsp-on.dsp-feed #dsp-feed-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; padding-bottom: 0; overflow: hidden; }
-body.dsp-on.dsp-feed #dsp-feed { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; overflow-anchor: none; padding-bottom: 8px; scroll-padding-bottom: 16px; }
+body.dsp-on.dsp-feed #dsp-feed { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; overflow-anchor: none; padding-bottom: 16px; scroll-padding-bottom: 24px; }
 body.dsp-on.dsp-feed .dsp-compose { flex: 0 0 auto; position: relative; z-index: 7; }
+.dsp-feed-clearance { height: 18px; pointer-events: none; }
 body.dsp-on.dsp-dir { display: flex; flex-direction: column; height: 100dvh; min-height: 100dvh; overflow: hidden; }
 body.dsp-on.dsp-dir.dsp-vv-short { height: var(--dsp-vvh, 100dvh); min-height: 0; overflow: hidden; }
 body.dsp-on.dsp-dir header#top { flex: 0 0 auto; }
@@ -549,7 +550,7 @@ body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color:
 
 /* Phase 3 map, composer suggestions, typed phones (v20261222j) */
 .dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
-.dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: min(86vw, 22rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsp-suggest-product { display: inline-flex; align-items: baseline; gap: 8px; }
 .dsp-suggest-product strong { font-size: 18px; font-weight: 800; letter-spacing: .02em; }
 .dsp-suggest-product .muted { font-size: 13px; }

@@ -276,6 +276,28 @@
     if (row.lat != null && row.lng != null) return row.lat + ', ' + row.lng;
     return '';
   }
+  function streetLineForChip(address) {
+    let raw = String(address || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    raw = raw.replace(/,?\s*(canada|united states|usa|u\.s\.a\.)\s*$/i, '').trim();
+    raw = raw.replace(/,?\s*[abceghj-nprstvxy]\d[abceghj-nprstv-z][ -]?\d[abceghj-nprstv-z]\d\s*$/i, '').trim();
+    raw = raw.replace(/,?\s*\d{5}(?:-\d{4})?\s*$/, '').trim();
+    raw = raw.replace(/(?:,\s*|\s+)(saskatchewan|alberta|british columbia|manitoba|ontario|quebec|nova scotia|new brunswick|newfoundland(?: and labrador)?|prince edward island|northwest territories|nunavut|yukon|sk|ab|bc|mb|on|qc|ns|nb|nl|pe|nt|nu|yt)\s*$/i, '').replace(/,\s*$/, '').trim();
+    const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+    if (!parts.length) return '';
+    if (parts.length === 1) return parts[0];
+    if (/^(?:unit|apt|apartment|suite|ste|#)\b/i.test(parts[0]) && parts[1]) return parts[0] + ', ' + parts[1];
+    if (/\d/.test(parts[0])) return parts[0];
+    return parts[0];
+  }
+  function customerSuggestLabel(name, address, fallback) {
+    const who = String(name || '').trim();
+    const street = streetLineForChip(address);
+    if (street) return who ? (who + ' - ' + street) : street;
+    const extra = String(fallback || '').trim();
+    if (who && extra) return who + ' - ' + extra;
+    return who || extra;
+  }
   function usualMeetIdOf(card) {
     if (!card) return '';
     return String(card.usual_meet_id || card.usualMeetId || card.usual_meet || card.usualMeet || '').trim();
@@ -1167,7 +1189,9 @@
             out.push({
               kind: 'customer',
               id: c.id,
-              label: c.name + ' · ' + choice.label,
+              label: choice.kind === 'meet'
+                ? customerSuggestLabel(c.name, '', choice.label)
+                : customerSuggestLabel(c.name, choice.address, choice.label),
               insert: choice.insert,
               address: choice.address,
               choice: choice.label,
@@ -1179,7 +1203,7 @@
           out.push({
             kind: 'customer',
             id: c.id,
-            label: place ? (c.name + ' · ' + place) : c.name,
+            label: customerSuggestLabel(c.name, place, ''),
             insert: insert,
             address: place,
           });
@@ -1785,7 +1809,7 @@
     CHAINS, NAME_STOP, PHONE_TYPES, ADDRESS_TYPES, MEET_SEED, MEET_SEED_KEY,
     newId, nowIso, normText, digits, phoneKey, phoneNumber, asList, uniq, uniqPhones, coercePhone,
     splitName, displayName, levenshtein, fuzzyClose, fuzzyLimit,
-    blankAddress, coerceAddress, uniqAddresses, addressPlaceLine, addressTypeOf, blankCustomer, coerceCustomer, usualMeetIdOf,
+    blankAddress, coerceAddress, uniqAddresses, addressPlaceLine, streetLineForChip, customerSuggestLabel, addressTypeOf, blankCustomer, coerceCustomer, usualMeetIdOf,
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,
     findCustomerInText, guessCustomerName, resolvePostCustomer, maskCustomerInText,
     blankMeet, coerceMeet, meetHasPlace, meetHasPin, searchMeets, matchMeet, postMeetSpot, usualMeetFor,

@@ -114,6 +114,43 @@ const insertedNoPhone = await page.$eval('#dsp-text', el => el.value);
 if (insertedNoPhone !== 'Riley\n9 North\n') fail('customer insert without phone', insertedNoPhone);
 else ok('customer autofill skips line 3 when the card has no phone');
 
+await page.$eval('#dsp-tabs [data-tab="customers"]', el => el.click());
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-first');
+await page.type('#sheet-first', 'Jane');
+await page.type('#sheet-last', '$30');
+await page.type('#sheet-address', '1234 Oak Rd, Regina, SK, Canada');
+await page.click('#sheet-address-add');
+await page.$$eval('#sheet-addresses .dsp-addr-row', rows => {
+  rows[1].querySelector('.sheet-addr-label').value = 'Home';
+  rows[1].querySelector('.sheet-addr-text').value = '5678 Pine Ave, Saskatoon, SK';
+});
+await page.click('#sheet-address-add');
+await page.$$eval('#sheet-addresses .dsp-addr-row', rows => {
+  rows[2].querySelector('.sheet-addr-label').value = 'Work';
+  rows[2].querySelector('.sheet-addr-text').value = '90 Broad St, Regina, SK';
+});
+await page.click('#sheet-save');
+await page.waitForFunction(() => [...document.querySelectorAll('.dsp-cust h2')].some(el => /Jane/.test(el.textContent || '')));
+await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
+await page.waitForSelector('#dsp-text');
+await setComposer(page, 'Jane');
+const janeChips = await suggestState(page);
+const janeHomeOak = janeChips.labels.some(t => /Jane/.test(t) && /1234 Oak/.test(t));
+const janeHomePine = janeChips.labels.some(t => /Jane/.test(t) && /5678 Pine/.test(t));
+const janeWork = janeChips.labels.some(t => /Jane/.test(t) && /90 Broad/.test(t));
+const janeDupHome = janeChips.labels.filter(t => /Jane/.test(t) && /· Home$/.test(t)).length;
+if (!janeHomeOak || !janeHomePine || !janeWork || janeDupHome) fail('multi-address chips show streets', JSON.stringify(janeChips));
+else ok('multi-address customer chips show the street instead of duplicate Home labels');
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => /Jane/.test(el.textContent) && /5678 Pine/.test(el.textContent));
+  if (chip) chip.click();
+});
+const insertedJane = await page.$eval('#dsp-text', el => el.value);
+if (!/^Jane \$30\n5678 Pine Ave/.test(insertedJane)) fail('jane street chip insert', insertedJane);
+else ok('tapping a multi-address street chip inserts that saved address');
+
 await setComposer(page, 'Pat\n18 River\nPa');
 const line2Customer = await suggestState(page);
 if (line2Customer.labels.some(t => /Pat/.test(t) && /18 River/.test(t)) || line2Customer.kinds.indexOf('customer') >= 0) fail('line 2 customer suggestions', JSON.stringify(line2Customer));

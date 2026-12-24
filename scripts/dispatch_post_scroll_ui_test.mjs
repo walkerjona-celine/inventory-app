@@ -52,7 +52,7 @@ function cardView(name) {
     fullyVisible: r.top >= limits.top && r.bottom <= limits.bottom,
     nameVisible: nameBox.top >= limits.top && nameBox.bottom <= limits.bottom,
     statusVisible: !!(statusBox && statusBox.top >= limits.top && statusBox.bottom <= limits.bottom),
-    aboveComposer: r.bottom < composeBox.top && !!(statusBox && statusBox.bottom < composeBox.top),
+    aboveComposer: r.bottom < composeBox.top - 8 && !!(statusBox && statusBox.bottom < composeBox.top - 4),
     footAboveComposer: !footBox || footBox.bottom < composeBox.top,
     hiddenBelow: Math.round(r.bottom - limits.bottom),
     hiddenAbove: Math.round(limits.top - r.top),
@@ -185,6 +185,77 @@ const overlapped = await page.evaluate(cardView, 'Riley Chen');
 if (!overlapped.found || !overlapped.fullyVisible || !overlapped.statusVisible || !overlapped.aboveComposer || !overlapped.footAboveComposer) {
   fail('overlapping composer still leaves the new card fully visible', JSON.stringify(overlapped));
 } else ok('overlapping composer still leaves the new card fully visible');
+
+await openDispatch(page);
+await seedActive(page, 10);
+await page.evaluate(() => {
+  window.__dspVisibleFrame = { top: 384, left: 0, width: 390, height: 460 };
+  window.dispatchEvent(new Event('resize'));
+  if (window.visualViewport) window.visualViewport.dispatchEvent(new Event('resize'));
+});
+await delay(40);
+await page.$eval('#dsp-text', el => {
+  el.focus();
+  el.value = 'Jane Cole\n1234 Oak Rd\n2 boxes\n$40\nSide door';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#dsp-post');
+await page.waitForFunction(() => [...document.querySelectorAll('#dsp-feed article')].some(n => /Jane Cole/.test(n.innerText || '')));
+await delay(350);
+await page.evaluate(() => {
+  window.__dspVisibleFrame = { top: 0, left: 0, width: 390, height: 844 };
+  window.dispatchEvent(new Event('resize'));
+  if (window.visualViewport) window.visualViewport.dispatchEvent(new Event('resize'));
+});
+await delay(80);
+await page.evaluate(() => { window._dspHandle.softRender(); });
+await delay(520);
+const iosPosted = await page.evaluate(cardView, 'Jane Cole');
+if (!iosPosted.found || !iosPosted.fullyVisible || !iosPosted.statusVisible || !iosPosted.aboveComposer) {
+  fail('iPhone visualViewport keyboard dismiss still leaves the new card above the composer', JSON.stringify(iosPosted));
+} else ok('iPhone visualViewport keyboard dismiss still leaves the new card above the composer');
+await page.screenshot({ path: ARTIFACTS + '/dispatch_post_scroll_ios_vv.png' });
+
+await openDispatch(page);
+await seedActive(page, 10);
+await page.evaluate(() => {
+  window.__dspVisibleFrame = { top: 0, left: 0, width: 390, height: 500 };
+  window.dispatchEvent(new Event('resize'));
+});
+await page.$eval('#dsp-text', el => {
+  el.focus();
+  el.value = 'Riley Chen\n88 Lake Rd\n1 box\n$25\nBack door';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#dsp-post');
+await page.waitForFunction(() => [...document.querySelectorAll('#dsp-feed article')].some(n => /Riley Chen/.test(n.innerText || '') && /Back door/.test(n.innerText || '')));
+await delay(200);
+await page.evaluate(() => {
+  window.__dspVisibleFrame = { top: 0, left: 0, width: 390, height: 844 };
+  window.dispatchEvent(new Event('resize'));
+});
+await delay(950);
+const lateKeyboard = await page.evaluate(cardView, 'Riley Chen');
+if (!lateKeyboard.found || !lateKeyboard.fullyVisible || !lateKeyboard.statusVisible || !lateKeyboard.aboveComposer) {
+  fail('late keyboard dismiss still leaves the new card fully visible', JSON.stringify(lateKeyboard));
+} else ok('late keyboard dismiss still leaves the new card fully visible');
+
+await page.setViewport({ width: 1280, height: 800, isMobile: false, hasTouch: false });
+await openDispatch(page);
+await seedActive(page, 10);
+await page.$eval('#dsp-text', el => {
+  el.focus();
+  el.value = 'Alex Park\n5678 Pine Ave\n1 box\n$25';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#dsp-post');
+await page.waitForFunction(() => [...document.querySelectorAll('#dsp-feed article')].some(n => /Alex Park/.test(n.innerText || '')));
+await delay(420);
+const desktopPosted = await page.evaluate(cardView, 'Alex Park');
+if (!desktopPosted.found || !desktopPosted.fullyVisible || !desktopPosted.statusVisible || !desktopPosted.aboveComposer) {
+  fail('desktop post scrolls the full card above the composer', JSON.stringify(desktopPosted));
+} else ok('desktop post scrolls the full card above the composer');
+await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 
 await openDispatch(page);
 await seedActive(page, 10);
