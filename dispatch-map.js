@@ -15,14 +15,25 @@
     if (y < -90 || y > 90 || x < -180 || x > 180) return null;
     return { lat: y, lng: x };
   }
-  function parsePin(text) {
-    const raw = String(text || '');
+  function decodeMapsText(text) {
+    let raw = String(text || '');
+    for (let i = 0; i < 2; i++) {
+      try {
+        const next = decodeURIComponent(raw.replace(/\+/g, ' '));
+        if (next === raw) break;
+        raw = next;
+      } catch (e) { break; }
+    }
+    return raw;
+  }
+  function extractMapsCoords(text) {
+    const raw = decodeMapsText(text);
     if (!raw.trim()) return null;
     const patterns = [
+      /!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/,
       /@(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/,
       /[?&](?:q|ll|daddr|destination|sll)=(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/i,
       /geo:(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/i,
-      /(?:^|[^\d.])(-?\d{1,3}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})(?:[^\d.]|$)/,
     ];
     for (let i = 0; i < patterns.length; i++) {
       const m = raw.match(patterns[i]);
@@ -32,8 +43,59 @@
     }
     return null;
   }
+  function parsePin(text) {
+    const raw = String(text || '');
+    if (!raw.trim()) return null;
+    const fromUrl = extractMapsCoords(raw);
+    if (fromUrl) return fromUrl;
+    const m = raw.match(/(?:^|[^\d.])(-?\d{1,3}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})(?:[^\d.]|$)/);
+    if (!m) return null;
+    return finitePin(m[1], m[2]);
+  }
   function mapsLinkIn(text) {
     return /(?:maps\.google\.|google\.[^/\s]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com|geo:)/i.test(String(text || ''));
+  }
+  function mapsUrlIn(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return '';
+    const found = raw.match(/https?:\/\/[^\s]+/i);
+    const candidate = found ? found[0].replace(/[),.;]+$/, '') : raw.replace(/[),.;]+$/, '');
+    if (!mapsLinkIn(candidate) && !/^(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com)\b/i.test(candidate)) return '';
+    if (/^https?:\/\//i.test(candidate)) return candidate;
+    if (/^(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com|maps\.google\.|www\.google\.[^/\s]+\/maps|google\.[^/\s]+\/maps)/i.test(candidate)) {
+      return 'https://' + candidate.replace(/^\/+/, '');
+    }
+    return '';
+  }
+  function isShortMapsLink(text) {
+    const url = mapsUrlIn(text) || String(text || '').trim();
+    if (!url) return false;
+    if (extractMapsCoords(url) || parsePin(url)) return false;
+    return /(?:maps\.app\.goo\.gl\/|goo\.gl\/maps\/|maps\.apple\.com\/)/i.test(url);
+  }
+  function extractShortMapsUrl(text) {
+    if (!isShortMapsLink(text)) return '';
+    return mapsUrlIn(text) || String(text || '').trim();
+  }
+  function mapsLinkNeedsResolve(text) {
+    const url = mapsUrlIn(text);
+    if (!url) return false;
+    if (extractMapsCoords(url) || parsePin(url)) return false;
+    return mapsLinkIn(url) || isShortMapsLink(url);
+  }
+  function placeNameFromMapsUrl(text) {
+    const url = mapsUrlIn(text) || String(text || '');
+    const decoded = decodeMapsText(url);
+    const place = decoded.match(/\/maps\/place\/([^/@?]+)/i);
+    if (place && place[1]) {
+      const name = place[1].replace(/\+/g, ' ').trim();
+      if (name && !extractMapsCoords(name)) return name;
+    }
+    const q = decoded.match(/[?&](?:q|daddr|destination)=([^&]+)/i);
+    if (q && q[1] && !extractMapsCoords(q[1]) && !/^-?\d/.test(q[1].trim())) {
+      return q[1].replace(/\+/g, ' ').trim();
+    }
+    return '';
   }
   function phonesInText(text) {
     const out = [];
@@ -973,7 +1035,7 @@
 
   const api = {
     URBAN_KMH, ETA_TEMPLATES,
-    parsePin, mapsLinkIn, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
+    parsePin, extractMapsCoords, mapsLinkIn, mapsUrlIn, isShortMapsLink, extractShortMapsUrl, mapsLinkNeedsResolve, placeNameFromMapsUrl, phonesInText, haversineKm, acceptLiveFix, fallbackEta, etaLabel, osrmEta,
     googleNavUrl, appleNavUrl, googleMultiStopUrl, multiStopHint, telHref, smsHref, isIosSmsUa,
     formatPhoneDisplay, smsTemplatesKey, defaultSmsTemplates, coerceSmsTemplates, DEFAULT_SMS_TEMPLATES, SMS_TEMPLATES_KEY,
     hasCityOrProvince, mapsQueryAddress, looksLikeStreetAddress, streetAddressInLine,

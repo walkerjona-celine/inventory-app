@@ -44,15 +44,21 @@ function cardView(name) {
   const status = card.querySelector('button[data-act="status"]') || card.querySelector('.dsp-actions button');
   const nameBox = nameEl.getBoundingClientRect();
   const statusBox = status ? status.getBoundingClientRect() : null;
+  const foot = feed.querySelector('.dsp-feed-foot');
+  const footBox = foot ? foot.getBoundingClientRect() : null;
   return {
     found: true,
     band: card.dataset.band,
     fullyVisible: r.top >= limits.top && r.bottom <= limits.bottom,
     nameVisible: nameBox.top >= limits.top && nameBox.bottom <= limits.bottom,
     statusVisible: !!(statusBox && statusBox.top >= limits.top && statusBox.bottom <= limits.bottom),
-    aboveComposer: r.bottom <= composeBox.top - 2,
+    aboveComposer: r.bottom < composeBox.top && !!(statusBox && statusBox.bottom < composeBox.top),
+    footAboveComposer: !footBox || footBox.bottom < composeBox.top,
     hiddenBelow: Math.round(r.bottom - limits.bottom),
     hiddenAbove: Math.round(limits.top - r.top),
+    cardBottom: Math.round(r.bottom),
+    statusBottom: statusBox ? Math.round(statusBox.bottom) : null,
+    composeTop: Math.round(composeBox.top),
     scrollTop: Math.round(feed.scrollTop),
     maxScroll: Math.round(feed.scrollHeight - feed.clientHeight),
   };
@@ -128,20 +134,23 @@ await page.setViewport({ width: 390, height: 460, isMobile: true, hasTouch: true
 await delay(80);
 await page.click('#dsp-post');
 await page.waitForFunction(() => [...document.querySelectorAll('#dsp-feed article')].some(n => /Sam Rivera/.test(n.innerText || '')));
-await delay(120);
+await delay(350);
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-await delay(420);
+await delay(80);
+await page.evaluate(() => { window._dspHandle.softRender(); });
+await delay(520);
 await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
 const posted = await page.evaluate(cardView, 'Sam Rivera');
 if (!posted.found || posted.band !== 'active') fail('new delivery landed in Active', JSON.stringify(posted));
 else ok('new delivery landed in Active');
-if (!posted.fullyVisible || !posted.nameVisible || !posted.statusVisible || !posted.aboveComposer) {
+if (!posted.fullyVisible || !posted.nameVisible || !posted.statusVisible || !posted.aboveComposer || !posted.footAboveComposer) {
   fail('posting a new delivery scrolls the full card above the composer', JSON.stringify(posted));
 } else ok('posting a new delivery scrolls the full card above the composer');
 await page.screenshot({ path: ARTIFACTS + '/dispatch_post_scroll_mobile.png' });
 
 await page.evaluate(() => {
   const feed = document.getElementById('dsp-feed');
+  feed.dispatchEvent(new Event('touchstart', { bubbles: true }));
   feed.scrollTop = Math.max(0, feed.scrollTop - 220);
   feed.dispatchEvent(new Event('scroll'));
 });
@@ -149,6 +158,33 @@ await delay(80);
 const afterManual = await page.evaluate(() => document.getElementById('dsp-feed').scrollTop);
 if (afterManual > posted.scrollTop - 80) fail('manual scroll after posting stays put', JSON.stringify({ afterManual, posted }));
 else ok('manual scrolling after a new post is not pulled back');
+
+await openDispatch(page);
+await seedActive(page, 10);
+await page.evaluate(() => {
+  const feed = document.getElementById('dsp-feed');
+  const compose = document.getElementById('dsp-compose');
+  feed.scrollTop = feed.scrollHeight;
+  compose.style.position = 'fixed';
+  compose.style.left = '0';
+  compose.style.right = '0';
+  compose.style.bottom = '0';
+  compose.style.zIndex = '20';
+});
+await page.$eval('#dsp-text', el => {
+  el.focus();
+  el.value = 'Riley Chen\n88 Lake Rd\n1 box\n$25';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#dsp-post');
+await page.waitForFunction(() => [...document.querySelectorAll('#dsp-feed article')].some(n => /Riley Chen/.test(n.innerText || '')));
+await delay(350);
+await page.evaluate(() => { window._dspHandle.softRender(); });
+await delay(520);
+const overlapped = await page.evaluate(cardView, 'Riley Chen');
+if (!overlapped.found || !overlapped.fullyVisible || !overlapped.statusVisible || !overlapped.aboveComposer || !overlapped.footAboveComposer) {
+  fail('overlapping composer still leaves the new card fully visible', JSON.stringify(overlapped));
+} else ok('overlapping composer still leaves the new card fully visible');
 
 await openDispatch(page);
 await seedActive(page, 10);
@@ -205,8 +241,14 @@ await page.setViewport({ width: 390, height: 460, isMobile: true, hasTouch: true
 await delay(60);
 await page.click('#pwo-post');
 await page.waitForFunction(() => /Sam Rivera/.test((document.getElementById('pwo-feed') || {}).innerText || ''));
+await delay(350);
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-await delay(420);
+await delay(80);
+await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  if (feed) feed.dispatchEvent(new Event('scroll'));
+});
+await delay(520);
 const owe = await page.evaluate(() => {
   const feed = document.getElementById('pwo-feed');
   const compose = document.getElementById('pwo-compose');
@@ -219,9 +261,11 @@ const owe = await page.evaluate(() => {
   const editBox = edit ? edit.getBoundingClientRect() : null;
   return {
     found: true,
-    fullyVisible: r.top >= feedBox.top + 4 && r.bottom <= Math.min(feedBox.bottom, composeBox.top) - 4,
-    actionsVisible: !!(editBox && editBox.bottom <= composeBox.top - 2 && editBox.top >= feedBox.top + 2),
+    fullyVisible: r.top >= feedBox.top + 4 && r.bottom < composeBox.top && r.bottom <= Math.min(feedBox.bottom, composeBox.top) - 4,
+    actionsVisible: !!(editBox && editBox.bottom < composeBox.top && editBox.top >= feedBox.top + 2),
     hiddenBelow: Math.round(r.bottom - (composeBox.top - 4)),
+    cardBottom: Math.round(r.bottom),
+    composeTop: Math.round(composeBox.top),
   };
 });
 if (!owe.found || !owe.fullyVisible || !owe.actionsVisible) {

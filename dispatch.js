@@ -499,9 +499,9 @@ const DspUI = {
       feedScrollProgrammaticTimer: null,
       postedRevealToken: 0,
       postedRevealId: '',
-      postedRevealTimer: null,
-      postedRevealTimerLate: null,
+      postedRevealTimers: [],
       postedRevealViewportOff: null,
+      postedRevealUserOff: null,
       lastIso: '',
       timeZone: L.resolveZone({ intlZone: readBrowserZone() }),
       clock: null,
@@ -816,12 +816,14 @@ const DspUI = {
       if (!writing) {
         text.rows = 1;
         text.style.height = '44px';
+        syncFeedComposerPad();
         return;
       }
       text.rows = 4;
       text.style.height = 'auto';
       text.style.height = Math.min(Math.max(text.scrollHeight, 112), 160) + 'px';
       paintJump();
+      syncFeedComposerPad();
     }
     function shrinkComposer() {
       state.composeOpen = false;
@@ -833,6 +835,7 @@ const DspUI = {
       const compose = root.querySelector('#dsp-compose');
       if (compose) compose.classList.remove('dsp-compose-writing');
       paintJump();
+      syncFeedComposerPad();
     }
     function rectsOverlap(a, b) {
       return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -855,24 +858,70 @@ const DspUI = {
     function feedNearBottom() {
       return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 36;
     }
+    function visibleViewportBottom() {
+      const frame = visibleFrame();
+      return (Number(frame.top) || 0) + (Number(frame.height) || window.innerHeight || 0);
+    }
+    function composeBar() {
+      const compose = root.querySelector('#dsp-compose');
+      if (!compose || compose.hidden || getComputedStyle(compose).display === 'none') return null;
+      return compose;
+    }
+    function feedObscuredBottom() {
+      if (!feed) return 0;
+      const feedBox = feed.getBoundingClientRect();
+      const compose = composeBar();
+      const composeTop = compose ? compose.getBoundingClientRect().top : feedBox.bottom;
+      const visibleBottom = Math.min(feedBox.bottom, composeTop, visibleViewportBottom());
+      return Math.max(0, feedBox.bottom - visibleBottom);
+    }
+    function syncFeedComposerPad() {
+      if (!feed) return;
+      const obscured = feedObscuredBottom();
+      const next = (obscured > 1 ? Math.ceil(obscured + 16) : 8) + 'px';
+      if (feed.style.paddingBottom !== next) feed.style.paddingBottom = next;
+    }
+    function pageScrollRoot() {
+      return document.scrollingElement || document.documentElement || document.body;
+    }
+    function scrollWindowBy(delta) {
+      if (!delta) return;
+      const rootEl = pageScrollRoot();
+      if (!rootEl) return;
+      const max = Math.max(0, rootEl.scrollHeight - rootEl.clientHeight);
+      if (max <= 1 && Math.abs(window.scrollY || 0) < 1) return;
+      const next = Math.max(0, Math.min(max, (rootEl.scrollTop || window.scrollY || 0) + delta));
+      rootEl.scrollTop = next;
+      window.scrollTo(0, next);
+    }
     function pinFeedToBottom() {
       markFeedScrollProgrammatic();
+      syncFeedComposerPad();
+      const max = Math.max(0, feed.scrollHeight - feed.clientHeight);
+      feed.scrollTop = max;
       feed.scrollTop = feed.scrollHeight;
+      const rootEl = pageScrollRoot();
+      if (rootEl && rootEl.scrollHeight > rootEl.clientHeight + 1) {
+        rootEl.scrollTop = rootEl.scrollHeight;
+        window.scrollTo(0, rootEl.scrollHeight);
+      }
     }
     function feedVisibleLimits() {
+      syncFeedComposerPad();
       const feedBox = feed.getBoundingClientRect();
-      const compose = root.querySelector('.dsp-compose');
-      const composeVisible = compose && !compose.hidden && getComputedStyle(compose).display !== 'none';
-      const composeTop = composeVisible ? compose.getBoundingClientRect().top : feedBox.bottom;
+      const compose = composeBar();
+      const composeTop = compose ? compose.getBoundingClientRect().top : feedBox.bottom;
+      const frame = visibleFrame();
+      const frameTop = Number(frame.top) || 0;
       return {
-        top: feedBox.top + 8,
-        bottom: Math.min(feedBox.bottom, composeTop) - 8,
+        top: Math.max(feedBox.top, frameTop) + 8,
+        bottom: Math.min(feedBox.bottom, composeTop, visibleViewportBottom()) - 8,
       };
     }
     function markFeedScrollProgrammatic() {
       state.feedScrollProgrammatic = true;
       clearTimeout(state.feedScrollProgrammaticTimer);
-      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 80);
+      state.feedScrollProgrammaticTimer = setTimeout(() => { state.feedScrollProgrammatic = false; }, 220);
     }
     function postedCardFullyVisible(el) {
       if (!el) return false;
@@ -1680,30 +1729,41 @@ const DspUI = {
       const viewH = limits.bottom - limits.top;
       let r = el.getBoundingClientRect();
       markFeedScrollProgrammatic();
+      let delta = 0;
       if (r.height <= viewH + 2) {
-        if (r.bottom > limits.bottom) feed.scrollTop += r.bottom - limits.bottom;
-        r = el.getBoundingClientRect();
-        if (r.top < limits.top) feed.scrollTop += r.top - limits.top;
+        if (r.bottom > limits.bottom) delta = r.bottom - limits.bottom;
+        else if (r.top < limits.top) delta = r.top - limits.top;
       } else if (r.bottom > limits.bottom) {
-        feed.scrollTop += r.bottom - limits.bottom;
+        delta = r.bottom - limits.bottom;
       } else if (r.top < limits.top) {
-        feed.scrollTop += r.top - limits.top;
+        delta = r.top - limits.top;
       }
+      if (delta) feed.scrollTop += delta;
+      r = el.getBoundingClientRect();
+      if (r.height <= viewH + 2 && r.top < limits.top) feed.scrollTop += r.top - limits.top;
+      r = el.getBoundingClientRect();
+      if (r.bottom > limits.bottom + 1) scrollWindowBy(r.bottom - limits.bottom);
+      else if (r.top < limits.top - 1) scrollWindowBy(r.top - limits.top);
     }
     function cancelPostedReveal() {
       state.postedRevealToken = (state.postedRevealToken || 0) + 1;
       state.postedRevealId = '';
-      clearTimeout(state.postedRevealTimer);
-      clearTimeout(state.postedRevealTimerLate);
+      (state.postedRevealTimers || []).forEach(id => clearTimeout(id));
+      state.postedRevealTimers = [];
       if (state.postedRevealViewportOff) {
         state.postedRevealViewportOff();
         state.postedRevealViewportOff = null;
+      }
+      if (state.postedRevealUserOff) {
+        state.postedRevealUserOff();
+        state.postedRevealUserOff = null;
       }
     }
     function showPostedCard(postId) {
       if (!postId || state.destroyed) return;
       const el = feed.querySelector('[data-id="' + String(postId).replace(/"/g, '') + '"]');
       if (!el) return;
+      syncFeedComposerPad();
       reveal(el);
       const band = el.dataset.band;
       if (band === 'active' || band === 'circle') {
@@ -1718,6 +1778,7 @@ const DspUI = {
           }
         }
       }
+      if (!postedCardFullyVisible(el)) reveal(el);
     }
     function scheduleShowPostedCard(postId) {
       if (!postId) return;
@@ -1734,28 +1795,41 @@ const DspUI = {
         run();
         requestAnimationFrame(run);
       });
-      state.postedRevealTimer = setTimeout(run, 90);
-      state.postedRevealTimerLate = setTimeout(run, 340);
+      state.postedRevealTimers = [150, 350, 550].map(ms => setTimeout(run, ms));
       const onViewport = () => run();
       window.addEventListener('resize', onViewport);
       if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', onViewport);
         window.visualViewport.addEventListener('scroll', onViewport);
       }
-      const stop = () => {
+      const stopViewport = () => {
         window.removeEventListener('resize', onViewport);
         if (window.visualViewport) {
           window.visualViewport.removeEventListener('resize', onViewport);
           window.visualViewport.removeEventListener('scroll', onViewport);
         }
       };
-      state.postedRevealViewportOff = stop;
-      setTimeout(() => {
+      const onUserScrollIntent = () => {
         if (state.postedRevealToken !== token) return;
-        stop();
-        if (state.postedRevealViewportOff === stop) state.postedRevealViewportOff = null;
+        cancelPostedReveal();
+      };
+      feed.addEventListener('touchstart', onUserScrollIntent, { passive: true });
+      feed.addEventListener('wheel', onUserScrollIntent, { passive: true });
+      const stopUser = () => {
+        feed.removeEventListener('touchstart', onUserScrollIntent);
+        feed.removeEventListener('wheel', onUserScrollIntent);
+      };
+      state.postedRevealViewportOff = stopViewport;
+      state.postedRevealUserOff = stopUser;
+      state.postedRevealTimers.push(setTimeout(() => {
+        if (state.postedRevealToken !== token) return;
+        run();
+        stopViewport();
+        stopUser();
+        if (state.postedRevealViewportOff === stopViewport) state.postedRevealViewportOff = null;
+        if (state.postedRevealUserOff === stopUser) state.postedRevealUserOff = null;
         state.postedRevealId = '';
-      }, 520);
+      }, 800));
     }
     function overlayQueued(posts, customers, meets) {
       if (!window.DspSync) return { posts: posts, customers: customers, meets: meets };
@@ -2529,7 +2603,8 @@ const DspUI = {
       }));
       draft.addresses = [...document.querySelectorAll('#sheet-addresses .dsp-addr-row')].map(row => {
         const text = ((row.querySelector('.sheet-addr-text') || {}).value || '').trim();
-        const pin = DspMap.parsePin((row.querySelector('.sheet-addr-pin') || {}).value || '');
+        const pin = DspMap.parsePin((row.querySelector('.sheet-addr-pin') || {}).value || '')
+          || DspMap.parsePin(text);
         const address = DspContacts.blankAddress(text, (row.querySelector('.sheet-addr-label') || {}).value || 'Home');
         if (pin) { address.lat = pin.lat; address.lng = pin.lng; }
         return (text || pin) ? address : null;
@@ -2546,7 +2621,8 @@ const DspUI = {
       draft.name = (document.getElementById('sheet-meet-name') || {}).value || '';
       draft.aliases = DspContacts.asList((document.getElementById('sheet-meet-aliases') || {}).value || '');
       draft.address = (document.getElementById('sheet-meet-address') || {}).value || '';
-      const pasted = DspMap.parsePin((document.getElementById('sheet-meet-pin') || {}).value || '');
+      const pasted = DspMap.parsePin((document.getElementById('sheet-meet-pin') || {}).value || '')
+        || DspMap.parsePin(draft.address);
       const lat = (document.getElementById('sheet-meet-lat') || {}).value;
       const lng = (document.getElementById('sheet-meet-lng') || {}).value;
       draft.lat = lat === '' ? (pasted ? pasted.lat : null) : Number(lat);
@@ -2592,6 +2668,7 @@ const DspUI = {
       const save = document.getElementById('sheet-save');
       if (save) save.onclick = async () => {
         try {
+          await waitMapsResolve();
           if (state.sheet && state.sheet.kind === 'customer') {
             const rec = readCustomerSheet();
             if (!String(rec.name || rec.first_name || rec.company || '').trim()) { dspToast('Type a name.'); return; }
@@ -2649,10 +2726,12 @@ const DspUI = {
         box.insertAdjacentHTML('beforeend', DspDir.addressRowHtml({ text: '', label: 'Home' }, box.children.length));
         bindCustomerRowActs();
         bindAddressAutocomplete(document.getElementById('dsp-sheet'));
+        bindMapsLinkPaste(document.getElementById('dsp-sheet'));
       };
       bindCustomerRowActs();
       bindAddressAutocomplete(wrap);
       bindMeetPinSync();
+      bindMapsLinkPaste(wrap);
     }
     function bindMeetPinSync() {
       const pinEl = document.getElementById('sheet-meet-pin');
@@ -2666,6 +2745,156 @@ const DspUI = {
         if (latEl) latEl.value = String(pin.lat);
         if (lngEl) lngEl.value = String(pin.lng);
       });
+    }
+    function mapsStatusEl(kind, addrRow) {
+      if (kind === 'meet') return document.getElementById('sheet-meet-maps-status');
+      return addrRow ? addrRow.querySelector('.dsp-maps-status') : null;
+    }
+    function setMapsStatus(kind, addrRow, text) {
+      const el = mapsStatusEl(kind, addrRow);
+      if (!el) return;
+      const msg = String(text || '').trim();
+      el.hidden = !msg;
+      el.textContent = msg;
+    }
+    function pinText(pin) {
+      return pin ? (pin.lat + ', ' + pin.lng) : '';
+    }
+    function fillCustomerPin(addrRow, pin) {
+      const pinEl = (addrRow && addrRow.querySelector('.sheet-addr-pin')) || document.getElementById('sheet-pin');
+      if (pinEl && pin) pinEl.value = pinText(pin);
+    }
+    function fillMeetPin(pin) {
+      if (!pin) return;
+      const latEl = document.getElementById('sheet-meet-lat');
+      const lngEl = document.getElementById('sheet-meet-lng');
+      const pinEl = document.getElementById('sheet-meet-pin');
+      if (latEl) latEl.value = String(pin.lat);
+      if (lngEl) lngEl.value = String(pin.lng);
+      if (pinEl) pinEl.value = pinText(pin);
+    }
+    function streetLooksLikeMapsPaste(value) {
+      const raw = String(value || '').trim();
+      if (!raw) return true;
+      return !!(DspMap.mapsLinkIn(raw) || DspMap.isShortMapsLink(raw) || DspMap.mapsUrlIn(raw));
+    }
+    function applyResolvedMapsPlace(opts) {
+      const kind = opts.kind;
+      const addrRow = opts.addrRow;
+      const pin = DspMap.finitePin(opts.lat, opts.lng);
+      if (!pin) return;
+      const address = String(opts.address || '').trim() || pinText(pin);
+      const fromStreet = !!opts.fromStreet;
+      if (kind === 'meet') {
+        fillMeetPin(pin);
+        const street = document.getElementById('sheet-meet-address');
+        if (street && (fromStreet || streetLooksLikeMapsPaste(street.value))) street.value = address;
+      } else {
+        fillCustomerPin(addrRow, pin);
+        const street = addrRow && addrRow.querySelector('.sheet-addr-text');
+        if (street && (fromStreet || streetLooksLikeMapsPaste(street.value))) street.value = address;
+      }
+    }
+    async function invokeResolveMapsLink(url) {
+      if (typeof window.__dspResolveMapsLink === 'function') return window.__dspResolveMapsLink(url);
+      const base = (typeof C !== 'undefined' && C.url) ? String(C.url).replace(/\/$/, '') : '';
+      if (!base) throw new Error('missing');
+      const session = (typeof sb !== 'undefined' && sb.auth && sb.auth.getSession) ? await sb.auth.getSession() : null;
+      const token = session && session.data && session.data.session && session.data.session.access_token;
+      const headers = { 'Content-Type': 'application/json', apikey: (C && C.key) || '' };
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(base + '/functions/v1/resolve-maps-link', {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({ url: url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok === false) {
+        const err = new Error((data && data.error) || 'resolve');
+        err.payload = data;
+        throw err;
+      }
+      return data;
+    }
+    async function resolveMapsPaste(input, opts) {
+      if (!input || !window.DspMap) return;
+      const kind = (opts && opts.kind) || 'customer';
+      const addrRow = (opts && opts.addrRow) || input.closest('.dsp-addr-row');
+      const fromStreet = !!(opts && opts.fromStreet);
+      const raw = String(input.value || '').trim();
+      if (!raw) { setMapsStatus(kind, addrRow, ''); return; }
+
+      const localPin = DspMap.parsePin(raw);
+      if (localPin) {
+        if (kind === 'meet') fillMeetPin(localPin);
+        else fillCustomerPin(addrRow, localPin);
+        if (fromStreet) {
+          const named = DspMap.placeNameFromMapsUrl(raw);
+          input.value = named || pinText(localPin);
+        } else if (DspMap.mapsLinkIn(raw) && !/^-?\d/.test(raw)) {
+          input.value = pinText(localPin);
+        }
+        setMapsStatus(kind, addrRow, '');
+        return;
+      }
+
+      const needsResolve = DspMap.mapsLinkNeedsResolve(raw) || DspMap.isShortMapsLink(raw);
+      if (!needsResolve) { setMapsStatus(kind, addrRow, ''); return; }
+      const url = DspMap.extractShortMapsUrl(raw) || DspMap.mapsUrlIn(raw) || raw;
+      const seq = (input._mapsSeq = (input._mapsSeq || 0) + 1);
+      setMapsStatus(kind, addrRow, 'Resolving maps link...');
+      try {
+        const found = await invokeResolveMapsLink(url);
+        if (seq !== input._mapsSeq) return;
+        if (!found || found.lat == null || found.lng == null) throw new Error('resolve');
+        applyResolvedMapsPlace({
+          kind: kind,
+          addrRow: addrRow,
+          fromStreet: fromStreet,
+          lat: found.lat,
+          lng: found.lng,
+          address: found.address,
+        });
+        if (!fromStreet) input.value = pinText({ lat: found.lat, lng: found.lng });
+        setMapsStatus(kind, addrRow, '');
+      } catch (e) {
+        if (seq !== input._mapsSeq) return;
+        const offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+        setMapsStatus(kind, addrRow, offline
+          ? 'Could not resolve that maps link. Check the connection and try again.'
+          : 'Could not resolve that maps link. Paste lat, lng or a full maps URL with coordinates.');
+      }
+    }
+    function bindMapsLinkField(input, opts) {
+      if (!input || input._mapsBound) return;
+      input._mapsBound = true;
+      const run = () => { resolveMapsPaste(input, opts); };
+      input.addEventListener('paste', () => { setTimeout(run, 0); });
+      input.addEventListener('change', run);
+      input.addEventListener('blur', run);
+      input.addEventListener('input', () => {
+        clearTimeout(input._mapsTimer);
+        const raw = String(input.value || '').trim();
+        if (!(DspMap.mapsLinkNeedsResolve(raw) || DspMap.isShortMapsLink(raw) || (opts.fromStreet && DspMap.mapsLinkIn(raw)))) return;
+        input._mapsTimer = setTimeout(run, 180);
+      });
+    }
+    async function waitMapsResolve() {
+      const started = Date.now();
+      while (Date.now() - started < 5000) {
+        const busy = [...document.querySelectorAll('.dsp-maps-status')].some(el => !el.hidden && /Resolving maps link/.test(el.textContent || ''));
+        if (!busy) return;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+    }
+    function bindMapsLinkPaste(wrap) {
+      if (!wrap) return;
+      wrap.querySelectorAll('.dsp-addr-row').forEach(row => {
+        bindMapsLinkField(row.querySelector('.sheet-addr-text'), { kind: 'customer', addrRow: row, fromStreet: true });
+        bindMapsLinkField(row.querySelector('.sheet-addr-pin'), { kind: 'customer', addrRow: row, fromStreet: false });
+      });
+      bindMapsLinkField(document.getElementById('sheet-meet-address'), { kind: 'meet', fromStreet: true });
+      bindMapsLinkField(document.getElementById('sheet-meet-pin'), { kind: 'meet', fromStreet: false });
     }
     function hideAddressSuggest(lookup) {
       if (!lookup) return;
@@ -2868,6 +3097,10 @@ const DspUI = {
           clearTimeout(input._addrTimer);
           const query = String(input.value || '').trim();
           if (query.length < 3) { hideAddressSuggest(lookup); return; }
+          if (window.DspMap && (DspMap.mapsLinkIn(query) || DspMap.isShortMapsLink(query) || DspMap.mapsUrlIn(query))) {
+            hideAddressSuggest(lookup);
+            return;
+          }
           input._addrTimer = setTimeout(() => {
             if (seq !== input._addrSeq) return;
             runAddressSuggest(input, lookup, seq);
@@ -2903,6 +3136,10 @@ const DspUI = {
       const list = lookup.querySelector('.dsp-addr-suggest');
       const query = String(input.value || '').trim();
       if (query.length < 3) { hideAddressSuggest(lookup); return; }
+      if (window.DspMap && (DspMap.mapsLinkIn(query) || DspMap.isShortMapsLink(query) || DspMap.mapsUrlIn(query))) {
+        hideAddressSuggest(lookup);
+        return;
+      }
       if (status) { status.hidden = false; status.textContent = 'Searching…'; }
       let found;
       try { found = await DspMap.searchPlaces(query); }
@@ -3801,6 +4038,8 @@ const DspUI = {
       stick();
       paintJump();
       syncModalChrome();
+      syncFeedComposerPad();
+      if (state.postedRevealId) showPostedCard(state.postedRevealId);
       if (opts.focusEdit && state.editingId) {
         const focusTa = editQuery('textarea.dsp-edit');
         if (focusTa) {
@@ -4757,9 +4996,14 @@ const DspUI = {
     };
     feed.addEventListener('scroll', () => {
       if (!state.feedScrollProgrammatic && state.holdFeedBottom && !feedNearBottom()) state.holdFeedBottom = false;
-      if (!state.feedScrollProgrammatic && state.postedRevealId) cancelPostedReveal();
       paintJump();
     });
+    feed.addEventListener('touchstart', () => {
+      if (state.postedRevealId) cancelPostedReveal();
+    }, { passive: true });
+    feed.addEventListener('wheel', () => {
+      if (state.postedRevealId) cancelPostedReveal();
+    }, { passive: true });
     function openGoogleSheet() {
       closeSheet();
       pause();
@@ -5040,6 +5284,8 @@ const DspUI = {
       if (state.destroyed) return;
       syncDirVisibleFrame();
       fitAddressSuggestLists({ reveal: false });
+      syncFeedComposerPad();
+      if (state.postedRevealId) showPostedCard(state.postedRevealId);
     };
     window.addEventListener('resize', state.onSuggestViewport);
     if (window.visualViewport) {

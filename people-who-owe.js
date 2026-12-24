@@ -329,8 +329,10 @@
     feedScrollProgrammatic: false,
     feedScrollProgrammaticTimer: null,
     postedRevealToken: 0,
-    postedRevealTimer: null,
-    postedRevealTimerLate: null,
+    postedRevealId: '',
+    postedRevealTimers: [],
+    postedRevealViewportOff: null,
+    postedRevealUserOff: null,
   };
 
   function visiblePosts() {
@@ -399,6 +401,7 @@
     bindFeed();
     const compose = document.getElementById('pwo-compose');
     if (compose) compose.hidden = !!ui.editingId;
+    syncFeedComposerPad();
     if (ui.editingId) {
       const box = host.querySelector('.pwo-edit');
       if (box) {
@@ -408,10 +411,11 @@
       }
     } else if (opts && opts.scrollTop) {
       pinFeedToTop();
-    } else if (opts && opts.keepScroll) {
+    } else {
       markFeedScrollProgrammatic();
       host.scrollTop = keep;
     }
+    if (ui.postedRevealId) showPostedCard(ui.postedRevealId);
     paintJump();
   }
 
@@ -486,92 +490,213 @@
     if (!writing) {
       ta.rows = 1;
       ta.style.height = '44px';
+      syncFeedComposerPad();
       return;
     }
     ta.rows = 4;
     ta.style.height = 'auto';
     ta.style.height = Math.min(Math.max(ta.scrollHeight, 112), 160) + 'px';
     paintJump();
+    syncFeedComposerPad();
   }
 
   function feedCanScroll() {
     const feed = feedEl();
     return !!(feed && feed.scrollHeight - feed.clientHeight > 24);
   }
+  function visibleViewportBottom() {
+    const vv = window.visualViewport;
+    if (vv) return (Number(vv.offsetTop) || 0) + (Number(vv.height) || window.innerHeight || 0);
+    return window.innerHeight || 0;
+  }
+  function composeBar() {
+    const compose = document.getElementById('pwo-compose');
+    if (!compose || compose.hidden || getComputedStyle(compose).display === 'none') return null;
+    return compose;
+  }
+  function feedObscuredBottom() {
+    const feed = feedEl();
+    if (!feed) return 0;
+    const feedBox = feed.getBoundingClientRect();
+    const compose = composeBar();
+    const composeTop = compose ? compose.getBoundingClientRect().top : feedBox.bottom;
+    const visibleBottom = Math.min(feedBox.bottom, composeTop, visibleViewportBottom());
+    return Math.max(0, feedBox.bottom - visibleBottom);
+  }
+  function syncFeedComposerPad() {
+    const feed = feedEl();
+    if (!feed) return;
+    const obscured = feedObscuredBottom();
+    const next = (obscured > 1 ? Math.ceil(obscured + 16) : 8) + 'px';
+    if (feed.style.paddingBottom !== next) feed.style.paddingBottom = next;
+  }
+  function pageScrollRoot() {
+    return document.scrollingElement || document.documentElement || document.body;
+  }
+  function scrollWindowBy(delta) {
+    if (!delta) return;
+    const rootEl = pageScrollRoot();
+    if (!rootEl) return;
+    const max = Math.max(0, rootEl.scrollHeight - rootEl.clientHeight);
+    if (max <= 1 && Math.abs(window.scrollY || 0) < 1) return;
+    const next = Math.max(0, Math.min(max, (rootEl.scrollTop || window.scrollY || 0) + delta));
+    rootEl.scrollTop = next;
+    window.scrollTo(0, next);
+  }
   function markFeedScrollProgrammatic() {
     ui.feedScrollProgrammatic = true;
     clearTimeout(ui.feedScrollProgrammaticTimer);
-    ui.feedScrollProgrammaticTimer = setTimeout(() => { ui.feedScrollProgrammatic = false; }, 80);
+    ui.feedScrollProgrammaticTimer = setTimeout(() => { ui.feedScrollProgrammatic = false; }, 220);
+  }
+  function feedVisibleLimits() {
+    const feed = feedEl();
+    syncFeedComposerPad();
+    const feedBox = feed.getBoundingClientRect();
+    const compose = composeBar();
+    const composeTop = compose ? compose.getBoundingClientRect().top : feedBox.bottom;
+    const vv = window.visualViewport;
+    const frameTop = vv ? (Number(vv.offsetTop) || 0) : 0;
+    return {
+      top: Math.max(feedBox.top, frameTop) + 8,
+      bottom: Math.min(feedBox.bottom, composeTop, visibleViewportBottom()) - 8,
+    };
   }
   function postedCardFullyVisible(card) {
     const feed = feedEl();
-    const compose = document.getElementById('pwo-compose');
     if (!feed || !card) return false;
-    const feedBox = feed.getBoundingClientRect();
-    const composeTop = compose && !compose.hidden ? compose.getBoundingClientRect().top : feedBox.bottom;
-    const topLimit = feedBox.top + 8;
-    const bottomLimit = Math.min(feedBox.bottom, composeTop) - 8;
+    const limits = feedVisibleLimits();
     const r = card.getBoundingClientRect();
     const action = card.querySelector('[data-pwo-edit-btn], .pwo-acts button');
     const actionBox = action ? action.getBoundingClientRect() : r;
-    return r.top >= topLimit - 4 && r.bottom <= bottomLimit + 4 && actionBox.bottom <= bottomLimit + 2;
+    return r.top >= limits.top - 4 && r.bottom <= limits.bottom + 4 && actionBox.bottom <= limits.bottom + 2;
+  }
+  function pinFeedToBottom() {
+    const feed = feedEl();
+    if (!feed) return;
+    markFeedScrollProgrammatic();
+    syncFeedComposerPad();
+    feed.scrollTop = Math.max(0, feed.scrollHeight - feed.clientHeight);
+    feed.scrollTop = feed.scrollHeight;
+    const rootEl = pageScrollRoot();
+    if (rootEl && rootEl.scrollHeight > rootEl.clientHeight + 1) {
+      rootEl.scrollTop = rootEl.scrollHeight;
+      window.scrollTo(0, rootEl.scrollHeight);
+    }
   }
   function revealPostedCard(card) {
     const feed = feedEl();
     if (!feed || !card) return;
-    if (postedCardFullyVisible(card)) return;
-    const feedBox = feed.getBoundingClientRect();
-    const compose = document.getElementById('pwo-compose');
-    const composeTop = compose && !compose.hidden ? compose.getBoundingClientRect().top : feedBox.bottom;
-    const topLimit = feedBox.top + 8;
-    const bottomLimit = Math.min(feedBox.bottom, composeTop) - 8;
+    const limits = feedVisibleLimits();
+    const viewH = limits.bottom - limits.top;
     let r = card.getBoundingClientRect();
     markFeedScrollProgrammatic();
-    if (r.height <= (bottomLimit - topLimit) + 2) {
-      if (r.bottom > bottomLimit) feed.scrollTop += r.bottom - bottomLimit;
-      r = card.getBoundingClientRect();
-      if (r.top < topLimit) feed.scrollTop += r.top - topLimit;
-    } else if (r.top < topLimit) {
-      feed.scrollTop += r.top - topLimit;
-    } else if (r.bottom > bottomLimit) {
-      feed.scrollTop += r.bottom - bottomLimit;
+    let delta = 0;
+    if (r.height <= viewH + 2) {
+      if (r.bottom > limits.bottom) delta = r.bottom - limits.bottom;
+      else if (r.top < limits.top) delta = r.top - limits.top;
+    } else if (r.top < limits.top) {
+      delta = r.top - limits.top;
+    } else if (r.bottom > limits.bottom) {
+      delta = r.bottom - limits.bottom;
+    }
+    if (delta) feed.scrollTop += delta;
+    r = card.getBoundingClientRect();
+    if (r.height <= viewH + 2 && r.top < limits.top) feed.scrollTop += r.top - limits.top;
+    r = card.getBoundingClientRect();
+    if (r.bottom > limits.bottom + 1) scrollWindowBy(r.bottom - limits.bottom);
+    else if (r.top < limits.top - 1) scrollWindowBy(r.top - limits.top);
+  }
+  function cancelPostedReveal() {
+    ui.postedRevealToken = (ui.postedRevealToken || 0) + 1;
+    ui.postedRevealId = '';
+    (ui.postedRevealTimers || []).forEach(id => clearTimeout(id));
+    ui.postedRevealTimers = [];
+    if (ui.postedRevealViewportOff) {
+      ui.postedRevealViewportOff();
+      ui.postedRevealViewportOff = null;
+    }
+    if (ui.postedRevealUserOff) {
+      ui.postedRevealUserOff();
+      ui.postedRevealUserOff = null;
     }
   }
+  function showPostedCard(postId) {
+    const feed = feedEl();
+    const card = feed && postId
+      ? feed.querySelector('[data-pwo-id="' + String(postId).replace(/"/g, '') + '"]')
+      : (feed && feed.querySelector('.pwo-card:last-child'));
+    if (!card) return;
+    syncFeedComposerPad();
+    revealPostedCard(card);
+    const last = feed.querySelector('.pwo-card:last-child');
+    if (last === card) {
+      const before = feed.scrollTop;
+      pinFeedToBottom();
+      if (!postedCardFullyVisible(card)) {
+        markFeedScrollProgrammatic();
+        feed.scrollTop = before;
+        revealPostedCard(card);
+      }
+    }
+    if (!postedCardFullyVisible(card)) revealPostedCard(card);
+    paintJump();
+  }
   function scheduleShowPostedCard(postId) {
+    cancelPostedReveal();
     const token = (ui.postedRevealToken || 0) + 1;
     ui.postedRevealToken = token;
+    ui.postedRevealId = postId || '';
     const run = () => {
       if (ui.postedRevealToken !== token) return;
-      const feed = feedEl();
-      const card = feed && postId
-        ? feed.querySelector('[data-pwo-id="' + String(postId).replace(/"/g, '') + '"]')
-        : (feed && feed.querySelector('.pwo-card:last-child'));
-      revealPostedCard(card);
-      paintJump();
+      showPostedCard(postId);
     };
     run();
     requestAnimationFrame(() => {
       run();
       requestAnimationFrame(run);
     });
-    clearTimeout(ui.postedRevealTimer);
-    clearTimeout(ui.postedRevealTimerLate);
-    ui.postedRevealTimer = setTimeout(run, 90);
-    ui.postedRevealTimerLate = setTimeout(run, 340);
-    const onViewport = () => run();
+    ui.postedRevealTimers = [150, 350, 550].map(ms => setTimeout(run, ms));
+    const onViewport = () => {
+      syncFeedComposerPad();
+      run();
+    };
     window.addEventListener('resize', onViewport);
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', onViewport);
       window.visualViewport.addEventListener('scroll', onViewport);
     }
-    setTimeout(() => {
-      if (ui.postedRevealToken !== token) return;
+    const stopViewport = () => {
       window.removeEventListener('resize', onViewport);
       if (window.visualViewport) {
         window.visualViewport.removeEventListener('resize', onViewport);
         window.visualViewport.removeEventListener('scroll', onViewport);
       }
-    }, 520);
+    };
+    const feed = feedEl();
+    const onUserScrollIntent = () => {
+      if (ui.postedRevealToken !== token) return;
+      cancelPostedReveal();
+    };
+    if (feed) {
+      feed.addEventListener('touchstart', onUserScrollIntent, { passive: true });
+      feed.addEventListener('wheel', onUserScrollIntent, { passive: true });
+    }
+    const stopUser = () => {
+      if (!feed) return;
+      feed.removeEventListener('touchstart', onUserScrollIntent);
+      feed.removeEventListener('wheel', onUserScrollIntent);
+    };
+    ui.postedRevealViewportOff = stopViewport;
+    ui.postedRevealUserOff = stopUser;
+    ui.postedRevealTimers.push(setTimeout(() => {
+      if (ui.postedRevealToken !== token) return;
+      run();
+      stopViewport();
+      stopUser();
+      if (ui.postedRevealViewportOff === stopViewport) ui.postedRevealViewportOff = null;
+      if (ui.postedRevealUserOff === stopUser) ui.postedRevealUserOff = null;
+      ui.postedRevealId = '';
+    }, 800));
   }
   function pinFeedToTop() {
     const feed = feedEl();
@@ -603,22 +728,26 @@
         setLeaveGuard();
       };
       ta.onfocus = () => { growComposer(); paintSuggest(); };
-      ta.onblur = () => { growComposer(); };
+      ta.onblur = () => { growComposer(); syncFeedComposerPad(); };
       ta.onkeyup = () => { paintSuggest(); };
       ta.onclick = () => { paintSuggest(); };
     }
     if (postBtn) postBtn.onclick = () => saveNew(ta ? ta.value : ui.draft);
     const onFeedScroll = () => {
-      if (!ui.feedScrollProgrammatic) ui.postedRevealToken = (ui.postedRevealToken || 0) + 1;
       paintJump();
+    };
+    const onUserScrollIntent = () => {
+      if (ui.postedRevealId) cancelPostedReveal();
     };
     if (feed && !ui.feedBound) {
       feed.addEventListener('scroll', onFeedScroll, { passive: true });
+      feed.addEventListener('touchstart', onUserScrollIntent, { passive: true });
+      feed.addEventListener('wheel', onUserScrollIntent, { passive: true });
       ui.feedBound = true;
     } else if (feed) {
       feed.onscroll = onFeedScroll;
     }
-    if (topBtn) topBtn.onclick = () => { ui.postedRevealToken = (ui.postedRevealToken || 0) + 1; pinFeedToTop(); paintJump(); };
+    if (topBtn) topBtn.onclick = () => { cancelPostedReveal(); pinFeedToTop(); paintJump(); };
   }
 
   function bindFeed() {
@@ -749,6 +878,7 @@
     ui.editingId = '';
     ui.feedBound = false;
     ui.suggestHold = null;
+    cancelPostedReveal();
   }
 
   async function viewPeopleWhoOwe() {
