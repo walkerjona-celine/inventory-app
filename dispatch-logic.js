@@ -802,8 +802,7 @@
   function isClosedMeetPost(post) {
     if (!post || isNote(post)) return true;
     if (isDoneStatus(post.status)) return true;
-    if (post.done_via === 'reopened') return false;
-    return looksCompleted(post.text);
+    return false;
   }
   function meetSpotLook(post, now, isMeet) {
     if (isClosedMeetPost(post)) return null;
@@ -866,6 +865,7 @@
       return stripDonePhotos(p);
     }
     if (p.done_via === 'tap' || p.done_via === 'reopened') return stripDonePhotos(p);
+    if (isDoneStatus(p.status)) return stripDonePhotos(p);
     const sched = p.schedule_manual
       ? (p.scheduled_for && p.scheduled_for > todayIso ? p.scheduled_for : '')
       : (parseSchedule(p.text, todayIso) || '');
@@ -878,13 +878,7 @@
       return stripDonePhotos(p);
     }
     if (!p.schedule_manual) p.scheduled_for = '';
-    if (looksCompleted(p.text)) {
-      p.status = 'done';
-      p.completed_at = p.completed_at || new Date().toISOString();
-      p.done_via = 'verb';
-      return stripDonePhotos(p);
-    }
-    if (isDoneStatus(p.status) || p.status === 'scheduled') {
+    if (p.status === 'scheduled') {
       p.status = 'open';
       p.completed_at = '';
       p.done_via = '';

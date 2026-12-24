@@ -73,7 +73,7 @@ const future = { text: 'Customer A\nSample Cafe', status: 'scheduled', scheduled
 ok('future-day Meet Spot stays blue', L.meetSpotLook(future, evening, true) && L.meetSpotLook(future, evening, true).tone === 'blue' && !L.meetSpotLook(future, evening, true).urgent);
 
 ok('done Meet Spot returns to normal', L.meetSpotLook({ text: 'Customer A\nSample Cafe', status: 'done', outcome: 'Paid' }, evening, true) == null);
-ok('delivered text returns to normal', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) == null);
+ok('delivered wording on an open Meet Spot still gets a look', L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true) && L.meetSpotLook({ text: 'Delivered Customer A\nSample Cafe', status: 'open' }, evening, true).tone === 'blue');
 
 const timedFar = { text: 'Customer B\n$15', status: 'open', meet_time: '17:00', meet_time_manual: true };
 const timedFarLook = L.meetSpotLook(timedFar, afternoon, false);

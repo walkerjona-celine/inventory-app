@@ -153,13 +153,14 @@ eq('Delivered strips the photo', delivered.photos.length, 0);
 const doneTap = L.setStatus(openPost, 'Done', '2026-12-23T18:08:00.000Z');
 eq('Done strips the photo', doneTap.photos.length, 0);
 
-const verbDone = L.applyText({
+const paidWording = L.applyText({
   id: 'post2',
   text: 'Paid $80 cash',
   photos: [{ id: 'ph2', w: 90, h: 70 }],
 }, '2026-12-23');
-eq('a completed verb strips the photo', verbDone.photos.length, 0);
-eq('keepOpenPhotos hides photos on a done post', L.keepOpenPhotos(verbDone).length, 0);
+eq('paid wording stays open', paidWording.status, 'open');
+eq('paid wording keeps the photo', paidWording.photos[0].id, 'ph2');
+eq('keepOpenPhotos keeps photos while paid wording stays open', L.keepOpenPhotos(paidWording)[0].id, 'ph2');
 
 const stripped = L.stripDonePhotos({ status: 'done', photos: [{ id: 'ph3', w: 10, h: 10 }] });
 eq('stripDonePhotos clears a done post', stripped.photos.length, 0);

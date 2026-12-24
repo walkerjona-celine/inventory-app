@@ -4091,7 +4091,7 @@ const DspUI = {
             if (iso) {
               next.created_at = iso;
               next.time_manual = true;
-              if (L.isDoneStatus(post.status) || L.looksCompleted(next.text)) next.completed_at = iso;
+              if (L.isDoneStatus(post.status)) next.completed_at = iso;
             }
           }
         }
@@ -4701,7 +4701,6 @@ const DspUI = {
         meet_time: state.composeMeetTime || '',
         meet_time_manual: !!state.composeMeetTime,
       });
-      if (state.composeAt && L.looksCompleted(value)) post.completed_at = state.composeAt;
       post = L.applyText(post, partsNow(now).iso);
       post.photos = L.isDoneStatus(post.status) ? [] : photos;
       const postedMeet = window.DspContacts ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;
