@@ -71,6 +71,8 @@ await page.waitForFunction(() => [...document.querySelectorAll('button.big')].so
 const home = await page.$$eval('button.big', els => els.map(b => b.textContent.trim()));
 if (home[0] !== 'Dispatch') fail('dispatch is the first home button', home.join(' | '));
 else ok('dispatch is on the home screen');
+if (home[1] !== 'Retail Night End') fail('Retail Night End sits directly below Dispatch', home.join(' | '));
+else ok('Retail Night End sits directly below Dispatch');
 for (const label of ['Inventory', 'Box Count Tiers', 'Retail Night End', 'Paid to Main', 'Wholesale Accounts', 'Retail Accounts', 'Access']) {
   if (!home.includes(label)) fail('full login shows ' + label, home.join(' | '));
 }
@@ -78,7 +80,9 @@ if (failed === 0) ok('full login keeps every Depot section');
 
 await page.click('button[data-h="#/inventory"]');
 await page.waitForFunction(() => document.body.innerText.includes('New Count') && document.body.innerText.includes('Current Box Count'));
-ok('inventory menu still opens');
+const inventoryText = await page.evaluate(() => document.getElementById('app').innerText);
+if (/Change Password/.test(inventoryText)) fail('inventory no longer lists Change Password', inventoryText);
+else ok('inventory menu still opens without Change Password');
 await page.click('#homeBtn');
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
 
@@ -386,6 +390,9 @@ await page.click('#homeBtn');
 await page.waitForSelector('button[data-h="#/access"]');
 await page.click('button[data-h="#/access"]');
 await page.waitForFunction(() => document.body.innerText.includes('Full / Admin sees all of Depot'));
+const accessHasPassword = await page.evaluate(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Change Password' && b.dataset.h === '#/password'));
+if (!accessHasPassword) fail('Access lists Change Password');
+else ok('Access lists Change Password');
 await page.evaluate(() => {
   const card = [...document.querySelectorAll('.access-card')].find(el => /Habeeb/.test(el.textContent));
   card.querySelector('[data-role="driver"]').click();

@@ -7,9 +7,9 @@
   const SECTIONS = ['inventory', 'boxtiers', 'retail', 'mainpay', 'wholesale', 'retailacct', 'dispatch'];
   const HOME_BUTTONS = [
     { section: 'dispatch', label: 'Dispatch', hash: '#/dispatch', primary: true },
+    { section: 'retail', label: 'Retail Night End', hash: '#/retail', primary: true },
     { section: 'inventory', label: 'Inventory', hash: '#/inventory', primary: true },
     { section: 'boxtiers', label: 'Box Count Tiers', hash: '#/boxtiers', primary: true },
-    { section: 'retail', label: 'Retail Night End', hash: '#/retail', primary: true },
     { section: 'mainpay', label: 'Paid to Main', hash: '#/mainpay', primary: true },
     { section: 'wholesale', label: 'Wholesale Accounts', hash: '#/accounts/wholesale', primary: true },
     { section: 'retailacct', label: 'Retail Accounts', hash: '#/accounts/retail', primary: true },
@@ -1167,6 +1167,7 @@
     if (page === 'password') return 'password';
     if (page === 'access') return 'access';
     if (page === 'dispatch') return 'dispatch';
+    if (page === 'owe') return 'dispatch';
     if (page === 'boxtiers') return 'boxtiers';
     if (page === 'mainpay') return 'mainpay';
     if (page === 'accounts') {
