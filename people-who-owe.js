@@ -1,5 +1,5 @@
-/* People Who Owe bulletin board. Open posts live in app_settings under pwo:<id>
-   so the app and external automation can read, add, edit, and delete them.
+/* People Who Owe feed. Open posts live in app_settings under pwo:<id>
+   so the app and external automation can read, add, edit, move, and delete them.
    Deleting a post removes the key. There is no paid-history ledger. */
 (function (root) {
   const PREFIX = 'pwo:';
@@ -22,6 +22,10 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   }
   function nowIso() { return new Date().toISOString(); }
+  function hasSortOrder(post) {
+    return !!(post && post.sort_order != null && post.sort_order !== '' && isFinite(Number(post.sort_order)));
+  }
+  function sortOrderOf(post) { return hasSortOrder(post) ? Number(post.sort_order) : null; }
 
   function parse(value, fallbackId) {
     if (value == null || value === '') return null;
@@ -47,6 +51,7 @@
       updated_at: obj.updated_at ? String(obj.updated_at) : (obj.created_at ? String(obj.created_at) : ''),
     };
     if (obj.dispatch_id) rec.dispatch_id = String(obj.dispatch_id);
+    if (hasSortOrder(obj)) rec.sort_order = Number(obj.sort_order);
     return rec;
   }
 
@@ -59,6 +64,7 @@
       updated_at: (extra && extra.updated_at) || stamp,
     };
     if (extra && extra.dispatch_id) rec.dispatch_id = String(extra.dispatch_id);
+    if (extra && hasSortOrder(extra)) rec.sort_order = Number(extra.sort_order);
     return rec;
   }
 
@@ -70,6 +76,7 @@
       updated_at: (rec && rec.updated_at) || '',
     };
     if (rec && rec.dispatch_id) row.dispatch_id = String(rec.dispatch_id);
+    if (hasSortOrder(rec)) row.sort_order = Number(rec.sort_order);
     return JSON.stringify(row);
   }
 
@@ -84,12 +91,52 @@
   }
 
   function sortPosts(posts) {
-    return (posts || []).slice().sort((a, b) => {
-      const tb = String((b && b.created_at) || '');
+    const list = (posts || []).slice();
+    const anyOrder = list.some(hasSortOrder);
+    return list.sort((a, b) => {
+      if (anyOrder) {
+        const ao = hasSortOrder(a);
+        const bo = hasSortOrder(b);
+        if (ao && bo && sortOrderOf(a) !== sortOrderOf(b)) return sortOrderOf(a) - sortOrderOf(b);
+        if (ao !== bo) return ao ? -1 : 1;
+      }
       const ta = String((a && a.created_at) || '');
-      if (tb !== ta) return tb < ta ? -1 : 1;
-      return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
+      const tb = String((b && b.created_at) || '');
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
     });
+  }
+
+  function nextSortOrder(posts) {
+    const ordered = (posts || []).filter(hasSortOrder);
+    if (!ordered.length) return null;
+    return Math.max.apply(null, ordered.map(sortOrderOf)) + 1;
+  }
+
+  function withSortOrder(rec, posts) {
+    const next = nextSortOrder(posts);
+    if (next == null) return rec;
+    return Object.assign({}, rec, { sort_order: next });
+  }
+
+  function movePost(posts, id, dir) {
+    const ordered = sortPosts(posts);
+    const from = ordered.findIndex(p => p && p.id === id);
+    if (from < 0) return ordered.map((p, i) => Object.assign({}, p, { sort_order: i }));
+    let to = from;
+    if (dir === 'up') to = Math.max(0, from - 1);
+    else if (dir === 'down') to = Math.min(ordered.length - 1, from + 1);
+    else if (dir === 'bottom') to = ordered.length - 1;
+    const next = ordered.slice();
+    if (to !== from) {
+      const item = next.splice(from, 1)[0];
+      next.splice(to, 0, item);
+    }
+    const stamp = nowIso();
+    return next.map((p, i) => Object.assign({}, p, {
+      sort_order: i,
+      updated_at: p.id === id ? stamp : p.updated_at,
+    }));
   }
 
   function findByDispatchId(posts, dispatchId) {
@@ -167,6 +214,51 @@
     });
   }
 
+  function liveProducts() {
+    return (typeof S !== 'undefined' && Array.isArray(S.products)) ? S.products : [];
+  }
+
+  function customerName(item, customers) {
+    const C = root.DspContacts;
+    const hit = (customers || []).map(c => (C && C.coerceCustomer ? C.coerceCustomer(c) : c)).find(c => c && String(c.id) === String(item && item.id));
+    if (hit && hit.name) return hit.name;
+    const label = String((item && item.label) || '');
+    return label.split(' · ')[0] || label;
+  }
+
+  function suggestComposer(text, customers, caret, products) {
+    const C = root.DspContacts;
+    if (!C || !C.composerToken || !C.suggestComposer) return [];
+    const live = products || liveProducts();
+    const token = C.composerToken(text, caret);
+    if (C.productSuggestOnly && C.productSuggestOnly(text, caret, live)) {
+      return (C.suggestComposer(text, customers, [], caret, live) || []).filter(item => item && item.kind === 'product');
+    }
+    if (token.lineIndex <= 0) {
+      const q = C.normText ? C.normText(token.word || token.line) : String(token.word || token.line || '').toLowerCase();
+      if (!q || q.length < 2) return [];
+      const seen = {};
+      const out = [];
+      (C.suggestComposer(text, customers, [], caret, live) || []).forEach(item => {
+        if (!item || item.kind !== 'customer' || seen[item.id]) return;
+        seen[item.id] = true;
+        const name = customerName(item, customers);
+        if (!name) return;
+        out.push({ kind: 'customer', id: item.id, label: name, insert: name });
+      });
+      return out.slice(0, 8);
+    }
+    return (C.suggestComposer(text, customers, [], caret, live) || []).filter(item => item && item.kind === 'product');
+  }
+
+  function applyComposerInsert(text, caret, insert, kind) {
+    const C = root.DspContacts;
+    if (C && C.applyComposerInsert) return C.applyComposerInsert(text, caret, insert, kind);
+    const src = String(text || '');
+    const at = caret == null ? src.length : caret;
+    return { text: src.slice(0, at) + insert + src.slice(at), caret: at + String(insert || '').length };
+  }
+
   function missingTable(e) {
     return /app_settings|schema cache|does not exist|PGRST20/i.test((e && e.message) || '');
   }
@@ -188,6 +280,12 @@
     return row;
   }
 
+  async function saveAll(posts) {
+    const saved = [];
+    for (let i = 0; i < (posts || []).length; i++) saved.push(await save(posts[i]));
+    return saved;
+  }
+
   async function remove(id) {
     if (!id) return;
     await q(sb.from('app_settings').delete().eq('key', key(id)));
@@ -196,9 +294,10 @@
   async function ensureFromDispatch(post, customers) {
     if (!post || !post.id) return null;
     if (String(post.outcome || '') !== OUTCOME) return null;
-    const existing = findByDispatchId(await loadAll(), post.id);
+    const existingPosts = await loadAll();
+    const existing = findByDispatchId(existingPosts, post.id);
     if (existing) return existing;
-    const rec = buildFromDispatch(post, customers);
+    const rec = withSortOrder(buildFromDispatch(post, customers), existingPosts);
     await save(rec);
     return rec;
   }
@@ -238,62 +337,125 @@
     return [];
   }
 
+  function suggestHtml(items) {
+    if (root.DspDir && DspDir.suggestHtml) return DspDir.suggestHtml(items, 'pwo-suggest');
+    if (!items || !items.length) return '';
+    return `<div class="dsp-suggest" id="pwo-suggest">${items.map((item, i) => {
+      if (item.kind === 'product') {
+        const code = item.abbrev || item.label || item.insert;
+        const name = item.label && item.label !== code ? `<span class="muted">${escHtml(item.label)}</span>` : '';
+        return `<button type="button" class="chip dsp-suggest-chip dsp-suggest-product" data-sug="${i}" data-kind="product" data-insert="${escHtml(item.insert)}"><strong>${escHtml(code)}</strong>${name}</button>`;
+      }
+      return `<button type="button" class="chip dsp-suggest-chip" data-sug="${i}" data-kind="${escHtml(item.kind)}" data-insert="${escHtml(item.insert)}">${escHtml(item.label)}</button>`;
+    }).join('')}</div>`;
+  }
+
   const ui = {
     posts: [],
     customers: [],
-    query: '',
-    adding: false,
     editingId: '',
+    movingId: '',
     draft: '',
+    editDraft: '',
+    suggestHold: null,
+    feedBound: false,
   };
 
   function visiblePosts() {
-    return filterPosts(ui.posts, ui.query);
+    return sortPosts(ui.posts);
   }
 
   function cardHtml(post) {
     const editing = ui.editingId === post.id;
+    const moving = ui.movingId === post.id;
     const fake = { id: post.id, text: post.text };
     const phones = collectPhones(fake, ui.customers);
     const icons = phones.length ? phoneIconsHtml(fake, ui.customers) : '';
-    const body = editing
-      ? `<textarea class="pwo-edit" data-pwo-edit="${escHtml(post.id)}" rows="7">${escHtml(ui.draft)}</textarea>
-         <div class="pwo-acts">
+    let body;
+    if (editing) {
+      body = `<textarea class="pwo-edit" data-pwo-edit="${escHtml(post.id)}" rows="7">${escHtml(ui.editDraft)}</textarea>
+         <div id="pwo-edit-suggest-wrap"></div>
+         <div class="pwo-acts pwo-acts-edit">
            <button type="button" class="chip on" data-pwo-save="${escHtml(post.id)}">Save</button>
            <button type="button" class="chip" data-pwo-cancel>Cancel</button>
-         </div>`
-      : `${icons}<pre class="pwo-text">${escHtml(post.text)}</pre>
+         </div>`;
+    } else if (moving) {
+      body = `<div class="pwo-card-top">${icons}<pre class="pwo-text">${escHtml(post.text)}</pre></div>
+         <div class="pwo-acts pwo-acts-move">
+           <button type="button" class="chip" data-pwo-move-dir="up" data-pwo-id="${escHtml(post.id)}">↑ Up</button>
+           <button type="button" class="chip" data-pwo-move-dir="down" data-pwo-id="${escHtml(post.id)}">↓ Down</button>
+           <button type="button" class="chip" data-pwo-move-dir="bottom" data-pwo-id="${escHtml(post.id)}">⤓ Bottom</button>
+           <button type="button" class="chip on" data-pwo-move-done>Done</button>
+         </div>`;
+    } else {
+      body = `<div class="pwo-card-top">${icons}<pre class="pwo-text">${escHtml(post.text)}</pre></div>
          <div class="pwo-acts">
            <button type="button" class="chip" data-pwo-edit-btn="${escHtml(post.id)}">Edit</button>
+           <button type="button" class="chip" data-pwo-move="${escHtml(post.id)}">Move</button>
            <button type="button" class="chip pwo-del" data-pwo-del="${escHtml(post.id)}">Delete</button>
          </div>`;
-    return `<article class="pwo-card${phones.length ? ' has-phone' : ''}${editing ? ' editing' : ''}" data-pwo-id="${escHtml(post.id)}">${body}</article>`;
+    }
+    return `<article class="pwo-card${phones.length ? ' has-phone' : ''}${editing ? ' editing' : ''}${moving ? ' moving' : ''}" data-pwo-id="${escHtml(post.id)}">${body}</article>`;
   }
 
-  function paintBoard() {
+  function feedEl() { return document.getElementById('pwo-feed'); }
+  function textEl() { return document.getElementById('pwo-text'); }
+
+  function paintShell() {
     const app = document.getElementById('app');
     if (!app) return;
-    const posts = visiblePosts();
-    const addBox = ui.adding
-      ? `<div class="pwo-compose card">
-           <textarea id="pwo-new" class="pwo-edit" rows="7" placeholder="Name, date, products, amount, note">${escHtml(ui.draft)}</textarea>
-           <div class="pwo-acts">
-             <button type="button" class="chip on" id="pwo-add-save">Save</button>
-             <button type="button" class="chip" id="pwo-add-cancel">Cancel</button>
-           </div>
-         </div>`
-      : '';
     app.innerHTML = `
-      <div class="pwo-toolbar">
-        <input type="text" id="pwo-search" class="pwo-search" placeholder="Search" value="${escHtml(ui.query)}" aria-label="Search People Who Owe">
-        <button type="button" class="chip on" id="pwo-add">+ Add</button>
-      </div>
-      ${addBox}
-      <p class="muted pwo-count">${posts.length} open post${posts.length === 1 ? '' : 's'}</p>
-      ${posts.length ? posts.map(cardHtml).join('') : `<p class="card muted">${ui.query ? 'No matching posts.' : 'No open posts.'}</p>`}`;
-    bindBoard();
-    const focus = ui.adding ? document.getElementById('pwo-new') : (ui.editingId ? app.querySelector('.pwo-edit') : null);
-    if (focus) { focus.focus(); focus.setSelectionRange(focus.value.length, focus.value.length); }
+      <div class="pwo-shell">
+        <div id="pwo-feed-wrap">
+          <div id="pwo-feed"></div>
+          <button type="button" class="dsp-jump pwo-jump" id="pwo-jump" hidden aria-label="↓ Bottom" title="↓ Bottom">↓ Bottom</button>
+          <button type="button" class="dsp-jump pwo-jump" id="pwo-top" hidden aria-label="↑ Top" title="↑ Top">↑ Top</button>
+        </div>
+        <div class="dsp-compose pwo-compose" id="pwo-compose">
+          <div id="pwo-suggest-wrap"></div>
+          <div class="dsp-compose-row">
+            <textarea id="pwo-text" rows="1" placeholder="Paste or type..." autocomplete="off" autocapitalize="sentences" enterkeyhint="enter"></textarea>
+            <button type="button" class="dsp-post" id="pwo-post">Post</button>
+          </div>
+        </div>
+      </div>`;
+    const ta = textEl();
+    if (ta) ta.value = ui.draft || '';
+    bindShell();
+    growComposer();
+  }
+
+  function paintFeed(opts) {
+    const feed = feedEl();
+    if (!feed) { paintShell(); }
+    const host = feedEl();
+    if (!host) return;
+    const keep = host.scrollTop;
+    const posts = visiblePosts();
+    host.innerHTML = posts.length
+      ? posts.map(cardHtml).join('')
+      : '<p class="card muted pwo-empty">No open posts.</p>';
+    bindFeed();
+    const compose = document.getElementById('pwo-compose');
+    if (compose) compose.hidden = !!ui.editingId;
+    if (ui.editingId) {
+      const box = host.querySelector('.pwo-edit');
+      if (box) {
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+        paintEditSuggest();
+      }
+    } else if (opts && opts.scrollBottom) {
+      pinFeedToBottom();
+    } else if (opts && opts.keepScroll) {
+      host.scrollTop = keep;
+    }
+    paintJump();
+  }
+
+  function paintBoard(opts) {
+    if (!document.getElementById('pwo-feed')) paintShell();
+    paintFeed(opts);
   }
 
   function startPhone(digits, act) {
@@ -303,53 +465,176 @@
     window.location.href = (act === 'call' ? 'tel:' : 'sms:') + ten;
   }
 
-  function bindBoard() {
+  function snapshotHold(el) {
+    return el ? { text: String(el.value || ''), caret: el.selectionStart } : { text: '', caret: 0 };
+  }
+  function suggestHeld(hold, el) {
+    return !!(hold && el && hold.text === String(el.value || '') && hold.caret === el.selectionStart);
+  }
+
+  function bindSuggestChips(wrap, el, afterInsert) {
+    if (!wrap || !el) return;
+    wrap.querySelectorAll('[data-insert]').forEach(btn => {
+      btn.onmousedown = e => { e.preventDefault(); };
+      btn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const next = applyComposerInsert(el.value, el.selectionStart, btn.dataset.insert, btn.dataset.kind);
+        el.value = next.text;
+        el.focus();
+        el.setSelectionRange(next.caret, next.caret);
+        ui.suggestHold = snapshotHold(el);
+        if (el.id === 'pwo-text') ui.draft = el.value;
+        else ui.editDraft = el.value;
+        if (afterInsert) afterInsert();
+      };
+    });
+  }
+
+  function paintSuggest() {
+    const wrap = document.getElementById('pwo-suggest-wrap');
+    const ta = textEl();
+    if (!wrap || !ta) return;
+    if (suggestHeld(ui.suggestHold, ta)) { wrap.innerHTML = ''; return; }
+    ui.suggestHold = null;
+    wrap.innerHTML = suggestHtml(suggestComposer(ta.value, ui.customers, ta.selectionStart, liveProducts()));
+    bindSuggestChips(wrap, ta, () => {
+      paintSuggest();
+      growComposer();
+    });
+  }
+
+  function paintEditSuggest() {
+    const ta = document.querySelector('#pwo-feed .pwo-edit');
+    const wrap = document.getElementById('pwo-edit-suggest-wrap');
+    if (!wrap) return;
+    if (!ta) { wrap.innerHTML = ''; return; }
+    if (suggestHeld(ui.suggestHold, ta)) { wrap.innerHTML = ''; return; }
+    ui.suggestHold = null;
+    wrap.innerHTML = suggestHtml(suggestComposer(ta.value, ui.customers, ta.selectionStart, liveProducts()));
+    bindSuggestChips(wrap, ta, () => { paintEditSuggest(); });
+  }
+
+  function growComposer() {
+    const ta = textEl();
+    if (!ta) return;
+    const writing = document.activeElement === ta || !!String(ta.value || '').trim();
+    const compose = document.getElementById('pwo-compose');
+    if (compose) compose.classList.toggle('dsp-compose-writing', writing);
+    if (!writing) {
+      ta.rows = 1;
+      ta.style.height = '44px';
+      return;
+    }
+    ta.rows = 4;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(Math.max(ta.scrollHeight, 112), 160) + 'px';
+    paintJump();
+  }
+
+  function feedCanScroll() {
+    const feed = feedEl();
+    return !!(feed && feed.scrollHeight - feed.clientHeight > 24);
+  }
+  function feedNearBottom() {
+    const feed = feedEl();
+    if (!feed) return true;
+    return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 36;
+  }
+  function pinFeedToBottom() {
+    const feed = feedEl();
+    if (!feed) return;
+    feed.scrollTop = feed.scrollHeight;
+  }
+  function pinFeedToTop() {
+    const feed = feedEl();
+    if (!feed) return;
+    feed.scrollTop = 0;
+  }
+  function paintJump() {
+    const jump = document.getElementById('pwo-jump');
+    const topBtn = document.getElementById('pwo-top');
+    const feed = feedEl();
+    if (!jump || !topBtn || !feed) return;
+    if (ui.editingId || !feedCanScroll()) {
+      jump.hidden = true;
+      topBtn.hidden = true;
+      return;
+    }
+    const nearBottom = feedNearBottom();
+    jump.hidden = nearBottom;
+    topBtn.hidden = nearBottom ? feed.scrollTop <= 24 : true;
+  }
+
+  function bindShell() {
+    const ta = textEl();
+    const postBtn = document.getElementById('pwo-post');
+    const feed = feedEl();
+    const jump = document.getElementById('pwo-jump');
+    const topBtn = document.getElementById('pwo-top');
+    if (ta) {
+      ta.oninput = () => {
+        ui.draft = ta.value;
+        paintSuggest();
+        growComposer();
+        setLeaveGuard();
+      };
+      ta.onfocus = () => { growComposer(); paintSuggest(); };
+      ta.onblur = () => { growComposer(); };
+      ta.onkeyup = () => { paintSuggest(); };
+      ta.onclick = () => { paintSuggest(); };
+    }
+    if (postBtn) postBtn.onclick = () => saveNew(ta ? ta.value : ui.draft);
+    if (feed && !ui.feedBound) {
+      feed.addEventListener('scroll', paintJump, { passive: true });
+      ui.feedBound = true;
+    } else if (feed) {
+      feed.onscroll = paintJump;
+    }
+    if (jump) jump.onclick = () => { pinFeedToBottom(); paintJump(); };
+    if (topBtn) topBtn.onclick = () => { pinFeedToTop(); paintJump(); };
+  }
+
+  function bindFeed() {
     const app = document.getElementById('app');
     if (!app) return;
-    const search = document.getElementById('pwo-search');
-    if (search) {
-      search.oninput = () => {
-        ui.query = search.value;
-        const keep = search.selectionStart;
-        paintBoard();
-        const again = document.getElementById('pwo-search');
-        if (again) { again.focus(); again.setSelectionRange(keep, keep); }
-      };
-    }
-    const addBtn = document.getElementById('pwo-add');
-    if (addBtn) addBtn.onclick = () => {
-      if (ui.editingId) { toastMsg('Save or cancel the open edit first.'); return; }
-      ui.adding = true;
-      ui.draft = '';
-      paintBoard();
-    };
-    const addSave = document.getElementById('pwo-add-save');
-    const addCancel = document.getElementById('pwo-add-cancel');
-    const addText = document.getElementById('pwo-new');
-    if (addText) addText.oninput = () => { ui.draft = addText.value; };
-    if (addCancel) addCancel.onclick = () => { ui.adding = false; ui.draft = ''; leaveGuardClear(); paintBoard(); };
-    if (addSave && addText) addSave.onclick = () => saveNew(addText.value);
     app.querySelectorAll('[data-pwo-edit-btn]').forEach(btn => {
       btn.onclick = () => {
-        if (ui.adding) { toastMsg('Save or cancel the new post first.'); return; }
+        if (ui.movingId) ui.movingId = '';
         const post = ui.posts.find(p => p.id === btn.dataset.pwoEditBtn);
         if (!post) return;
         ui.editingId = post.id;
-        ui.draft = post.text;
-        paintBoard();
+        ui.editDraft = post.text;
+        paintFeed({ keepScroll: true });
+        setLeaveGuard();
       };
     });
     app.querySelectorAll('[data-pwo-cancel]').forEach(btn => {
-      btn.onclick = () => { ui.editingId = ''; ui.draft = ''; leaveGuardClear(); paintBoard(); };
+      btn.onclick = () => { ui.editingId = ''; ui.editDraft = ''; leaveGuardClear(); paintFeed({ keepScroll: true }); setLeaveGuard(); };
     });
     app.querySelectorAll('[data-pwo-save]').forEach(btn => {
       btn.onclick = () => {
         const box = app.querySelector('[data-pwo-edit="' + btn.dataset.pwoSave + '"]');
-        saveEdit(btn.dataset.pwoSave, box ? box.value : ui.draft);
+        saveEdit(btn.dataset.pwoSave, box ? box.value : ui.editDraft);
       };
     });
     app.querySelectorAll('.pwo-edit').forEach(box => {
-      box.oninput = () => { ui.draft = box.value; };
+      box.oninput = () => { ui.editDraft = box.value; paintEditSuggest(); setLeaveGuard(); };
+      box.onkeyup = () => { paintEditSuggest(); };
+      box.onclick = () => { paintEditSuggest(); };
+    });
+    app.querySelectorAll('[data-pwo-move]').forEach(btn => {
+      btn.onclick = () => {
+        if (ui.editingId) { toastMsg('Save or cancel the open edit first.'); return; }
+        ui.movingId = btn.dataset.pwoMove;
+        paintFeed({ keepScroll: true });
+      };
+    });
+    app.querySelectorAll('[data-pwo-move-done]').forEach(btn => {
+      btn.onclick = () => { ui.movingId = ''; paintFeed({ keepScroll: true }); };
+    });
+    app.querySelectorAll('[data-pwo-move-dir]').forEach(btn => {
+      btn.onclick = () => moveCard(btn.dataset.pwoId, btn.dataset.pwoMoveDir);
     });
     app.querySelectorAll('[data-pwo-del]').forEach(btn => {
       btn.onclick = () => deletePost(btn.dataset.pwoDel);
@@ -374,25 +659,29 @@
   }
   function setLeaveGuard() {
     try {
-      leaveGuard = () => {
-        if (!ui.adding && !ui.editingId) return true;
-        return confirm('Leave without saving this post?');
-      };
+      const draft = trimText(ui.draft);
+      if (!ui.editingId && !draft) { leaveGuard = null; return; }
+      leaveGuard = () => confirm('Leave without saving this post?');
     } catch (e) { /* ignore */ }
   }
 
   async function saveNew(text) {
     const clean = trimText(text);
     if (!clean) { toastMsg('Write the post first.'); return; }
-    const rec = blankPost(newId(), clean);
+    const rec = withSortOrder(blankPost(newId(), clean), ui.posts);
     try {
       await save(rec);
       ui.posts = sortPosts(ui.posts.concat([rec]));
-      ui.adding = false;
       ui.draft = '';
+      const ta = textEl();
+      if (ta) ta.value = '';
+      const wrap = document.getElementById('pwo-suggest-wrap');
+      if (wrap) wrap.innerHTML = '';
       leaveGuardClear();
-      paintBoard();
+      growComposer();
+      paintFeed({ scrollBottom: true });
       toastMsg('Saved');
+      setLeaveGuard();
     } catch (e) {
       toastMsg(missingTable(e) ? 'People Who Owe storage is not ready.' : 'Could not save that post.');
     }
@@ -408,12 +697,32 @@
       await save(rec);
       ui.posts = sortPosts(ui.posts.map(p => p.id === id ? rec : p));
       ui.editingId = '';
-      ui.draft = '';
+      ui.editDraft = '';
       leaveGuardClear();
-      paintBoard();
+      paintFeed({ keepScroll: true });
       toastMsg('Saved');
+      setLeaveGuard();
     } catch (e) {
       toastMsg('Could not save that post.');
+    }
+  }
+
+  async function moveCard(id, dir) {
+    const prev = ui.posts.slice();
+    const next = movePost(ui.posts, id, dir);
+    ui.posts = next;
+    ui.movingId = id;
+    paintFeed({ keepScroll: true });
+    try {
+      const changed = next.filter(p => {
+        const old = prev.find(x => x.id === p.id);
+        return !old || Number(old.sort_order) !== Number(p.sort_order) || String(old.updated_at || '') !== String(p.updated_at || '');
+      });
+      await saveAll(changed.length ? changed : next);
+    } catch (e) {
+      ui.posts = prev;
+      paintFeed({ keepScroll: true });
+      toastMsg('Could not move that post.');
     }
   }
 
@@ -421,25 +730,41 @@
     if (!confirm('Delete this post?')) return;
     const prev = ui.posts.slice();
     ui.posts = ui.posts.filter(p => p.id !== id);
-    if (ui.editingId === id) { ui.editingId = ''; ui.draft = ''; }
-    paintBoard();
+    if (ui.editingId === id) { ui.editingId = ''; ui.editDraft = ''; }
+    if (ui.movingId === id) ui.movingId = '';
+    paintFeed({ keepScroll: true });
     try {
       await remove(id);
       toastMsg('Deleted');
     } catch (e) {
       ui.posts = prev;
-      paintBoard();
+      paintFeed({ keepScroll: true });
       toastMsg('Could not delete that post.');
     }
   }
 
+  function enterFeedLayout() {
+    document.body.classList.add('pwo-on');
+    document.body.classList.add('pwo-feed');
+  }
+
+  function pwoTeardown() {
+    document.body.classList.remove('pwo-on');
+    document.body.classList.remove('pwo-feed');
+    ui.editingId = '';
+    ui.movingId = '';
+    ui.feedBound = false;
+    ui.suggestHold = null;
+  }
+
   async function viewPeopleWhoOwe() {
     if (typeof setHead === 'function') setHead('People Who Owe');
-    ui.adding = false;
     ui.editingId = '';
-    ui.draft = '';
-    ui.query = '';
+    ui.movingId = '';
+    ui.editDraft = '';
+    ui.feedBound = false;
     leaveGuardClear();
+    enterFeedLayout();
     const app = document.getElementById('app');
     if (app) app.innerHTML = '<p class="muted">Loading…</p>';
     try {
@@ -450,7 +775,8 @@
       ui.customers = [];
       if (!missingTable(e) && typeof fail === 'function') fail(e);
     }
-    paintBoard();
+    paintShell();
+    paintFeed({ scrollBottom: true });
     setLeaveGuard();
   }
 
@@ -476,10 +802,12 @@
     key, likePattern, idFromKey, isPostKey, newId, trimText, isEmptyText,
     parse, blankPost, serialize, indexRows, sortPosts, findByDispatchId,
     matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, formatFromDispatch,
-    buildFromDispatch, loadAll, save, remove, ensureFromDispatch, loadCustomers,
-    viewPeopleWhoOwe, refreshHomeBadge, homeTileHtml,
+    buildFromDispatch, loadAll, save, saveAll, remove, ensureFromDispatch, loadCustomers,
+    hasSortOrder, nextSortOrder, withSortOrder, movePost, suggestComposer, applyComposerInsert,
+    viewPeopleWhoOwe, refreshHomeBadge, homeTileHtml, pwoTeardown,
   };
   root.PeopleWhoOwe = api;
   root.viewPeopleWhoOwe = viewPeopleWhoOwe;
+  root.pwoTeardown = pwoTeardown;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

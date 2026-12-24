@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224g';
+const APP_VERSION = 'v20261224h';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -2781,6 +2781,7 @@ async function route() {
   const parts = (location.hash || '#/').split('/');
   if (page !== 'products') { productEditorUnlocked = false; productEditorShowArchived = false; }
   if (window.dspTeardown && page !== 'dispatch') dspTeardown();
+  if (window.pwoTeardown && page !== 'owe') pwoTeardown();
   window.scrollTo(0, 0);
   try {
     if (page === 'dispatch') {

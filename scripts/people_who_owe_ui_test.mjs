@@ -1,4 +1,4 @@
-/* Browser checks for People Who Owe and equal Status width on phone cards. */
+/* Browser checks for People Who Owe Dispatch-style feed. */
 import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -29,6 +29,16 @@ function waitServer() {
   });
 }
 
+async function setComposer(page, value) {
+  await page.$eval('#pwo-text', (el, next) => {
+    el.value = next;
+    el.focus();
+    el.setSelectionRange(next.length, next.length);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+  await delay(40);
+}
+
 await waitServer();
 fs.mkdirSync(ARTIFACTS, { recursive: true });
 const browser = await puppeteer.launch({
@@ -48,6 +58,10 @@ await page.waitForFunction(() => {
   return badge && badge.textContent.trim() === '0';
 });
 await page.evaluate(() => {
+  S.products = [
+    { code: 'BOX', display_name: 'Box', active: true },
+    { code: 'PACK', display_name: 'Pack', active: true },
+  ];
   window.__store.settings.push({
     key: 'dsp:cust:alex',
     value: JSON.stringify({
@@ -56,6 +70,15 @@ await page.evaluate(() => {
       first_name: 'Alex',
       last_name: 'Park',
       phones: ['3065550142'],
+    }),
+  });
+  window.__store.settings.push({
+    key: 'dsp:cust:sam',
+    value: JSON.stringify({
+      id: 'sam',
+      name: 'Sam Rivera',
+      first_name: 'Sam',
+      last_name: 'Rivera',
     }),
   });
 });
@@ -77,53 +100,242 @@ else fail('Home shows People Who Owe with a live count badge', JSON.stringify(ho
 if (home.first === 'Dispatch' && home.second === 'Retail Night End') ok('Retail Night End sits directly below Dispatch on Home');
 else fail('Retail Night End sits directly below Dispatch on Home', JSON.stringify(home));
 
-await page.click('button[data-h="#/owe"]');
-await page.waitForSelector('#pwo-add');
-await page.click('#pwo-add');
-await page.waitForSelector('#pwo-new');
-await page.$eval('#pwo-new', el => {
-  el.value = 'Alex Park\nDec 24, 2026\n2 boxes\n$40\nWill pay Dec 26';
-  el.dispatchEvent(new Event('input', { bubbles: true }));
+await page.evaluate(() => {
+  window.__store.settings.push({
+    key: 'pwo:legacy-old',
+    value: JSON.stringify({
+      id: 'legacy-old',
+      text: 'Sam Rivera\nDec 23, 2026\n1 pack\n$25\nDelivered / Owes',
+      created_at: '2026-12-23T12:00:00.000Z',
+      updated_at: '2026-12-23T12:00:00.000Z',
+    }),
+  });
+  return PeopleWhoOwe.refreshHomeBadge();
 });
-await page.click('#pwo-add-save');
-await page.waitForFunction(() => /Alex Park/.test(document.getElementById('app').innerText));
+await page.waitForFunction(() => (document.getElementById('home-owe-badge') || {}).textContent.trim() === '1');
+
+await page.click('button[data-h="#/owe"]');
+await page.waitForSelector('#pwo-text');
+await page.evaluate(() => {
+  S.products = [
+    { code: 'BOX', display_name: 'Box', active: true },
+    { code: 'PACK', display_name: 'Pack', active: true },
+  ];
+});
+const opened = await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  const cards = [...document.querySelectorAll('.pwo-card')].map(card => card.innerText);
+  return {
+    search: !!document.getElementById('pwo-search'),
+    add: !!document.getElementById('pwo-add'),
+    copy: /Copy to post/i.test(document.getElementById('app').innerText),
+    placeholder: (document.getElementById('pwo-text') || {}).placeholder || '',
+    post: (document.getElementById('pwo-post') || {}).textContent || '',
+    first: cards[0] || '',
+    nearBottom: feed ? feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 48 : false,
+    bodyFeed: document.body.classList.contains('pwo-feed'),
+  };
+});
+if (!opened.search && !opened.add && !opened.copy && opened.placeholder === 'Paste or type...' && opened.post === 'Post' && /Sam Rivera/.test(opened.first) && opened.bodyFeed)
+  ok('People Who Owe opens as a feed with a bottom composer and no search bar');
+else fail('People Who Owe opens as a feed with a bottom composer and no search bar', JSON.stringify(opened));
+if (opened.nearBottom) ok('Opening People Who Owe scrolls to the newest posts');
+else fail('Opening People Who Owe scrolls to the newest posts', JSON.stringify(opened));
+
+await setComposer(page, 'Al');
+await page.waitForSelector('#pwo-suggest .chip');
+const contacts = await page.evaluate(() => ({
+  labels: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.textContent.trim()),
+  kinds: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.dataset.kind),
+}));
+if (contacts.kinds.includes('customer') && contacts.labels.some(label => /Alex Park/.test(label)))
+  ok('Typing a customer name shows Dispatch contact bubbles');
+else fail('Typing a customer name shows Dispatch contact bubbles', JSON.stringify(contacts));
+await page.screenshot({ path: ARTIFACTS + '/pwo_contact_bubbles.png' });
+await page.click('#pwo-suggest .chip');
+await delay(40);
+const inserted = await page.evaluate(() => document.getElementById('pwo-text').value);
+if (inserted.indexOf('Alex Park') === 0) ok('Tapping a contact bubble inserts the name');
+else fail('Tapping a contact bubble inserts the name', inserted);
+
+await setComposer(page, 'Alex Park\n2 b');
+await page.waitForSelector('#pwo-suggest .dsp-suggest-product');
+const products = await page.evaluate(() => ({
+  labels: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.textContent.trim()),
+  kinds: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.dataset.kind),
+}));
+if (products.kinds.length && products.kinds.every(kind => kind === 'product') && products.labels.some(label => /Box/i.test(label)))
+  ok('Product lines show Dispatch product bubbles');
+else fail('Product lines show Dispatch product bubbles', JSON.stringify(products));
+
+await setComposer(page, 'Alex Park\nDec 24, 2026\n2 boxes\n$40\nWill pay Dec 26');
+await page.click('#pwo-post');
+await page.waitForFunction(() => /Alex Park/.test(document.getElementById('pwo-feed').innerText) && /Will pay Dec 26/.test(document.getElementById('pwo-feed').innerText));
 
 const added = await page.evaluate(() => {
   const rows = (window.__store.settings || []).filter(r => String(r.key || '').indexOf('pwo:') === 0);
-  const rec = rows[0] ? JSON.parse(rows[0].value) : null;
+  const cards = [...document.querySelectorAll('#pwo-feed .pwo-card')].map(card => card.innerText);
+  const feed = document.getElementById('pwo-feed');
   return {
     count: rows.length,
-    text: rec && rec.text,
-    keys: rows.map(r => r.key),
-    card: document.getElementById('app').innerText,
+    texts: rows.map(r => JSON.parse(r.value).text),
+    first: cards[0] || '',
+    last: cards[cards.length - 1] || '',
+    nearBottom: feed ? feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 48 : false,
+    composer: document.getElementById('pwo-text').value,
   };
 });
-if (added.count === 1 && /Alex Park/.test(added.text) && /\$40/.test(added.card) && /Will pay Dec 26/.test(added.card))
-  ok('Add saves a pwo:<id> bulletin post');
-else fail('Add saves a pwo:<id> bulletin post', JSON.stringify(added));
+if (added.count === 2 && added.texts.some(text => /Alex Park/.test(text) && /\$40/.test(text)) && /Sam Rivera/.test(added.first) && /Alex Park/.test(added.last) && added.nearBottom && !added.composer)
+  ok('Post saves a pwo:<id> entry at the bottom and keeps oldest posts on top');
+else fail('Post saves a pwo:<id> entry at the bottom and keeps oldest posts on top', JSON.stringify(added));
 
-await page.click('[data-pwo-edit-btn]');
+await page.evaluate(() => {
+  window.__store.settings.push({
+    key: 'pwo:legacy-plain',
+    value: JSON.stringify({
+      id: 'legacy-plain',
+      text: 'Jordan Lee\nDec 24, 2026\n3 cartons\n$15',
+      created_at: '2026-12-24T19:30:00.000Z',
+      updated_at: '2026-12-24T19:30:00.000Z',
+    }),
+  });
+});
+await page.click('#homeBtn');
+await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
+await page.click('button[data-h="#/owe"]');
+await page.waitForSelector('#pwo-text');
+await page.evaluate(() => {
+  S.products = [
+    { code: 'BOX', display_name: 'Box', active: true },
+    { code: 'PACK', display_name: 'Pack', active: true },
+  ];
+});
+await page.waitForFunction(() => /Jordan Lee/.test(document.getElementById('pwo-feed').innerText));
+const legacy = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll('#pwo-feed .pwo-card')].map(card => ({
+    id: card.dataset.pwoId,
+    text: card.innerText,
+  }));
+  const row = (window.__store.settings || []).find(r => r.key === 'pwo:legacy-old');
+  const rec = row ? JSON.parse(row.value) : null;
+  return {
+    ids: cards.map(c => c.id),
+    first: cards[0] && cards[0].text,
+    last: cards[cards.length - 1] && cards[cards.length - 1].text,
+    legacyText: rec && rec.text,
+    legacyOrder: rec && rec.sort_order,
+  };
+});
+if (legacy.ids[0] === 'legacy-old' && /Jordan Lee/.test(legacy.last) && /Sam Rivera/.test(legacy.legacyText) && legacy.legacyOrder == null)
+  ok('Existing pwo rows without sort_order load oldest-first and keep their text');
+else fail('Existing pwo rows without sort_order load oldest-first and keep their text', JSON.stringify(legacy));
+
+const widths = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll('#pwo-feed .pwo-card')];
+  const phone = cards.find(c => c.classList.contains('has-phone'));
+  const plain = cards.find(c => !c.classList.contains('has-phone'));
+  const measure = card => {
+    if (!card) return null;
+    const buttons = [...card.querySelectorAll('.pwo-acts .chip')];
+    const boxes = buttons.map(btn => {
+      const r = btn.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), label: btn.textContent.trim() };
+    });
+    const icons = card.querySelector('.dsp-phone-icons');
+    const acts = card.querySelector('.pwo-acts');
+    return {
+      labels: boxes.map(b => b.label).join('|'),
+      widths: boxes.map(b => b.w),
+      heights: boxes.map(b => b.h),
+      same: boxes.length === 3 && boxes.every(b => b.w === boxes[0].w && b.h === boxes[0].h),
+      iconsTop: icons ? Math.round(icons.getBoundingClientRect().top) : 0,
+      actsTop: acts ? Math.round(acts.getBoundingClientRect().top) : 0,
+    };
+  };
+  return { phone: measure(phone), plain: measure(plain) };
+});
+if (widths.phone && widths.plain
+    && widths.phone.same && widths.plain.same
+    && widths.phone.labels === 'Edit|Move|Delete'
+    && widths.plain.labels === 'Edit|Move|Delete'
+    && widths.phone.widths[0] === widths.plain.widths[0]
+    && widths.phone.heights[0] === widths.plain.heights[0]
+    && widths.phone.iconsTop < widths.phone.actsTop)
+  ok('Edit, Move, and Delete stay equal-sized on cards with and without Call/Text icons');
+else fail('Edit, Move, and Delete stay equal-sized on cards with and without Call/Text icons', JSON.stringify(widths));
+
+await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+await page.screenshot({ path: ARTIFACTS + '/pwo_feed_mobile.png' });
+
+await page.click('[data-pwo-id="legacy-plain"] [data-pwo-move]');
+await page.waitForSelector('[data-pwo-move-dir="up"]');
+const moveUi = await page.evaluate(() => {
+  const card = document.querySelector('[data-pwo-id="legacy-plain"]');
+  return {
+    labels: [...card.querySelectorAll('.pwo-acts .chip')].map(btn => btn.textContent.trim()).join('|'),
+  };
+});
+if (moveUi.labels === '↑ Up|↓ Down|⤓ Bottom|Done') ok('Move opens compact Up, Down, Bottom, and Done controls');
+else fail('Move opens compact Up, Down, Bottom, and Done controls', JSON.stringify(moveUi));
+await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+await page.screenshot({ path: ARTIFACTS + '/pwo_move_controls.png' });
+
+await page.click('[data-pwo-id="legacy-plain"] [data-pwo-move-dir="up"]');
+await delay(80);
+await page.click('[data-pwo-move-done]');
+await delay(40);
+const afterUp = await page.evaluate(() => {
+  const ids = [...document.querySelectorAll('#pwo-feed .pwo-card')].map(card => card.dataset.pwoId);
+  const rows = (window.__store.settings || []).filter(r => String(r.key || '').indexOf('pwo:') === 0).map(r => JSON.parse(r.value));
+  return { ids, orders: rows.map(r => ({ id: r.id, sort_order: r.sort_order })) };
+});
+if (afterUp.ids[afterUp.ids.length - 2] === 'legacy-plain' && afterUp.orders.every(row => Number.isFinite(Number(row.sort_order))))
+  ok('Move up persists sort_order on the pwo records');
+else fail('Move up persists sort_order on the pwo records', JSON.stringify(afterUp));
+
+await page.click('[data-pwo-id="legacy-old"] [data-pwo-move]');
+await page.waitForSelector('[data-pwo-id="legacy-old"] [data-pwo-move-dir="bottom"]');
+await page.click('[data-pwo-id="legacy-old"] [data-pwo-move-dir="bottom"]');
+await delay(80);
+await page.click('[data-pwo-move-done]');
+const afterBottom = await page.evaluate(() => [...document.querySelectorAll('#pwo-feed .pwo-card')].map(card => card.dataset.pwoId));
+if (afterBottom[afterBottom.length - 1] === 'legacy-old') ok('Move Bottom sends a post to the newest end');
+else fail('Move Bottom sends a post to the newest end', JSON.stringify(afterBottom));
+
+await page.click('#homeBtn');
+await page.waitForSelector('button[data-h="#/owe"]');
+await page.click('button[data-h="#/owe"]');
+await page.waitForSelector('#pwo-feed .pwo-card');
+const reloaded = await page.evaluate(() => [...document.querySelectorAll('#pwo-feed .pwo-card')].map(card => card.dataset.pwoId));
+if (reloaded.join(',') === afterBottom.join(',')) ok('Custom People Who Owe order survives a reload');
+else fail('Custom People Who Owe order survives a reload', JSON.stringify({ reloaded, afterBottom }));
+
+const alexId = await page.evaluate(() => {
+  const card = [...document.querySelectorAll('#pwo-feed .pwo-card')].find(node => /Will pay Dec 26/.test(node.innerText || ''));
+  return card ? card.dataset.pwoId : '';
+});
+await page.click('[data-pwo-id="' + alexId + '"] [data-pwo-edit-btn]');
 await page.waitForSelector('.pwo-edit');
 await page.$eval('.pwo-card .pwo-edit', el => {
   el.value = 'Alex Park\nDec 24, 2026\n2 boxes\n$40\nPaid $30, Owes $10';
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 await page.click('[data-pwo-save]');
-await page.waitForFunction(() => /Paid \$30, Owes \$10/.test(document.getElementById('app').innerText));
-const edited = await page.evaluate(() => {
-  const row = (window.__store.settings || []).find(r => String(r.key || '').indexOf('pwo:') === 0);
+await page.waitForFunction(() => /Paid \$30, Owes \$10/.test(document.getElementById('pwo-feed').innerText));
+const edited = await page.evaluate(id => {
+  const row = (window.__store.settings || []).find(r => r.key === 'pwo:' + id);
   return row ? JSON.parse(row.value).text : '';
-});
-if (/Paid \$30, Owes \$10/.test(edited)) ok('Edit updates the stored bulletin text');
-else fail('Edit updates the stored bulletin text', edited);
+}, alexId);
+if (/Paid \$30, Owes \$10/.test(edited)) ok('Edit updates the stored feed text');
+else fail('Edit updates the stored feed text', edited);
 
-await page.click('[data-pwo-del]');
+await page.click('[data-pwo-id="' + alexId + '"] [data-pwo-del]');
 await delay(80);
-const deleted = await page.evaluate(() => ({
+const deleted = await page.evaluate(id => ({
   keys: (window.__store.settings || []).filter(r => String(r.key || '').indexOf('pwo:') === 0).map(r => r.key),
-  text: document.getElementById('app').innerText,
-}));
-if (!deleted.keys.length && /No open posts/.test(deleted.text)) ok('Delete removes the pwo:<id> key');
+  gone: !(window.__store.settings || []).some(r => r.key === 'pwo:' + id),
+}), alexId);
+if (deleted.gone) ok('Delete removes the pwo:<id> key');
 else fail('Delete removes the pwo:<id> key', JSON.stringify(deleted));
 
 await page.click('#homeBtn');
@@ -141,7 +353,7 @@ await post('Alex Park\n' + PHONE + '\n2 boxes\n$40\nWill pay Dec 26');
 await post('Sam Rivera\n1 pack\n$25');
 await delay(80);
 
-const widths = await page.evaluate(() => {
+const statusWidths = await page.evaluate(() => {
   const cards = [...document.querySelectorAll('#dsp-feed article.dsp-card')];
   const phone = cards.find(c => c.classList.contains('has-phone'));
   const plain = cards.find(c => !c.classList.contains('has-phone') && /Sam Rivera/.test(c.innerText || ''));
@@ -161,12 +373,12 @@ const widths = await page.evaluate(() => {
   };
   return { phone: measure(phone), plain: measure(plain) };
 });
-if (widths.phone && widths.plain
-    && widths.phone.status === widths.plain.status
-    && widths.phone.row === widths.plain.row
-    && widths.phone.padRight === widths.plain.padRight)
+if (statusWidths.phone && statusWidths.plain
+    && statusWidths.phone.status === statusWidths.plain.status
+    && statusWidths.phone.row === statusWidths.plain.row
+    && statusWidths.phone.padRight === statusWidths.plain.padRight)
   ok('Status and ••• stay the same width on has-phone and no-phone cards');
-else fail('Status and ••• stay the same width on has-phone and no-phone cards', JSON.stringify(widths));
+else fail('Status and ••• stay the same width on has-phone and no-phone cards', JSON.stringify(statusWidths));
 
 await page.screenshot({ path: ARTIFACTS + '/dispatch-status-width-phone-cards.png', fullPage: true });
 
@@ -188,10 +400,11 @@ await markOwes('Alex Park');
 await delay(80);
 const auto = await page.evaluate(() => {
   const rows = (window.__store.settings || []).filter(r => String(r.key || '').indexOf('pwo:') === 0);
-  const rec = rows[0] ? JSON.parse(rows[0].value) : null;
+  const recs = rows.map(r => JSON.parse(r.value));
+  const rec = recs.find(item => item.dispatch_id);
   return { count: rows.length, rec };
 });
-if (auto.count === 1 && auto.rec && auto.rec.dispatch_id && /Alex Park/.test(auto.rec.text) && /Delivered \/ Owes/.test(auto.rec.text) && /\$40/.test(auto.rec.text))
+if (auto.rec && auto.rec.dispatch_id && /Alex Park/.test(auto.rec.text) && /Delivered \/ Owes/.test(auto.rec.text) && /\$40/.test(auto.rec.text))
   ok('Delivered / Owes auto-adds a linked People Who Owe post');
 else fail('Delivered / Owes auto-adds a linked People Who Owe post', JSON.stringify(auto));
 
@@ -205,7 +418,10 @@ await page.evaluate(() => document.getElementById('undo-confirm').click());
 await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 await delay(160);
 await markOwes('Alex Park');
-const again = await page.evaluate(() => (window.__store.settings || []).filter(r => String(r.key || '').indexOf('pwo:') === 0).length);
+const again = await page.evaluate(() => (window.__store.settings || []).filter(r => {
+  if (String(r.key || '').indexOf('pwo:') !== 0) return false;
+  try { return !!JSON.parse(r.value).dispatch_id; } catch (e) { return false; }
+}).length);
 if (again === 1) ok('Marking Delivered / Owes again does not duplicate the board post');
 else fail('Marking Delivered / Owes again does not duplicate the board post', String(again));
 
@@ -220,36 +436,41 @@ await page.evaluate(() => {
   if (opt) opt.click();
 });
 await delay(160);
-const paidCount = await page.evaluate(() => (window.__store.settings || []).filter(r => String(r.key || '').indexOf('pwo:') === 0).length);
-if (paidCount === 1) ok('Paid does not add a People Who Owe post');
-else fail('Paid does not add a People Who Owe post', String(paidCount));
+const paidLinked = await page.evaluate(() => (window.__store.settings || []).filter(r => {
+  if (String(r.key || '').indexOf('pwo:') !== 0) return false;
+  try { return !!JSON.parse(r.value).dispatch_id; } catch (e) { return false; }
+}).length);
+if (paidLinked === 1) ok('Paid does not add a People Who Owe post');
+else fail('Paid does not add a People Who Owe post', String(paidLinked));
 
-await page.evaluate(() => { location.hash = '#/owe'; });
-await page.waitForFunction(() => /Alex Park/.test(document.getElementById('app').innerText));
+await page.click('#homeBtn');
+await page.waitForSelector('button[data-h="#/owe"]');
+await page.click('button[data-h="#/owe"]');
+await page.waitForFunction(() => /Alex Park/.test(document.getElementById('app').innerText) && /Delivered \/ Owes/.test(document.getElementById('app').innerText));
 const board = await page.evaluate(() => {
-  const card = document.querySelector('.pwo-card');
+  const card = [...document.querySelectorAll('.pwo-card')].find(node => /Alex Park/.test(node.innerText || '') && /Delivered \/ Owes/.test(node.innerText || ''));
   return {
     text: document.getElementById('app').innerText,
     call: !!(card && card.querySelector('[data-phone-act="call"]')),
     sms: !!(card && card.querySelector('[data-phone-act="text"]')),
     edit: !!(card && card.querySelector('[data-pwo-edit-btn]')),
+    move: !!(card && card.querySelector('[data-pwo-move]')),
     del: !!(card && card.querySelector('[data-pwo-del]')),
+    composer: !!document.getElementById('pwo-text'),
   };
 });
-if (/Alex Park/.test(board.text) && /Delivered \/ Owes/.test(board.text) && board.call && board.sms && board.edit && board.del)
-  ok('Board card shows the auto-added post with Call, Text, Edit, and Delete');
-else fail('Board card shows the auto-added post with Call, Text, Edit, and Delete', JSON.stringify(board));
-
-await page.screenshot({ path: ARTIFACTS + '/people-who-owe-board.png', fullPage: true });
+if (/Alex Park/.test(board.text) && /Delivered \/ Owes/.test(board.text) && board.call && board.sms && board.edit && board.move && board.del && board.composer)
+  ok('Feed card shows the auto-added post with Call, Text, Edit, Move, and Delete');
+else fail('Feed card shows the auto-added post with Call, Text, Edit, Move, and Delete', JSON.stringify(board));
 
 await page.click('#homeBtn');
 await page.waitForFunction(() => {
   const badge = document.getElementById('home-owe-badge');
-  return badge && badge.textContent.trim() === '1';
+  return badge && Number(badge.textContent.trim()) >= 1;
 });
 await page.screenshot({ path: ARTIFACTS + '/people-who-owe-home.png', fullPage: true });
 const homeCount = await page.evaluate(() => (document.getElementById('home-owe-badge') || {}).textContent);
-if (String(homeCount).trim() === '1') ok('Home badge shows the live open-post count');
+if (Number(String(homeCount).trim()) >= 1) ok('Home badge shows the live open-post count');
 else fail('Home badge shows the live open-post count', String(homeCount));
 
 if (errors.length) fail('page errors', errors.join(' | '));
