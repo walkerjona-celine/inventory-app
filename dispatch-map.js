@@ -360,7 +360,7 @@
   const SMS_TEMPLATES_KEY = 'dsp:sms_templates';
   const DEFAULT_SMS_TEMPLATES = [
     "I'm on my way!",
-    'Be there in 5 minutes',
+    'In 5 minutes',
     '10 minutes',
     '15 minutes',
     'Just pulled up / outside now',
