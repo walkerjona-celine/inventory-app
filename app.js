@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224n';
+const APP_VERSION = 'v20261224p';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -1611,6 +1611,51 @@ async function viewPlaces() {
 // ---------- product list editor (tucked in Inventory; unlock before edits) ----------
 let productEditorUnlocked = false;
 let productEditorShowArchived = false;
+let productEditWarnResolve = null;
+let productEditWarnKey = null;
+function closeProductEditWarn(ok) {
+  const wrap = document.getElementById('pe-warn-wrap');
+  if (wrap) wrap.remove();
+  document.body.classList.remove('pe-warn-open');
+  if (productEditWarnKey) {
+    document.removeEventListener('keydown', productEditWarnKey);
+    productEditWarnKey = null;
+  }
+  const resolve = productEditWarnResolve;
+  productEditWarnResolve = null;
+  if (resolve) resolve(!!ok);
+}
+function confirmProductEdit() {
+  if (productEditorUnlocked) return Promise.resolve(true);
+  if (document.getElementById('pe-warn-wrap')) return Promise.resolve(false);
+  return new Promise(resolve => {
+    productEditWarnResolve = resolve;
+    const wrap = document.createElement('div');
+    wrap.id = 'pe-warn-wrap';
+    wrap.className = 'pe-warn-wrap';
+    wrap.innerHTML = `<div class="pe-warn" role="dialog" aria-modal="true" aria-labelledby="pe-warn-title" aria-describedby="pe-warn-body">
+      <h2 id="pe-warn-title">Let Celine handle this?</h2>
+      <p id="pe-warn-body">It's better to have Celine take care of product list changes so everything stays synced across Dispatch, Night End, and box counts. Only edit here directly if Celine isn't available.</p>
+      <div class="pe-warn-acts">
+        <button type="button" class="big alt" id="pe-warn-cancel">Cancel</button>
+        <button type="button" class="big" id="pe-warn-edit">Edit anyway</button>
+      </div>
+    </div>`;
+    document.body.appendChild(wrap);
+    document.body.classList.add('pe-warn-open');
+    wrap.addEventListener('click', e => { if (e.target === wrap) closeProductEditWarn(false); });
+    document.getElementById('pe-warn-cancel').onclick = () => closeProductEditWarn(false);
+    document.getElementById('pe-warn-edit').onclick = () => closeProductEditWarn(true);
+    productEditWarnKey = e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeProductEditWarn(false);
+      }
+    };
+    document.addEventListener('keydown', productEditWarnKey);
+    document.getElementById('pe-warn-cancel').focus();
+  });
+}
 function productCategories() {
   const extra = (S.allProducts || []).map(p => p.family).filter(Boolean);
   const base = (window.ProductCatalog && ProductCatalog.CATEGORIES) ? ProductCatalog.CATEGORIES.slice() : FAMILIES.slice();
@@ -1679,7 +1724,11 @@ async function viewProductEditor(editId) {
   const editing = editId && editId !== 'new' ? (S.allProducts || []).find(p => String(p.id) === String(editId)) : null;
   if (editId && editId !== 'new' && !editing) { toast('That product is no longer on the list.'); return go('#/products'); }
   if (editId) {
-    if (!productEditorUnlocked) { toast('Unlock editing first.'); return go('#/products'); }
+    if (!productEditorUnlocked) {
+      const ok = await confirmProductEdit();
+      if (!ok) return go('#/products');
+      productEditorUnlocked = true;
+    }
     $app.innerHTML = `<h2>${editing ? 'Edit product' : 'Add product'}</h2>
       <p class="muted">Changes sync to every phone. Count sheets, box sizes, and Dispatch suggestions use this list.</p>
       <div class="card">${productFormHtml(editing, true)}</div>
@@ -1743,7 +1792,7 @@ async function viewProductEditor(editId) {
     <p class="muted">Names, short codes, aliases, cartons per box, and categories. This list feeds Inventory counts, box sizes, and Dispatch suggestions.</p>
     ${productEditorUnlocked
       ? '<p class="card">Editing is unlocked on this phone until you leave this page.</p>'
-      : '<p class="card">Review only. Tap Unlock and confirm before changing anything.</p><button class="big" id="pe-unlock">Unlock editing</button>'}
+      : '<p class="card">Review only. It is better to have Celine take care of product list changes. Tap Unlock only if Celine isn\'t available.</p><button class="big" id="pe-unlock">Unlock editing</button>'}
     <h3>Active products</h3>
     ${active.length ? active.map(card).join('') : '<p class="muted">No active products.</p>'}
     ${productEditorUnlocked ? '<button class="big" id="pe-add">Add a product</button>' : ''}
@@ -1758,8 +1807,8 @@ async function viewProductEditor(editId) {
     <button class="big alt" data-h="#/inventory">Back to Inventory</button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   const unlock = document.getElementById('pe-unlock');
-  if (unlock) unlock.onclick = () => {
-    if (!confirm('Unlock editing? Changes sync to every phone and affect counts, box sizes, and Dispatch suggestions.')) return;
+  if (unlock) unlock.onclick = async () => {
+    if (!await confirmProductEdit()) return;
     productEditorUnlocked = true;
     viewProductEditor();
   };
@@ -2778,7 +2827,7 @@ async function route() {
   }
   const [, page, a, b] = (location.hash || '#/').split('/');
   const parts = (location.hash || '#/').split('/');
-  if (page !== 'products') { productEditorUnlocked = false; productEditorShowArchived = false; }
+  if (page !== 'products') { productEditorUnlocked = false; productEditorShowArchived = false; closeProductEditWarn(false); }
   if (window.dspTeardown && page !== 'dispatch') dspTeardown();
   if (window.pwoTeardown && page !== 'owe') pwoTeardown();
   window.scrollTo(0, 0);
