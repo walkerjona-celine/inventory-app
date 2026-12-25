@@ -47,6 +47,23 @@ page.on('dialog', dialog => dialog.accept());
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  let frozen = Date.parse('2026-12-24T23:30:00.000Z');
+  const RealDate = Date;
+  const tick = () => {
+    const now = frozen;
+    frozen += 1000;
+    return now;
+  };
+  class FakeDate extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(tick());
+      else super(...args);
+    }
+    static now() { return tick(); }
+  }
+  window.Date = FakeDate;
+});
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
 await page.click('button[data-h="#/dispatch"]');

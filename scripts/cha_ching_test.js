@@ -19,10 +19,10 @@ ok('approved clip is in sounds/cha-ching.mp3', fs.existsSync(path.join(ROOT, 'so
 ok('clip is a non-empty mp3', fs.statSync(path.join(ROOT, 'sounds/cha-ching.mp3')).size > 1000);
 eq('helper points at the approved clip', C.SRC, 'sounds/cha-ching.mp3');
 
-eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225f');
-eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225f');
-eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225f');
-ok('index.html cache-buster is v20261225f', /style\.css\?v=v20261225f/.test(read('index.html')) && /sounds\.js\?v=v20261225f/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225f/.test(read('index.html')));
+eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225g');
+eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225g');
+eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225g');
+ok('index.html cache-buster is v20261225g', /style\.css\?v=v20261225g/.test(read('index.html')) && /sounds\.js\?v=v20261225g/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225g/.test(read('index.html')));
 ok('index.html no longer uses v20261225a', read('index.html').indexOf('v20261225a') < 0);
 ok('index.html no longer uses v20261225c', read('index.html').indexOf('v20261225c') < 0);
 ok('index.html no longer uses v20261225d', read('index.html').indexOf('v20261225d') < 0);

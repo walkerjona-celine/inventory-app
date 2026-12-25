@@ -560,6 +560,7 @@ const DspUI = {
       destroyed: false,
       dirty: false,
       held: null,
+      pendingIds: new Set(),
       didScroll: false,
       holdFeedBottom: false,
       feedScrollProgrammatic: false,
@@ -1597,7 +1598,7 @@ const DspUI = {
         if (typing || state.editingId || sheetLocked()) return;
         state.paused = false;
         state.frozenIds = null;
-        if (state.held) { state.posts = state.held; state.held = null; }
+        if (state.held) { state.posts = keepPending(state.held); state.held = null; }
         renderFeed({ force: true });
       }, 400);
     }
@@ -2436,7 +2437,7 @@ const DspUI = {
       if (typing) return;
       state.paused = false;
       state.frozenIds = null;
-      if (state.held) { state.posts = state.held; state.held = null; }
+      if (state.held) { state.posts = keepPending(state.held); state.held = null; }
       if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
     }
     function placeCloseMenu(menu, btn) {
@@ -2762,7 +2763,7 @@ const DspUI = {
         if (!typing) {
           state.paused = false;
           state.frozenIds = null;
-          if (state.held) { state.posts = state.held; state.held = null; }
+          if (state.held) { state.posts = keepPending(state.held); state.held = null; }
           if (!state.destroyed && state.tab === 'feed') renderFeed({ force: true });
         }
       }
@@ -4379,6 +4380,13 @@ const DspUI = {
         }
       }
     }
+    function keepPending(remote) {
+      const mapped = (remote || []).map(dspCoerce);
+      const remoteIds = new Set(mapped.map(p => p.id));
+      mapped.forEach(p => state.pendingIds.delete(p.id));
+      const pending = state.posts.filter(p => state.pendingIds.has(p.id) && !remoteIds.has(p.id));
+      return mapped.concat(pending);
+    }
     function waitMs(ms) {
       return new Promise(resolve => setTimeout(resolve, ms));
     }
@@ -4675,6 +4683,8 @@ const DspUI = {
       if (idx >= 0) state.posts[idx] = rec;
       else state.posts.push(rec);
       post = rec;
+      state.pendingIds.add(post.id);
+      if (state.held) state.held = keepPending(state.held);
       touchLocal(post.id, post.updated_at);
       const prevBand = prevPost ? L.bandOf(prevPost) : '';
       const nextBand = L.bandOf(post);
@@ -4843,8 +4853,10 @@ const DspUI = {
       if (act === 'del') {
         if (!confirm('Delete this post?')) return;
         const prev = state.posts.map(p => Object.assign({}, p));
+        state.pendingIds.delete(id);
         const photoIds = window.DspMedia ? DspMedia.photoIds(post.photos) : [];
         state.posts = state.posts.filter(p => p.id !== id);
+        if (state.held) state.held = state.held.filter(p => p.id !== id);
         state.editingId = null;
         resetEditPark();
         state.paused = false;
@@ -5530,10 +5542,10 @@ const DspUI = {
         if (!state.destroyed) state.smsTemplates = templates;
       } catch (e) { /* keep the templates already on this phone */ }
       if (state.paused || state.editingId || sheetLocked()) {
-        state.held = mapped;
+        state.held = keepPending(mapped);
         return;
       }
-      state.posts = mapped;
+      state.posts = keepPending(mapped);
       const active = document.activeElement;
       const typingDir = active && active.closest && active.closest('#dsp-panel, #dsp-sheet');
       if (state.tab === 'feed') renderFeed({ force: true });
