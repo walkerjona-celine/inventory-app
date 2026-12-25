@@ -83,9 +83,66 @@
       .toLowerCase()
       .replace(/[''`]/g, "'")
       .replace(/&/g, ' and ')
+      .replace(/\band\b/g, ' and ')
       .replace(/[^a-z0-9'+ ]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+  function stripCustomerNamePrice(name) {
+    return String(name || '').replace(/\s*(?:\$\s*\d+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?\s*\$)\s*$/g, '').trim();
+  }
+  function customerNameKey(name) {
+    return normText(stripCustomerNamePrice(name));
+  }
+  function customerNamesMatch(a, b) {
+    const left = customerNameKey(a);
+    const right = customerNameKey(b);
+    return !!(left && right && left === right);
+  }
+  function customerNameLabels(customer) {
+    const c = coerceCustomer(customer);
+    const labels = [];
+    uniq([c.name].concat(c.aliases || [])).forEach(label => {
+      if (label) labels.push(label);
+      const stripped = stripCustomerNamePrice(label);
+      if (stripped && stripped !== label) labels.push(stripped);
+    });
+    return uniq(labels).sort((a, b) => b.length - a.length || a.localeCompare(b));
+  }
+  function nameSpanTokens(text) {
+    const raw = String(text || '');
+    const re = /[A-Za-z0-9$'+]+|&/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(raw))) {
+      const label = m[0];
+      const norm = label === '&' ? 'and' : normText(label);
+      if (!norm) continue;
+      out.push({ start: m.index, end: m.index + label.length, norm: norm });
+    }
+    return out;
+  }
+  function findCustomerNameInLine(line, customer) {
+    const raw = String(line || '');
+    const tokens = nameSpanTokens(raw);
+    let best = null;
+    customerNameLabels(customer).forEach(label => {
+      const need = nameSpanTokens(label).map(t => t.norm).filter(Boolean);
+      if (!need.length || tokens.length < need.length) return;
+      for (let i = 0; i <= tokens.length - need.length; i++) {
+        let hit = true;
+        for (let j = 0; j < need.length; j++) {
+          if (tokens[i + j].norm !== need[j]) { hit = false; break; }
+        }
+        if (!hit) continue;
+        const start = tokens[i].start;
+        const end = tokens[i + need.length - 1].end;
+        if (!best || (end - start) > (best.end - best.start) || ((end - start) === (best.end - best.start) && start < best.start)) {
+          best = { start: start, end: end, text: raw.slice(start, end) };
+        }
+      }
+    });
+    return best;
   }
   function digits(phone) {
     let d = String(phone || '').replace(/\D+/g, '');
@@ -418,9 +475,11 @@
     const out = [];
     (customers || []).forEach(raw => {
       const c = coerceCustomer(raw);
-      uniq([c.name, c.company, c.first_name].concat(c.aliases || [])).forEach(label => {
+      uniq([c.name, c.company, c.first_name].concat(c.aliases || []).concat(customerNameLabels(c))).forEach(label => {
         const phrase = normText(label);
         if (phrase && phrase.length >= 3) out.push({ customer: c, phrase: phrase, label: label });
+        const stripped = customerNameKey(label);
+        if (stripped && stripped !== phrase && stripped.length >= 3) out.push({ customer: c, phrase: stripped, label: label });
       });
     });
     out.sort((a, b) => b.phrase.length - a.phrase.length || a.phrase.localeCompare(b.phrase));
@@ -1807,7 +1866,7 @@
 
   const api = {
     CHAINS, NAME_STOP, PHONE_TYPES, ADDRESS_TYPES, MEET_SEED, MEET_SEED_KEY,
-    newId, nowIso, normText, digits, phoneKey, phoneNumber, asList, uniq, uniqPhones, coercePhone,
+    newId, nowIso, normText, stripCustomerNamePrice, customerNameKey, customerNamesMatch, customerNameLabels, findCustomerNameInLine, digits, phoneKey, phoneNumber, asList, uniq, uniqPhones, coercePhone,
     splitName, displayName, levenshtein, fuzzyClose, fuzzyLimit,
     blankAddress, coerceAddress, uniqAddresses, addressPlaceLine, streetLineForChip, customerSuggestLabel, addressTypeOf, blankCustomer, coerceCustomer, usualMeetIdOf,
     customerHasPhone, customerHasAddress, customerMissing, compareDisplayNames, searchCustomers, importRowName, sortImportPreview, importPreviewCounts,

@@ -200,6 +200,44 @@ else fail('People Who Owe cards have no Move controls', JSON.stringify(opened));
 
 await page.evaluate(() => {
   const feed = document.getElementById('pwo-feed');
+  if (feed) feed.scrollTop = Math.min(180, feed.scrollHeight);
+});
+await delay(40);
+const beforeNameTap = await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  const link = [...document.querySelectorAll('#pwo-feed .dsp-cust-link')].find(el => el.textContent.trim() === 'Alex Park');
+  return {
+    hash: location.hash,
+    scrollTop: feed ? feed.scrollTop : -1,
+    href: link ? link.getAttribute('href') : '',
+    name: link ? link.textContent.trim() : '',
+  };
+});
+await page.evaluate(() => {
+  const link = [...document.querySelectorAll('#pwo-feed .dsp-cust-link')].find(el => el.textContent.trim() === 'Alex Park');
+  if (link) link.click();
+});
+await page.waitForSelector('#dsp-sheet');
+const nameTap = await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
+  const sheet = document.getElementById('dsp-sheet');
+  return {
+    hash: location.hash,
+    scrollTop: feed ? feed.scrollTop : -1,
+    sheet: !!(sheet && /Customer contact/.test(sheet.innerHTML || '')),
+    text: sheet ? sheet.innerText : '',
+    editHidden: !!(document.getElementById('dsp-contact-edit') && document.getElementById('dsp-contact-edit').hidden),
+  };
+});
+if (beforeNameTap.name === 'Alex Park' && nameTap.sheet && /Alex Park/.test(nameTap.text) && /306-555-0142|3065550142/.test(nameTap.text) && nameTap.hash === beforeNameTap.hash && nameTap.scrollTop === beforeNameTap.scrollTop)
+  ok('Tapping a People Who Owe customer name opens the contact card without jumping to the top');
+else fail('Tapping a People Who Owe customer name opens the contact card without jumping to the top', JSON.stringify({ beforeNameTap, nameTap }));
+await page.screenshot({ path: ARTIFACTS + '/pwo_contact_sheet.png' });
+await page.click('#sheet-cancel');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+
+await page.evaluate(() => {
+  const feed = document.getElementById('pwo-feed');
   if (feed) feed.scrollTop = feed.scrollHeight;
 });
 await delay(40);
@@ -597,6 +635,76 @@ else fail('Feed card shows the auto-added post with Call, Text, Edit, and Delete
 if (board.addr && /18 River/.test(board.addrText) && /google\.com\/maps|maps\.google/.test(board.addrHref || ''))
   ok('Auto-added People Who Owe card shows a clickable Dispatch-style address');
 else fail('Auto-added People Who Owe card shows a clickable Dispatch-style address', JSON.stringify(board));
+
+await page.evaluate(() => {
+  window.__store.settings.push({
+    key: 'dsp:cust:pair',
+    value: JSON.stringify({
+      id: 'pair',
+      name: 'Alex and Sam 30$',
+      phones: ['(555) 123-4567'],
+      addresses: ['9 Oak'],
+    }),
+  });
+  window.__store.settings.push({
+    key: 'dsp:cust:sam-only',
+    value: JSON.stringify({
+      id: 'sam-only',
+      name: 'Sam',
+      phones: ['(555) 000-1111'],
+    }),
+  });
+  window.__store.settings.push({
+    key: 'pwo:pair',
+    value: JSON.stringify({
+      id: 'pair',
+      text: 'Alex & Sam\nDec 25, 2026\n2 boxes\n$30\nDelivered / Owes',
+      created_at: '2026-12-25T12:00:00.000Z',
+      updated_at: '2026-12-25T12:00:00.000Z',
+    }),
+  });
+});
+await page.click('#homeBtn');
+await page.waitForSelector('button[data-h="#/owe"]');
+await page.click('button[data-h="#/owe"]');
+await page.waitForSelector('#pwo-feed');
+await page.waitForFunction(() => /Alex & Sam/.test((document.getElementById('pwo-feed') || {}).innerText || ''));
+const pairCard = await page.evaluate(() => {
+  const card = [...document.querySelectorAll('#pwo-feed .pwo-card')].find(node => /Alex & Sam/.test(node.innerText || ''));
+  const link = card && card.querySelector('.dsp-cust-link');
+  return {
+    linkText: link ? link.textContent.trim() : '',
+    cust: link ? link.dataset.cust : '',
+    html: card ? card.innerHTML : '',
+    call: !!(card && card.querySelector('[data-phone-act="call"]')),
+  };
+});
+if (pairCard.linkText === 'Alex & Sam' && pairCard.cust === 'pair' && pairCard.call)
+  ok('People Who Owe highlights Alex & Sam against Alex and Sam 30$ instead of Sam');
+else fail('People Who Owe highlights Alex & Sam against Alex and Sam 30$ instead of Sam', JSON.stringify(pairCard));
+await page.evaluate(() => {
+  const link = [...document.querySelectorAll('#pwo-feed .dsp-cust-link')].find(el => el.dataset.cust === 'pair');
+  if (!link) return;
+  link.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: 1, clientX: 24, clientY: 24 }));
+});
+await page.waitForSelector('#dsp-sheet');
+const pairSheet = await page.evaluate(() => {
+  const sheet = document.getElementById('dsp-sheet');
+  return {
+    text: sheet ? sheet.innerText : '',
+    hash: location.hash,
+    edit: !!(sheet && sheet.querySelector('#dsp-contact-edit')),
+  };
+});
+if (/Alex and Sam 30\$/.test(pairSheet.text) && /555\D*123\D*4567/.test(pairSheet.text) && pairSheet.hash.indexOf('owe') >= 0 && !pairSheet.edit)
+  ok('A pointer tap on Alex & Sam opens the Alex and Sam 30$ contact card');
+else fail('A pointer tap on Alex & Sam opens the Alex and Sam 30$ contact card', JSON.stringify(pairSheet));
+await page.screenshot({ path: ARTIFACTS + '/pwo_ampersand_contact.png' });
+await page.evaluate(() => {
+  const close = document.getElementById('sheet-cancel') || document.getElementById('sheet-close');
+  if (close) close.click();
+});
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
 
 await page.click('#homeBtn');
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => /People Who Owe/.test(b.textContent || '')));
