@@ -80,6 +80,12 @@ ok('meet_time feeds time-based ordering', L.priorityScore({ text: 'Sam 2 boxes',
 ok('Paid missing product and total', L.paidMissing('Sam').join(',') === 'product,price or total');
 ok('Pick up Cash skips the Paid missing check', L.paidMissing('Pick up Cash').length === 0);
 ok('complete Paid post has nothing missing', L.paidMissing('Sam\n2 boxes\n$40').length === 0);
+ok('bare $ with no digits is a missing total', L.paidMissing('Jane\n2 CF\n1 CM\n$').join(',') === 'price or total');
+ok('customer-name $XX reminder is not the order total', L.paidMissing('Jane $30\n2 CF\n1 CM').join(',') === 'price or total');
+ok('Jane $30 plus a bare $ still misses the total', L.paidMissing('Jane $30\n2 CF\n1 CM\n$').join(',') === 'price or total');
+ok('real total $90 needs no Paid warning', L.paidMissing('Jane $30\n2 CF\n1 CM\n$90').length === 0);
+ok('real total $150 needs no Paid warning', L.paidMissing('Sam\n2 boxes\n$150').length === 0);
+ok('real total $625 needs no Paid warning', L.paidMissing('Sam\n2 boxes\n$625').length === 0);
 
 // Feed order: done, scheduled, no-answer, then open by priority.
 const feed = [

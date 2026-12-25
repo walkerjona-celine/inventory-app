@@ -39,19 +39,77 @@ await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/nightend_notes_harness.html#/retail', { waitUntil: 'networkidle0' });
 
 try {
-  await page.waitForSelector('[data-h="#/nightend/notes"]', { timeout: 8000 });
-  const retail = await page.evaluate(() => document.getElementById('app').innerText);
-  if (/Notes/.test(retail) && /Today's notes/.test(retail)) ok('retail menu shows Notes and today\'s notes before Night End closes');
-  else fail('retail menu shows Notes and today\'s notes before Night End closes', retail);
+  await page.waitForSelector('[data-h="#/nightend"]', { timeout: 8000 });
+  const menu = await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('#app button.big')].map(b => ({
+      href: b.getAttribute('data-h'),
+      label: (b.childNodes[0] && b.childNodes[0].textContent || '').trim(),
+      text: b.innerText,
+    }));
+    return {
+      buttons,
+      text: document.getElementById('app').innerText,
+      notesHref: !!document.querySelector('[data-h="#/nightend/notes"]'),
+    };
+  });
+  const order = menu.buttons.map(b => b.label).join('|');
+  if (order === 'Night End History|Monthly Totals|Monthly Totals Ledger|Cycle Totals|Cycle Totals Ledger')
+    ok('Night End History is the first Retail Night End menu button');
+  else fail('Night End History is the first Retail Night End menu button', order);
+  if (/Every day's report and notes/.test(menu.buttons[0] && menu.buttons[0].text))
+    ok('Night End History subtitle names every day\'s report and notes');
+  else fail('Night End History subtitle names every day\'s report and notes', JSON.stringify(menu.buttons[0]));
+  if (!menu.notesHref && !/Today's notes/.test(menu.text) && !/^Notes$/m.test(menu.text) && !/days with saved notes/.test(menu.text))
+    ok('separate Notes button and Today\'s notes card are gone from the menu');
+  else fail('separate Notes button and Today\'s notes card are gone from the menu', menu.text);
 
-  await page.click('[data-h="#/nightend/notes"]');
-  await page.waitForFunction(() => /Last 3 days/.test(document.getElementById('app').innerText));
-  const notesPage = await page.evaluate(() => document.getElementById('app').innerText);
-  if (/Today/.test(notesPage) && /Yesterday/.test(notesPage) && /The day before/.test(notesPage) && /Every day with notes/.test(notesPage))
-    ok('notes list shows today, yesterday, the day before, and every saved day');
-  else fail('notes list shows today, yesterday, the day before, and every saved day', notesPage);
-  if (/Drawer counted twice after pickup/.test(notesPage)) ok('notes list shows the saved note snippet');
-  else fail('notes list shows the saved note snippet', notesPage);
+  await page.evaluate(() => { location.hash = '#/nightend/notes'; });
+  await page.waitForFunction(() => /Night End History/.test(document.getElementById('app').innerText) && document.querySelector('.ne-day'));
+  const redirected = await page.evaluate(() => ({
+    hash: location.hash,
+    text: document.getElementById('app').innerText,
+    notesList: /Last 3 days|Every day with notes|Night End Notes/.test(document.getElementById('app').innerText),
+  }));
+  if (redirected.hash === '#/nightend' && !redirected.notesList)
+    ok('old Night End Notes list route opens Night End History');
+  else fail('old Night End Notes list route opens Night End History', JSON.stringify(redirected));
+
+  await page.evaluate(() => { location.hash = '#/retail'; });
+  await page.waitForSelector('[data-h="#/nightend"]');
+  await page.click('[data-h="#/nightend"]');
+  await page.waitForSelector('.ne-day');
+  const histHead = await page.evaluate(() => ({
+    title: document.getElementById('title').textContent,
+    text: document.getElementById('app').innerText,
+    notesBtn: !!document.querySelector('[data-h="#/nightend/notes"]'),
+  }));
+  if (/Night End History/.test(histHead.text) && /Every day's report and notes/.test(histHead.text) && histHead.title === 'Night End History' && !histHead.notesBtn)
+    ok('Night End History lists days without a separate Notes screen');
+  else fail('Night End History lists days without a separate Notes screen', JSON.stringify(histHead));
+
+  const before = await page.evaluate(() => {
+    const d = new Date();
+    const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const x = new Date(iso + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - 2); return x.toISOString().slice(0, 10);
+  });
+  await page.click('[data-h="#/nightend/' + before + '"]');
+  await page.waitForSelector('.ne-post');
+  const savedDay = await page.evaluate(() => {
+    const app = document.getElementById('app');
+    const post = document.querySelector('.ne-post');
+    const notes = document.querySelector('.ne-notes');
+    const body = document.querySelector('.ne-notes-body');
+    return {
+      text: app.innerText,
+      post: post ? post.textContent : '',
+      notesAfterPost: !!(post && notes && (post.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      notesBody: body ? body.textContent : '',
+      allNotes: !!document.querySelector('[data-h="#/nightend/notes"]'),
+    };
+  });
+  if (savedDay.post === 'Night End\nTotal Collected $98.00\nRetail boxes out 2.00' && savedDay.notesAfterPost && /Drawer counted twice after pickup/.test(savedDay.notesBody) && !savedDay.allNotes)
+    ok('opening a day in Night End History shows that day\'s saved Notes under the report');
+  else fail('opening a day in Night End History shows that day\'s saved Notes under the report', JSON.stringify(savedDay));
 
   const today = await page.evaluate(() => {
     const d = new Date();

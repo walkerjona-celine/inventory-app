@@ -141,6 +141,44 @@ else ok('Paid without a product or total names what is missing');
 await page.click('#dsp-paid-anyway');
 await delay(80);
 
+const janeBare = 'Jane $30\n2 CF\n1 CM\n$';
+await post(janeBare);
+await page.evaluate(text => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === text);
+  el.querySelector('button[data-act="status"]').click();
+  [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid').click();
+}, janeBare);
+await page.waitForSelector('#dsp-paid-anyway');
+const janeMissing = await page.$eval('#dsp-sheet', el => el.innerText);
+if (!/price or total/.test(janeMissing) || /product/.test(janeMissing) || !/Edit post/.test(janeMissing) || !/Mark Paid anyway/.test(janeMissing))
+  fail('Jane $30 plus bare $ missing total popup', janeMissing);
+else ok('Paid on Jane $30 with a bare $ warns that the total is missing');
+await page.click('#sheet-close');
+await page.waitForFunction(() => !document.getElementById('dsp-sheet'));
+
+const janePaid = 'Jane $30\n2 CF\n1 CM\n$90';
+await post(janePaid);
+await page.evaluate(text => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === text);
+  el.querySelector('button[data-act="status"]').click();
+  [...document.querySelectorAll('#dsp-close-menu .dsp-close-opt')].find(btn => btn.dataset.outcome === 'Paid').click();
+}, janePaid);
+await delay(120);
+const janeComplete = await page.evaluate(text => {
+  const sheet = document.getElementById('dsp-sheet');
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => ((node.querySelector('.dsp-text') || {}).textContent || '') === text);
+  const stored = window._dspHandle.getState().posts.find(p => p.text === text);
+  return {
+    sheet: sheet ? sheet.innerText : '',
+    badge: el ? ((el.querySelector('.dsp-status') || el.querySelector('button.dsp-status') || {}).textContent || '') : '',
+    outcome: stored && stored.outcome,
+    status: stored && stored.status,
+  };
+}, janePaid);
+if (janeComplete.sheet || janeComplete.outcome !== 'Paid' || janeComplete.status !== 'done')
+  fail('Jane $30 with $90 marks Paid without a missing popup', JSON.stringify(janeComplete));
+else ok('Paid on Jane $30 with a real $90 total skips the missing-amount warning');
+
 await page.evaluate(() => {
   window.__store.nextQuestions = [{
     id: 'q1',
