@@ -146,6 +146,13 @@ eq('tapping a contact bubble writes the available customer info', inserted.text,
 const insertedUnderDate = P.applyComposerInsert('Dec 18\nAl', 'Dec 18\nAl'.length, alexInsert.insert, 'customer');
 eq('tapping a contact bubble under a date writes the available customer info', insertedUnderDate.text, 'Dec 18\n' + alexInsert.insert);
 
+const pairCustomers = [
+  C.coerceCustomer({ id: 'pair', name: 'Alex and Sam 30$', phones: ['(555) 123-4567'], addresses: ['9 Oak'] }),
+  C.coerceCustomer({ id: 'sam-only', name: 'Sam', phones: ['(555) 000-1111'] }),
+];
+eq('People Who Owe resolves Alex & Sam to Alex and Sam 30$', C.resolvePostCustomer('Alex & Sam\n$20', pairCustomers).customer.id, 'pair');
+ok('People Who Owe contact bubbles still find Alex and Sam 30$ from Alex &', P.suggestComposer('Alex &', pairCustomers, 6, products).some(item => item.kind === 'customer' && /Alex and Sam 30\$/.test(item.label || item.insert || '')));
+
 eq('home tile is a plain People Who Owe button', P.homeTileHtml(), '<button class="big" data-h="#/owe">People Who Owe</button>');
 ok('home tile has no count badge', P.homeTileHtml().indexOf('home-owe-badge') < 0 && P.homeTileHtml().indexOf('home-unread-badge') < 0);
 ok('home badge refresh helper is gone', typeof P.refreshHomeBadge !== 'function');
