@@ -65,9 +65,9 @@ function cardView(name) {
 }
 
 async function openDispatch(page) {
-  await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
+  await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'load' });
   await page.evaluate(() => { try { localStorage.removeItem('depot.lastView'); } catch (e) {} });
-  await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
+  await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'load' });
   await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
   await page.click('button[data-h="#/dispatch"]');
   await page.waitForSelector('#dsp-feed');
