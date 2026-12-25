@@ -136,6 +136,36 @@
     };
   }
 
+  function paymentPreview(text) {
+    const line = String(text || '').split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
+    if (!line) return 'Cha-Ching! Payment received';
+    return line.length > 80 ? line.slice(0, 77) + '...' : line;
+  }
+
+  function buildPaymentPushRequest(event, opts) {
+    const src = event || {};
+    const o = opts || {};
+    return {
+      kind: 'payment',
+      paymentId: src.paymentId || src.id || o.paymentId || '',
+      title: 'Cha-Ching!',
+      preview: paymentPreview(src.summary || src.preview || src.body || ''),
+      url: src.url || './#/dispatch',
+      senderDeviceId: o.senderDeviceId || deviceId(),
+    };
+  }
+
+  function buildPaymentPushPayload(input) {
+    const src = input || {};
+    return {
+      title: src.title || 'Cha-Ching!',
+      body: paymentPreview(src.preview || src.body || src.summary || ''),
+      url: src.url || './#/dispatch',
+      unreadCount: 0,
+      tag: src.tag || (src.paymentId ? ('payment-' + src.paymentId) : 'payment'),
+    };
+  }
+
   function applyAppBadge(count) {
     const n = Number(count) || 0;
     const nav = typeof navigator !== 'undefined' ? navigator : null;
@@ -195,13 +225,12 @@
     return base ? (base + '/functions/v1/dispatch-push') : '';
   }
 
-  function fireDispatchPush(post) {
+  function postPushRequest(body) {
     try {
       const cfg = root.APP_CONFIG || {};
       const url = functionUrl();
       const key = cfg.key;
       if (!url || !key || typeof fetch !== 'function') return;
-      const body = buildDispatchPushRequest(post);
       fetch(url, {
         method: 'POST',
         headers: {
@@ -212,6 +241,14 @@
         body: JSON.stringify(body),
       }).catch(() => { /* posting stays instant if the function or network is down */ });
     } catch (e) { /* posting stays instant */ }
+  }
+
+  function fireDispatchPush(post) {
+    try { postPushRequest(buildDispatchPushRequest(post)); } catch (e) { /* posting stays instant */ }
+  }
+
+  function firePaymentPush(event) {
+    try { postPushRequest(buildPaymentPushRequest(event)); } catch (e) { /* payment save stays instant */ }
   }
 
   function registerServiceWorker() {
@@ -369,16 +406,29 @@
     else if (typeof location !== 'undefined') location.hash = DISPATCH_HASH;
   }
 
+  function openUrlFromNotice(url) {
+    const raw = String(url || '');
+    const hashAt = raw.indexOf('#');
+    const hash = hashAt >= 0 ? raw.slice(hashAt) : '';
+    if (!hash || hash.indexOf('#/dispatch') === 0 || hash === '#dispatch') {
+      openDispatchFromNotice();
+      return;
+    }
+    if (typeof go === 'function') go(hash);
+    else if (typeof location !== 'undefined') location.hash = hash;
+  }
+
+  function onNoticeMessage(event) {
+    const data = event && event.data;
+    if (!data) return;
+    if (data.type === 'depot-open-dispatch') openDispatchFromNotice();
+    else if (data.type === 'depot-open-url') openUrlFromNotice(data.url);
+  }
+
   if (typeof window !== 'undefined') {
-    window.addEventListener('message', event => {
-      const data = event && event.data;
-      if (data && data.type === 'depot-open-dispatch') openDispatchFromNotice();
-    });
+    window.addEventListener('message', onNoticeMessage);
     if (navigator.serviceWorker) {
-      navigator.serviceWorker.addEventListener('message', event => {
-        const data = event && event.data;
-        if (data && data.type === 'depot-open-dispatch') openDispatchFromNotice();
-      });
+      navigator.serviceWorker.addEventListener('message', onNoticeMessage);
     }
   }
 
@@ -387,11 +437,12 @@
     urlBase64ToUint8Array, previewSnippet, postStamp, isActiveDispatchPost, unreadDispatchCount,
     lastSeenDispatchAt, markDispatchSeen, deviceId, pushKey, isPushKey,
     detectPlatform, isIos, isStandalone, needsIosHomeScreen, alertsOn, setAlertsOn,
-    buildDispatchPushRequest, buildDispatchPushPayload, applyAppBadge, paintHomeBadge,
-    loadPostsForUnread, refreshHomeUnread, markDispatchSeenAndClear, fireDispatchPush,
+    buildDispatchPushRequest, buildDispatchPushPayload, paymentPreview,
+    buildPaymentPushRequest, buildPaymentPushPayload, applyAppBadge, paintHomeBadge,
+    loadPostsForUnread, refreshHomeUnread, markDispatchSeenAndClear, fireDispatchPush, firePaymentPush,
     registerServiceWorker, currentSubscription, saveSubscription, removeSubscription,
     paintAlertsButton, showIosHint, enableAlerts, disableAlerts, toggleAlerts,
-    syncAlertsButton, bindAlertsButton, openDispatchFromNotice,
+    syncAlertsButton, bindAlertsButton, openDispatchFromNotice, openUrlFromNotice,
   };
   root.DspPush = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

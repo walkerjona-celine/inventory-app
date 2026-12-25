@@ -4841,7 +4841,7 @@ const DspUI = {
         return;
       }
       if (act === 'del') {
-        if (!((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn('Delete this post?') : confirm('Delete this post?'))) return;
+        if (!confirm('Delete this post?')) return;
         const prev = state.posts.map(p => Object.assign({}, p));
         const photoIds = window.DspMedia ? DspMedia.photoIds(post.photos) : [];
         state.posts = state.posts.filter(p => p.id !== id);
@@ -4875,8 +4875,13 @@ const DspUI = {
         next = L.setStatus(post, act, nowIso, extra);
       }
       else next = L.setStatus(post, act, nowIso, extra);
-      if (act === 'close' && (extra === 'Paid' || extra === 'Paid e-transfer' || extra === 'Received on Account') && window.ChaChing) {
-        try { ChaChing.play(); } catch (e) { /* sound never blocks the close-out */ }
+      if (act === 'close' && (extra === 'Paid' || extra === 'Paid e-transfer' || extra === 'Received on Account')) {
+        if (window.ChaChing) {
+          try { ChaChing.play(); } catch (e) { /* sound never blocks the close-out */ }
+        }
+        try {
+          if (window.PaymentAlerts) PaymentAlerts.announceLocalDispatchPayment(next);
+        } catch (e) { /* remote alerts never block the close-out */ }
       }
       state.paused = false;
       state.frozenIds = null;

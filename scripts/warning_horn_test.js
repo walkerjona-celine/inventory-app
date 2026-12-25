@@ -36,13 +36,15 @@ ok('failed-save toasts ask the horn helper', /WarningHorn\.playIfFailedSave\(msg
 const dispatch = read('dispatch.js');
 ok('missing Paid product or total warning plays the horn', /paidMissingSheetHtml\(missing\)/.test(dispatch) && /WarningHorn\.play\(\)/.test(dispatch));
 ok('Undo / Send back to Active plays the horn', /undoSheetHtml\(\)/.test(dispatch) && /Send back to Active sheet still shows/.test(dispatch));
-ok('Dispatch delete post asks with the horn', /confirmWithHorn\('Delete this post\?'\)/.test(dispatch));
+ok('Dispatch delete post still asks to confirm', /confirm\('Delete this post\?'\)/.test(dispatch));
+ok('Dispatch delete post does not sound the horn', !/confirmWithHorn\('Delete this post\?'\)/.test(dispatch));
 ok('Dispatch delete customer asks with the horn', /confirmWithHorn\('Delete this customer card\?'\)/.test(dispatch));
 ok('Paid close-out still plays cha-ching', /ChaChing\.play\(\)/.test(dispatch));
 
 const pwo = read('people-who-owe.js');
 ok('People Who Owe leave-without-saving asks with the horn', /confirmWithHorn\('Leave without saving this post\?'\)/.test(pwo));
-ok('People Who Owe delete asks with the horn', /confirmWithHorn\('Delete this post\?'\)/.test(pwo));
+ok('People Who Owe delete still asks to confirm', /confirm\('Delete this post\?'\)/.test(pwo));
+ok('People Who Owe delete does not sound the horn', !/confirmWithHorn\('Delete this post\?'\)/.test(pwo));
 ok('leave-without-saving guards use the horn confirm', /confirmWithHorn\("You haven't saved this payment/.test(read('accounts.js')) && /Leave without saving\?/.test(read('app.js')));
 
 const sw = read('sw.js');
