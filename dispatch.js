@@ -547,6 +547,8 @@ const DspUI = {
       datePickerOpen: false,
       dateGuardUntil: 0,
       dateFocusAt: 0,
+      sheetCloseAt: 0,
+      sheetCloseFallback: 0,
       closePickId: null,
       pasteLockUntil: 0,
       composePhotos: [],
@@ -577,6 +579,8 @@ const DspUI = {
       tally: null,
       pastDaysOpen: false,
     };
+    const leftoverSheet = document.getElementById('dsp-sheet');
+    if (leftoverSheet) leftoverSheet.remove();
     root.innerHTML = `<div id="dsp-tabs-wrap"></div>
       <div id="dsp-feed-wrap">
       <div class="dsp-head" id="dsp-head" hidden>
@@ -1293,9 +1297,119 @@ const DspUI = {
     function bindSheetCard(wrap) {
       const card = wrap && wrap.querySelector('.dsp-sheet');
       if (!card) return;
-      ['click', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'pointerdown'].forEach(type => {
-        card.addEventListener(type, e => e.stopPropagation());
+      // Keep in-sheet clicks from reaching document handlers. Do not swallow
+      // touchstart/touchend: iPhone Safari and Home Screen PWAs need those
+      // events to reach the document before they will synthesize a click.
+      card.addEventListener('click', e => e.stopPropagation());
+    }
+    function sheetCloseLocked() {
+      return !!(state.sheetCloseAt && Date.now() - state.sheetCloseAt < 80);
+    }
+    function markSheetClose() {
+      state.sheetCloseAt = Date.now();
+    }
+    function runSheetClose(btn, e) {
+      if (typeof btn._sheetClose === 'function') btn._sheetClose();
+      else if (typeof btn.onclick === 'function' && btn.onclick !== btn._sheetCloseClick) btn.onclick(e);
+      else closeSheet();
+    }
+    function activateSheetClose(btn, e) {
+      if (!btn) return;
+      if (sheetCloseLocked()) {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+      markSheetClose();
+      clearTimeout(state.sheetCloseFallback);
+      state.sheetCloseFallback = 0;
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      runSheetClose(btn, e);
+    }
+    function armSheetCloseFallback(btn) {
+      if (!btn) return;
+      clearTimeout(state.sheetCloseFallback);
+      state.sheetCloseFallback = setTimeout(() => {
+        state.sheetCloseFallback = 0;
+        if (!document.getElementById('dsp-sheet')) return;
+        activateSheetClose(btn);
+      }, 350);
+    }
+    function bindSheetCloseButton(btn, closer) {
+      if (!btn) return;
+      btn._sheetClose = closer;
+      btn._sheetCloseClick = e => activateSheetClose(btn, e);
+      btn.onclick = btn._sheetCloseClick;
+      btn.addEventListener('pointerup', e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        armSheetCloseFallback(btn);
       });
+    }
+    function bindSheetBackdrop(wrap, closer) {
+      if (!wrap) return;
+      wrap.addEventListener('click', e => {
+        if (e.target !== wrap) return;
+        if (datePickerActive()) return;
+        if (sheetCloseLocked()) return;
+        markSheetClose();
+        closer();
+      });
+    }
+    function onSheetCloseDoc(e) {
+      if (state.destroyed) return;
+      const sheet = document.getElementById('dsp-sheet');
+      if (!sheet) return;
+      const btn = e.target && e.target.closest && e.target.closest('#sheet-close, .dsp-sheet-close');
+      if (!btn || !sheet.contains(btn)) return;
+      activateSheetClose(btn, e);
+    }
+    function onSheetClosePointerDoc(e) {
+      if (state.destroyed) return;
+      const sheet = document.getElementById('dsp-sheet');
+      if (!sheet) return;
+      const btn = e.target && e.target.closest && e.target.closest('#sheet-close, .dsp-sheet-close');
+      if (!btn || !sheet.contains(btn)) return;
+      armSheetCloseFallback(btn);
+    }
+    function onSheetBackdropDoc(e) {
+      if (state.destroyed) return;
+      const wrap = document.getElementById('dsp-sheet');
+      if (!wrap || e.target !== wrap) return;
+      if (datePickerActive() || sheetCloseLocked()) return;
+      markSheetClose();
+      closeSheet();
+    }
+    function repairSheetAfterResume() {
+      if (state.destroyed) return;
+      const wrap = document.getElementById('dsp-sheet');
+      if (wrap && !state.sheet) {
+        wrap.remove();
+        state.parkOpen = false;
+        syncModalChrome();
+        return;
+      }
+      if (!wrap && state.sheet) {
+        state.sheet = null;
+        state.parkOpen = false;
+        syncModalChrome();
+        return;
+      }
+      if (wrap) {
+        placeSheetWindow();
+        const closeBtn = wrap.querySelector('#sheet-close, .dsp-sheet-close');
+        if (closeBtn && typeof closeBtn.onclick !== 'function') {
+          bindSheetCloseButton(closeBtn, () => closeSheet());
+        }
+        return;
+      }
+      if (!state.editingId && (document.body.classList.contains('dsp-modal-lock') || document.body.classList.contains('dsp-sheet-open'))) {
+        syncModalChrome();
+      }
     }
     function openParkSheet(targetId) {
       closeSheet();
@@ -2278,15 +2392,22 @@ const DspUI = {
         closeClosePick();
         return;
       }
-      if (!state.editingId) return;
       if (state.sheet || document.getElementById('dsp-sheet')) {
         e.preventDefault();
         closeSheet();
         return;
       }
+      if (!state.editingId) return;
       if (datePickerActive()) return;
       e.preventDefault();
       cancelEdit();
+    }
+    function isStandaloneDisplay() {
+      try {
+        if (window.navigator && window.navigator.standalone) return true;
+        if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+      } catch (e) { /* browser chrome still reports the layout viewport */ }
+      return false;
     }
     function visibleFrame() {
       const fake = window.__dspVisibleFrame;
@@ -2299,7 +2420,25 @@ const DspUI = {
         };
       }
       const vv = window.visualViewport;
-      if (vv) return { top: vv.offsetTop, left: vv.offsetLeft, width: vv.width, height: vv.height };
+      if (vv) {
+        let top = Number(vv.offsetTop) || 0;
+        let left = Number(vv.offsetLeft) || 0;
+        let width = Number(vv.width) || window.innerWidth;
+        let height = Number(vv.height) || window.innerHeight;
+        const layoutH = window.innerHeight || height;
+        const layoutW = window.innerWidth || width;
+        // iOS Home Screen PWAs with viewport-fit=cover can under-report
+        // visualViewport by the safe-area inset, and can leave offsetTop
+        // stuck after a keyboard, tel:, or sms: switch. Prefer the layout
+        // viewport when the keyboard is clearly closed.
+        if (isStandaloneDisplay()) {
+          const gap = layoutH - height;
+          if (top === 0 && gap > 0 && gap <= 90) height = layoutH;
+          if (top > 0 && gap <= 90 && height + top >= layoutH - 2) top = 0;
+          if (width < layoutW && layoutW - width <= 90) width = layoutW;
+        }
+        return { top: top, left: left, width: width, height: height };
+      }
       return { top: 0, left: 0, width: window.innerWidth, height: window.innerHeight };
     }
     function syncVisibleViewportVar() {
@@ -2474,6 +2613,8 @@ const DspUI = {
       }
     }
     function mountSheet(html) {
+      const leftover = document.getElementById('dsp-sheet');
+      if (leftover) leftover.remove();
       document.body.insertAdjacentHTML('beforeend', html);
       syncModalChrome();
     }
@@ -3676,9 +3817,10 @@ const DspUI = {
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);
-      wrap.addEventListener('click', e => { if (e.target === wrap && !datePickerActive()) closeSheet(); });
-      const closeBtn = document.getElementById('sheet-close');
-      if (closeBtn) closeBtn.onclick = () => closeSheet();
+      bindSheetBackdrop(wrap, () => closeSheet());
+      bindSheetCloseButton(document.getElementById('sheet-close'), () => closeSheet());
+      const cancelBtn = document.getElementById('sheet-cancel');
+      if (cancelBtn) cancelBtn.onclick = () => closeSheet();
       bindCallTextKeyboard(wrap);
       const editBtn = document.getElementById('dsp-sms-edit');
       if (editBtn) editBtn.onclick = () => {
@@ -3779,9 +3921,32 @@ const DspUI = {
       const edit = document.getElementById('dsp-contact-edit');
       if (edit) edit.onclick = () => openCustomerSheet(card);
     }
+    function onPanelPhoneClick(e) {
+      const panel = root.querySelector('#dsp-panel');
+      if (!panel || panel.hidden) return;
+      const telLink = e.target.closest && e.target.closest('a.dsp-tel');
+      if (telLink && panel.contains(telLink)) {
+        const href = telLink.getAttribute('href') || '';
+        if (href.indexOf('mailto:') === 0) return;
+        e.preventDefault();
+        openCallTextSheet(telLink);
+        return;
+      }
+      const textChip = e.target.closest && e.target.closest('a.chip');
+      if (!textChip || !panel.contains(textChip)) return;
+      const href = textChip.getAttribute('href') || '';
+      if (!/^sms:/i.test(href) || String(textChip.textContent || '').trim() !== 'Text') return;
+      e.preventDefault();
+      const digits = href.replace(/^sms:/i, '').split(/[?&]/)[0];
+      openCallTextSheet({ getAttribute: () => 'tel:' + digits, textContent: digits });
+    }
     function bindPanel() {
       const panel = root.querySelector('#dsp-panel');
       if (!panel) return;
+      if (!panel._phoneBound) {
+        panel._phoneBound = true;
+        panel.addEventListener('click', onPanelPhoneClick);
+      }
       const custQ = panel.querySelector('#dsp-cust-q');
       if (custQ) {
         custQ.addEventListener('input', () => { state.custQuery = custQ.value; paintPanel(); const again = root.querySelector('#dsp-cust-q'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } });
@@ -4841,6 +5006,15 @@ const DspUI = {
     });
     document.addEventListener('click', onClosePickDocClick);
     document.addEventListener('keydown', onClosePickKey);
+    document.addEventListener('click', onSheetCloseDoc, true);
+    document.addEventListener('click', onSheetBackdropDoc, true);
+    document.addEventListener('pointerup', onSheetClosePointerDoc, true);
+    state.onSheetResume = () => {
+      if (state.destroyed) return;
+      repairSheetAfterResume();
+    };
+    window.addEventListener('pageshow', state.onSheetResume);
+    document.addEventListener('visibilitychange', state.onSheetResume);
 
     let composeHold = false;
     let composeHoldTimer = null;
@@ -5372,6 +5546,15 @@ const DspUI = {
         document.removeEventListener('click', onSuggestDocClick);
         document.removeEventListener('selectionchange', onSuggestSelect);
         document.removeEventListener('keydown', onClosePickKey);
+        document.removeEventListener('click', onSheetCloseDoc, true);
+        document.removeEventListener('click', onSheetBackdropDoc, true);
+        document.removeEventListener('pointerup', onSheetClosePointerDoc, true);
+        clearTimeout(state.sheetCloseFallback);
+        if (state.onSheetResume) {
+          window.removeEventListener('pageshow', state.onSheetResume);
+          document.removeEventListener('visibilitychange', state.onSheetResume);
+          state.onSheetResume = null;
+        }
         closeClosePick({ keepPaused: true });
         closeSheet();
         closeLightbox();

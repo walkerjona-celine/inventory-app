@@ -48,17 +48,18 @@ ok('cache starts empty', S.readSmsTemplatesCache() == null);
 S.writeSmsTemplatesCache(['On the curb']);
 eq('cache stores edited templates', S.readSmsTemplatesCache().join('|'), 'On the curb');
 
-const sheet = D.callTextSheetHtml('306-555-0100', M.defaultSmsTemplates(), { ua: 'iPhone' });
-ok('sheet shows formatted phone', /id="dsp-call-phone">306-555-0100</.test(sheet));
-ok('sheet has Call', /id="dsp-call-go"[^>]*href="tel:3065550100"/.test(sheet) && />Call</.test(sheet));
-ok('sheet has Custom text', /id="dsp-blank-text"[^>]*href="sms:3065550100"/.test(sheet) && />Custom text</.test(sheet));
+const sheet = D.callTextSheetHtml('555-010-1234', M.defaultSmsTemplates(), { ua: 'iPhone' });
+ok('sheet shows formatted phone', /id="dsp-call-phone">555-010-1234</.test(sheet));
+ok('sheet has Call', /id="dsp-call-go"[^>]*href="tel:5550101234"/.test(sheet) && />Call</.test(sheet));
+ok('sheet has Custom text', /id="dsp-blank-text"[^>]*href="sms:5550101234"/.test(sheet) && />Custom text</.test(sheet));
 ok('sheet lists all 7 default presets', M.defaultSmsTemplates().every(text => sheet.indexOf('>' + text.replace(/'/g, '&#39;') + '</a>') >= 0));
-ok('ios sheet presets use ampersand body', /sms:3065550100&amp;body=I/.test(sheet) || /sms:3065550100&body=I/.test(sheet));
+ok('ios sheet presets use ampersand body', /sms:5550101234&amp;body=I/.test(sheet) || /sms:5550101234&body=I/.test(sheet));
 ok('sheet has Edit templates', /id="dsp-sms-edit"/.test(sheet) && />Edit templates</.test(sheet));
 ok('sheet has a close button', /id="sheet-close"/.test(sheet));
+ok('sheet has a Close fallback', /id="sheet-cancel"/.test(sheet) && />Close</.test(sheet));
 
-const androidSheet = D.callTextSheetHtml('3065550100', M.defaultSmsTemplates(), { ua: 'Android' });
-ok('android sheet presets use question body', /sms:3065550100\?body=/.test(androidSheet));
+const androidSheet = D.callTextSheetHtml('5550101234', M.defaultSmsTemplates(), { ua: 'Android' });
+ok('android sheet presets use question body', /sms:5550101234\?body=/.test(androidSheet));
 
 const editor = D.smsTemplatesEditorHtml(M.defaultSmsTemplates(), {});
 ok('editor can add a preset', /id="dsp-sms-new"/.test(editor) && /id="dsp-sms-add"/.test(editor));
@@ -66,6 +67,7 @@ ok('editor can reset defaults', /id="dsp-sms-reset"/.test(editor));
 ok('editor lists edit and delete', /data-sms-edit="0"/.test(editor) && /data-sms-del="0"/.test(editor));
 const editing = D.smsTemplatesEditorHtml(['On the curb'], { editIndex: 0 });
 ok('editor can edit an existing preset', /id="dsp-sms-edit-input"/.test(editing) && /value="On the curb"/.test(editing));
+ok('editor has a close button', /id="sheet-close"/.test(editor));
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
