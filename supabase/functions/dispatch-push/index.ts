@@ -24,6 +24,12 @@ function previewSnippet(text: unknown) {
   return line.length > 80 ? line.slice(0, 77) + '...' : line;
 }
 
+function paymentPreview(text: unknown) {
+  const line = String(text || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean) || '';
+  if (!line) return 'Cha-Ching! Payment received';
+  return line.length > 80 ? line.slice(0, 77) + '...' : line;
+}
+
 function isPostKey(key: string) {
   const k = String(key || '');
   return k.indexOf('dsp:') === 0
@@ -59,6 +65,21 @@ function buildPayload(input: {
   };
 }
 
+function buildPaymentPayload(input: {
+  paymentId?: string;
+  title?: string;
+  preview?: string;
+  url?: string;
+}) {
+  return {
+    title: input.title || 'Cha-Ching!',
+    body: paymentPreview(input.preview || ''),
+    url: input.url || './#/dispatch',
+    unreadCount: 0,
+    tag: input.paymentId ? ('payment-' + input.paymentId) : 'payment',
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
@@ -80,25 +101,37 @@ Deno.serve(async (req) => {
   const { data: pushRows, error: pushErr } = await sb.from('app_settings').select('key,value').like('key', 'dsp:push:%').limit(5000);
   if (pushErr) return json({ error: 'Could not read subscriptions' }, 500);
 
+  const isPayment = String(body.kind || '') === 'payment';
   let unreadCount = 1;
-  try {
-    const { data: postRows } = await sb.from('app_settings').select('key,value').like('key', 'dsp:%').limit(5000);
-    let active = 0;
-    (postRows || []).forEach((row: { key: string; value: string }) => {
-      if (!isPostKey(row.key)) return;
-      let post: Record<string, unknown> | null = null;
-      try { post = JSON.parse(row.value); } catch (e) { post = null; }
-      if (isActivePost(post)) active += 1;
-    });
-    if (active > 0) unreadCount = active;
-  } catch (e) { /* keep a minimum badge of 1 for a new post */ }
+  if (!isPayment) {
+    try {
+      const { data: postRows } = await sb.from('app_settings').select('key,value').like('key', 'dsp:%').limit(5000);
+      let active = 0;
+      (postRows || []).forEach((row: { key: string; value: string }) => {
+        if (!isPostKey(row.key)) return;
+        let post: Record<string, unknown> | null = null;
+        try { post = JSON.parse(row.value); } catch (e) { post = null; }
+        if (isActivePost(post)) active += 1;
+      });
+      if (active > 0) unreadCount = active;
+    } catch (e) { /* keep a minimum badge of 1 for a new post */ }
+  } else {
+    unreadCount = 0;
+  }
 
-  const payload = buildPayload({
-    postId: String(body.postId || ''),
-    title: String(body.title || 'New Dispatch Post'),
-    preview: String(body.preview || ''),
-    unreadCount,
-  });
+  const payload = isPayment
+    ? buildPaymentPayload({
+      paymentId: String(body.paymentId || body.postId || ''),
+      title: String(body.title || 'Cha-Ching!'),
+      preview: String(body.preview || ''),
+      url: String(body.url || './#/dispatch'),
+    })
+    : buildPayload({
+      postId: String(body.postId || ''),
+      title: String(body.title || 'New Dispatch Post'),
+      preview: String(body.preview || ''),
+      unreadCount,
+    });
   const senderDeviceId = String(body.senderDeviceId || '');
   const includeSender = body.includeSender === true;
 

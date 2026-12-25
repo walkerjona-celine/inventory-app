@@ -1,0 +1,152 @@
+/* Remote Cha-Ching detection, local skip, and payment push payloads.
+   Run: node scripts/payment_alerts_test.js */
+const fs = require('fs');
+const path = require('path');
+const A = require('../payment-alerts.js');
+const P = require('../dispatch-push.js');
+const L = require('../dispatch-logic.js');
+
+global.DspLogic = L;
+
+let failed = 0;
+function ok(name, cond, detail) {
+  if (cond) { console.log('ok  ' + name); return; }
+  failed++;
+  console.log('FAIL ' + name + (detail ? ' — ' + detail : ''));
+}
+function eq(name, a, b) { ok(name, a === b, JSON.stringify(a) + ' !== ' + JSON.stringify(b)); }
+
+const ROOT = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+
+ok('Paid is a payment outcome', A.isPaymentOutcome('Paid'));
+ok('Paid e-transfer is a payment outcome', A.isPaymentOutcome('Paid e-transfer'));
+ok('Received on Account is a payment outcome', A.isPaymentOutcome('Received on Account'));
+ok('Delivered / Owes is not a payment outcome', !A.isPaymentOutcome('Delivered / Owes'));
+ok('Delivered is not a payment outcome', !A.isPaymentOutcome('Delivered'));
+
+ok('done Paid post is a Dispatch payment', A.isDispatchPayment({ id: 'p1', status: 'done', outcome: 'Paid' }));
+ok('legacy delivered Paid e-transfer is a Dispatch payment', A.isDispatchPayment({ id: 'p2', status: 'delivered', outcome: 'Paid e-transfer' }));
+ok('open post is not a Dispatch payment', !A.isDispatchPayment({ id: 'p3', status: 'open', outcome: 'Paid' }));
+ok('Delivered / Owes close-out is not a Dispatch payment', !A.isDispatchPayment({ id: 'p4', status: 'done', outcome: 'Delivered / Owes' }));
+
+ok('new Account payment with amount is a payment', A.isAccountPayment({ id: 'e1', acct: 'alex-shop', type: 'payment', payment: 25 }));
+ok('zero Account payment is not a payment', !A.isAccountPayment({ id: 'e2', acct: 'alex-shop', type: 'payment', payment: 0 }));
+ok('balance edit is not a payment', !A.isAccountPayment({ id: 'e3', acct: 'alex-shop', kind: 'balance_edit', payment: 25 }));
+ok('delivery row is not a payment', !A.isAccountPayment({ id: 'e4', acct: 'alex-shop', type: 'delivery', payment: 25, lines: [{ boxes: 1 }] }));
+
+const historicalPosts = [
+  { id: 'old-paid', text: 'Alex Park\n$40', status: 'done', outcome: 'Paid' },
+  { id: 'open-1', text: 'Sam Rivera\n$25', status: 'open', outcome: '' },
+];
+const historicalEntries = [
+  { id: 'pay-old', acct: 'alex-shop', type: 'payment', payment: 18 },
+];
+
+eq('initial Dispatch snapshot does not replay historical Paid posts', A.detectDispatchPayments({}, historicalPosts, { primed: false }).length, 0);
+eq('initial Account snapshot does not replay historical payments', A.detectAccountPayments({}, historicalEntries, { primed: false }).length, 0);
+eq('combined initial load stays silent', A.detectRemotePayments(
+  { dispatch: {}, accounts: {} },
+  { posts: historicalPosts, entries: historicalEntries },
+  { primed: false }
+).length, 0);
+
+const primedDispatch = A.snapshotDispatch(historicalPosts);
+const primedAccounts = A.snapshotAccounts(historicalEntries);
+
+const afterPaid = historicalPosts.concat([
+  { id: 'open-1', text: 'Sam Rivera\n$25', status: 'done', outcome: 'Paid' },
+]);
+const paidEvents = A.detectDispatchPayments(primedDispatch, afterPaid, { primed: true });
+eq('remote Dispatch Paid fires once', paidEvents.length, 1);
+eq('remote Dispatch Paid id', paidEvents[0].postId, 'open-1');
+ok('remote Dispatch Paid summary includes Cha-Ching context', /Paid/.test(paidEvents[0].summary) && /Sam Rivera/.test(paidEvents[0].summary));
+
+const afterWire = historicalPosts.map(p => p.id === 'open-1' ? Object.assign({}, p, { status: 'done', outcome: 'Paid e-transfer' }) : p);
+eq('remote Paid e-transfer fires', A.detectDispatchPayments(primedDispatch, afterWire, { primed: true })[0].outcome, 'Paid e-transfer');
+
+const afterAccountClose = historicalPosts.map(p => p.id === 'open-1' ? Object.assign({}, p, { status: 'done', outcome: 'Received on Account' }) : p);
+eq('remote Received on Account fires', A.detectDispatchPayments(primedDispatch, afterAccountClose, { primed: true })[0].outcome, 'Received on Account');
+
+const afterOwes = historicalPosts.map(p => p.id === 'open-1' ? Object.assign({}, p, { status: 'done', outcome: 'Delivered / Owes' }) : p);
+eq('remote Delivered / Owes does not fire Cha-Ching', A.detectDispatchPayments(primedDispatch, afterOwes, { primed: true }).length, 0);
+
+const stillPaid = historicalPosts.map(p => p);
+eq('already Paid posts do not fire again', A.detectDispatchPayments(primedDispatch, stillPaid, { primed: true }).length, 0);
+
+A.resetWatcherState();
+A.noteLocalDispatchPayment({ id: 'open-1' });
+eq('local Dispatch payment is skipped on this phone', A.detectDispatchPayments(primedDispatch, afterPaid, { primed: true }).length, 0);
+
+A.resetWatcherState();
+const afterAcct = historicalEntries.concat([
+  { id: 'pay-new', acct: 'alex-shop', type: 'payment', payment: 25 },
+]);
+const acctEvents = A.detectAccountPayments(primedAccounts, afterAcct, {
+  primed: true,
+  accountNames: { 'alex-shop': 'Alex Shop' },
+});
+eq('remote Account Payment Received fires once', acctEvents.length, 1);
+eq('remote Account payment id', acctEvents[0].entryId, 'pay-new');
+ok('remote Account summary includes amount and name', /\$25\.00/.test(acctEvents[0].summary) && /Alex Shop/.test(acctEvents[0].summary));
+eq('remote Account payment opens the account posts', acctEvents[0].url, './#/accounts/payposts/alex-shop');
+
+const editedAcct = historicalEntries.map(e => Object.assign({}, e, { payment: 22 }));
+eq('editing an existing Account payment does not fire', A.detectAccountPayments(primedAccounts, editedAcct, { primed: true }).length, 0);
+
+A.resetWatcherState();
+A.noteLocalAccountPayment({ id: 'pay-new', acct: 'alex-shop' });
+eq('local Account payment is skipped on this phone', A.detectAccountPayments(primedAccounts, afterAcct, { primed: true }).length, 0);
+
+A.resetWatcherState();
+eq('watcher apply stays silent on the first Dispatch snapshot', A.applyRemoteSnapshot({ posts: historicalPosts }, { play: false }).length, 0);
+eq('watcher apply stays silent on the first Account snapshot', A.applyRemoteSnapshot({ entries: historicalEntries }, { play: false }).length, 0);
+const remotePaid = A.applyRemoteSnapshot({ posts: afterPaid }, { play: false });
+eq('watcher apply fires after a remote Paid close-out', remotePaid.length, 1);
+eq('watcher apply does not replay the same Paid close-out', A.applyRemoteSnapshot({ posts: afterPaid }, { play: false }).length, 0);
+A.noteLocalAccountPayment({ id: 'pay-new', acct: 'alex-shop' });
+eq('watcher apply skips the local Account payment', A.applyRemoteSnapshot({
+  entries: afterAcct,
+  accountNames: { 'alex-shop': 'Alex Shop' },
+}, { play: false }).length, 0);
+const remoteAcct = A.applyRemoteSnapshot({
+  entries: afterAcct.concat([{ id: 'pay-remote', acct: 'alex-shop', type: 'payment', payment: 12 }]),
+  accountNames: { 'alex-shop': 'Alex Shop' },
+}, { play: false });
+eq('watcher apply fires a later remote Account payment', remoteAcct.length, 1);
+eq('later remote Account payment id', remoteAcct[0].entryId, 'pay-remote');
+
+let plays = 0;
+global.ChaChing = { play() { plays += 1; throw new Error('blocked'); } };
+ok('blocked Cha-Ching playback does not throw', (() => {
+  try { A.playRemoteChaChing(); return true; } catch (e) { return false; }
+})());
+ok('blocked Cha-Ching still attempted playback', plays === 1);
+
+const payReq = P.buildPaymentPushRequest(remotePaid[0], { senderDeviceId: 'phone-a' });
+eq('Dispatch payment push title', payReq.title, 'Cha-Ching!');
+ok('Dispatch payment push body includes the summary', /Paid/.test(payReq.preview) && /Sam Rivera/.test(payReq.preview));
+eq('Dispatch payment push excludes by sender device field', payReq.senderDeviceId, 'phone-a');
+eq('Dispatch payment push kind', payReq.kind, 'payment');
+
+const acctPush = P.buildPaymentPushPayload(P.buildPaymentPushRequest(remoteAcct[0], { senderDeviceId: 'phone-a' }));
+eq('Account payment payload title', acctPush.title, 'Cha-Ching!');
+ok('Account payment payload body includes Cha-Ching summary', /Payment Received/.test(acctPush.body) && /\$12\.00/.test(acctPush.body));
+eq('Account payment payload opens the account', acctPush.url, './#/accounts/payposts/alex-shop');
+eq('Account payment payload tag', acctPush.tag, 'payment-acct:alex-shop:pay-remote');
+
+const edge = read('supabase/functions/dispatch-push/index.ts');
+ok('Edge Function accepts payment pushes', /kind \|\| ''\) === 'payment'/.test(edge) && /buildPaymentPayload/.test(edge));
+ok('Edge Function payment title is Cha-Ching!', /title: input\.title \|\| 'Cha-Ching!'/.test(edge));
+ok('Edge Function still skips the sender device', /rec\.deviceId === senderDeviceId/.test(edge));
+ok('Edge Function payment pushes do not invent a Dispatch unread badge', /unreadCount: 0/.test(edge));
+
+const sw = read('sw.js');
+ok('service worker can open an Account payment notice', /depot-open-url/.test(sw) && /noticeTarget/.test(sw));
+
+const app = read('app.js');
+ok('watcher starts for a signed-in session', /PaymentAlerts\.start/.test(app));
+ok('watcher stops on sign-out', /PaymentAlerts\.stop/.test(app));
+
+if (failed) { console.log(failed + ' failed'); process.exit(1); }
+console.log('all payment alert checks passed');

@@ -264,9 +264,9 @@ await page.waitForSelector('#dsp-sheet [data-act="del"]', { timeout: 8000 });
 await page.evaluate(() => document.querySelector('#dsp-sheet [data-act="del"]').click());
 await delay(80);
 const delPost = await page.evaluate(() => window.__hornPlays);
-if (delPost >= 1 && deleteDialogs.some(msg => /Delete this post/.test(msg)))
-  ok('Dispatch Delete post sounds the horn and still asks to confirm');
-else fail('Dispatch Delete post sounds the horn and still asks to confirm', JSON.stringify({ delPost, deleteDialogs }));
+if (delPost === 0 && deleteDialogs.some(msg => /Delete this post/.test(msg)))
+  ok('Dispatch Delete post still asks to confirm without sounding the horn');
+else fail('Dispatch Delete post still asks to confirm without sounding the horn', JSON.stringify({ delPost, deleteDialogs }));
 await page.screenshot({ path: ARTIFACTS + '/dispatch_delete_horn.png' });
 
 await page.evaluate(async () => {
@@ -295,9 +295,9 @@ await page.waitForSelector('[data-pwo-del]', { timeout: 8000 });
 await page.evaluate(() => document.querySelector('[data-pwo-del]').click());
 await delay(80);
 const pwoDel = await page.evaluate(() => window.__hornPlays);
-if (pwoDel >= 1 && deleteDialogs.some(msg => /Delete this post/.test(msg)))
-  ok('People Who Owe Delete sounds the horn and still asks to confirm');
-else fail('People Who Owe Delete sounds the horn and still asks to confirm', JSON.stringify({ pwoDel, deleteDialogs }));
+if (pwoDel === 0 && deleteDialogs.some(msg => /Delete this post/.test(msg)))
+  ok('People Who Owe Delete still asks to confirm without sounding the horn');
+else fail('People Who Owe Delete still asks to confirm without sounding the horn', JSON.stringify({ pwoDel, deleteDialogs }));
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');

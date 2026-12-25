@@ -1079,7 +1079,7 @@
   }
 
   async function deletePost(id) {
-    if (!((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn('Delete this post?') : confirm('Delete this post?'))) return;
+    if (!confirm('Delete this post?')) return;
     const prev = ui.posts.slice();
     ui.posts = ui.posts.filter(p => p.id !== id);
     if (ui.editingId === id) { ui.editingId = ''; ui.editDraft = ''; }

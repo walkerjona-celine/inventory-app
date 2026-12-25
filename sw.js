@@ -1,5 +1,5 @@
 /* Depot service worker: Dispatch Web Push, Home Screen icon badge, notification tap, and sound precache. */
-const APP_VERSION = 'v20261225d';
+const APP_VERSION = 'v20261225e';
 const DISPATCH_URL = './#/dispatch';
 const ICON = './icons/icon-192.png';
 const SOUND_CACHE = 'depot-sounds-' + APP_VERSION;
@@ -95,15 +95,23 @@ self.addEventListener('push', event => {
   })());
 });
 
-function dispatchTarget(url) {
+function noticeTarget(url) {
   const raw = String(url || DISPATCH_URL);
   if (raw.indexOf('#/dispatch') >= 0 || raw.indexOf('#dispatch') >= 0) return DISPATCH_URL;
   return raw || DISPATCH_URL;
 }
 
+function noticeMessage(target) {
+  const raw = String(target || DISPATCH_URL);
+  if (raw.indexOf('#/dispatch') >= 0 || raw.indexOf('#dispatch') >= 0) {
+    return { type: 'depot-open-dispatch', url: DISPATCH_URL };
+  }
+  return { type: 'depot-open-url', url: raw };
+}
+
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const target = dispatchTarget(event.notification && event.notification.data && event.notification.data.url);
+  const target = noticeTarget(event.notification && event.notification.data && event.notification.data.url);
   event.waitUntil((async () => {
     if (self.registration.clearAppBadge) {
       try { await self.registration.clearAppBadge(); } catch (e) { /* badge is optional */ }
@@ -115,7 +123,7 @@ self.addEventListener('notificationclick', event => {
         if ('navigate' in client) {
           try { await client.navigate(target); } catch (e) { /* older browsers keep the focused window */ }
         } else if (client.postMessage) {
-          client.postMessage({ type: 'depot-open-dispatch', url: target });
+          client.postMessage(noticeMessage(target));
         }
         return;
       }
