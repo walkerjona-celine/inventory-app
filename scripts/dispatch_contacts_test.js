@@ -273,8 +273,27 @@ ok('multi location needs a choice', C.customerNeedsChoice(multi, seedMeets));
 const choices = C.customerInsertChoices(multi, seedMeets).map(c => c.label);
 ok('choice pills include Home Work Meet and Name only', choices.indexOf('Home') >= 0 && choices.indexOf('Work') >= 0 && choices.some(l => /Meet: Cheesetoast Restaurant/.test(l)) && choices.indexOf('Name only') >= 0);
 const multiSug = C.suggestComposer('Pat', [multi], seedMeets, 3);
-ok('autocomplete offers Home for a multi-location customer', multiSug.some(s => /Pat Ng · Home/.test(s.label) && s.insert === 'Pat Ng\n18 River\n3065557777\n'));
+ok('autocomplete offers the Home street for a multi-location customer', multiSug.some(s => s.label === 'Pat Ng - 18 River' && s.insert === 'Pat Ng\n18 River\n3065557777\n'));
+ok('autocomplete offers the Work street for a multi-location customer', multiSug.some(s => s.label === 'Pat Ng - 90 Broad' && s.insert === 'Pat Ng\n90 Broad\n3065557777\n'));
 ok('autocomplete offers Meet Cheesetoast', multiSug.some(s => /Meet: Cheesetoast Restaurant/.test(s.label)));
+eq('chip street strips city province and country', C.streetLineForChip('1234 Oak Rd, Regina, SK, Canada'), '1234 Oak Rd');
+eq('chip street keeps a unit plus street', C.streetLineForChip('Unit 4, 5678 Pine Ave, Saskatoon, Saskatchewan'), 'Unit 4, 5678 Pine Ave');
+eq('chip label falls back to the address type', C.customerSuggestLabel('Jane $30', '', 'Home'), 'Jane $30 - Home');
+eq('chip label uses the street when present', C.customerSuggestLabel('Jane $30', '1234 Oak Rd, Regina, SK', 'Home'), 'Jane $30 - 1234 Oak Rd');
+const twoHomes = C.coerceCustomer({
+  id: 'c-jane',
+  name: 'Jane $30',
+  first_name: 'Jane',
+  last_name: '$30',
+  addresses: [
+    { label: 'Home', text: '1234 Oak Rd, Regina, SK, Canada' },
+    { label: 'Home', text: '5678 Pine Ave, Saskatoon, SK' },
+    { label: 'Work', text: '90 Broad St, Regina, SK' },
+  ],
+});
+const janeSug = C.suggestComposer('Jane', [twoHomes], [], 4);
+ok('two Home addresses stay distinct by street', janeSug.some(s => s.label === 'Jane $30 - 1234 Oak Rd') && janeSug.some(s => s.label === 'Jane $30 - 5678 Pine Ave') && janeSug.some(s => s.label === 'Jane $30 - 90 Broad St'));
+ok('multi-address chips do not collapse to duplicate Home labels', janeSug.every(s => !/ · Home$/.test(s.label)));
 ok('name only choice still adds the phone on line 2', C.customerInsertChoices(multi, seedMeets).some(c => c.label === 'Name only' && c.insert === 'Pat Ng\n3065557777\n'));
 ok('work choice keeps address then phone', C.customerInsertChoices(multi, seedMeets).some(c => c.label === 'Work' && c.insert === 'Pat Ng\n90 Broad\n3065557777\n'));
 

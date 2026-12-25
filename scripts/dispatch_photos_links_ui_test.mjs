@@ -130,6 +130,9 @@ if (callSheetAfterPhone.open && callSheetAfterPhone.call && !callSheetAfterPhone
 else fail('tapping a post phone link opens the Call / Text sheet', JSON.stringify(callSheetAfterPhone));
 await page.click('#dsp-sheet #sheet-close');
 await delay(60);
+const callSheetClosed = await page.evaluate(() => !document.getElementById('dsp-sheet'));
+if (callSheetClosed) ok('Call / Text sheet closes from the top button');
+else fail('Call / Text sheet closes from the top button');
 
 await attachSamplePhoto('#dsp-photo-file');
 const composeThumbs = await page.evaluate(() => document.querySelectorAll('#dsp-compose-photos .dsp-photo-thumb').length);
