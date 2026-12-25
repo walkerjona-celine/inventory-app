@@ -9,8 +9,9 @@ import fs from 'node:fs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 8801;
 const ARTIFACTS = '/opt/cursor/artifacts';
-const PHONE = '306-555-0100';
-const DIGITS = '3065550100';
+const PHONE = '555-010-1234';
+const DIGITS = '5550101234';
+const NAME = 'Jane Doe';
 const DEFAULTS = [
   "I'm on my way!",
   'In 5 minutes',
@@ -55,10 +56,10 @@ await page.waitForFunction(() => [...document.querySelectorAll('button.big')].so
 await page.click('button[data-h="#/dispatch"]');
 await page.waitForSelector('#dsp-text');
 
-await page.$eval('#dsp-text', (el, phone) => {
-  el.value = 'Sample stop\n' + phone + '\nLeave at the door';
+await page.$eval('#dsp-text', (el, payload) => {
+  el.value = payload.name + '\n' + payload.phone + '\nLeave at the door';
   el.dispatchEvent(new Event('input', { bubbles: true }));
-}, PHONE);
+}, { name: NAME, phone: PHONE });
 await page.click('#dsp-post');
 await delay(150);
 
@@ -66,7 +67,7 @@ const phoneLink = await page.evaluate((digits) => {
   const card = document.querySelector('#dsp-feed article');
   const textBtn = card && card.querySelector('[data-phone-act="text"]');
   const callBtn = card && card.querySelector('[data-phone-act="call"]');
-  const bodyPhone = /306-555-0100/.test((card && card.querySelector('.dsp-text') && card.querySelector('.dsp-text').textContent) || '');
+  const bodyPhone = /555-010-1234/.test((card && card.querySelector('.dsp-text') && card.querySelector('.dsp-text').textContent) || '');
   return {
     textBtn: !!textBtn,
     callBtn: !!callBtn,
@@ -206,19 +207,163 @@ await page.waitForSelector('#dsp-sms-presets');
 const back = await page.evaluate(() => ({
   phone: (document.getElementById('dsp-call-phone') || {}).textContent || '',
   presets: document.querySelectorAll('#dsp-sms-presets .dsp-sms-preset').length,
+  close: !!document.getElementById('sheet-close'),
+  cancel: !!document.getElementById('sheet-cancel'),
 }));
 if (back.phone === PHONE && back.presets === 7) ok('Done returns to the Call / Text sheet');
 else fail('Done returns to the Call / Text sheet', JSON.stringify(back));
 
+async function sheetGone() {
+  await delay(120);
+  return page.evaluate(() => !document.getElementById('dsp-sheet') && !document.body.classList.contains('dsp-sheet-open') && !document.body.classList.contains('dsp-modal-lock'));
+}
+async function openCallText() {
+  if (await page.evaluate(() => !!document.getElementById('dsp-sheet'))) {
+    await page.keyboard.press('Escape');
+    await delay(80);
+  }
+  await page.click('#dsp-feed [data-phone-act="text"]');
+  await page.waitForSelector('#dsp-sheet .dsp-call-sheet #sheet-close');
+  await delay(100);
+}
+async function tapClose() {
+  const box = await page.$eval('#sheet-close', el => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.touchscreen.tap(box.x, box.y);
+}
+
+const touchReach = await page.evaluate(() => {
+  const btn = document.getElementById('sheet-close');
+  let reached = false;
+  const mark = () => { reached = true; };
+  document.addEventListener('touchend', mark);
+  btn.dispatchEvent(new Event('touchend', { bubbles: true }));
+  document.removeEventListener('touchend', mark);
+  const r = btn.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return {
+    reached,
+    hitClose: !!(hit && (hit.id === 'sheet-close' || (hit.closest && hit.closest('#sheet-close')))),
+    top: r.top,
+  };
+});
+if (touchReach.reached && touchReach.hitClose) ok('Call / Text close control stays hittable and does not swallow touchend');
+else fail('Call / Text close control stays hittable and does not swallow touchend', JSON.stringify(touchReach));
+
+await tapClose();
+if (await sheetGone()) ok('tapping × closes the Call / Text sheet');
+else fail('tapping × closes the Call / Text sheet');
+
+await openCallText();
+await page.click('#sheet-cancel');
+if (await sheetGone()) ok('Close button dismisses the Call / Text sheet');
+else fail('Close button dismisses the Call / Text sheet');
+
+await openCallText();
 const backdrop = await page.$eval('#dsp-sheet', el => {
   const r = el.getBoundingClientRect();
   return { x: r.left + 8, y: r.top + 8 };
 });
-await page.mouse.click(backdrop.x, backdrop.y);
-await delay(60);
-const dismissed = await page.evaluate(() => !document.getElementById('dsp-sheet'));
-if (dismissed) ok('tapping outside dismisses the Call / Text sheet');
-else fail('tapping outside dismisses the Call / Text sheet');
+await page.touchscreen.tap(backdrop.x, backdrop.y);
+if (await sheetGone()) ok('tapping outside dismisses the Call / Text sheet');
+else fail('tapping outside dismisses the Call / Text sheet', JSON.stringify(await page.evaluate(() => ({
+  sheet: !!document.getElementById('dsp-sheet'),
+  lock: document.body.classList.contains('dsp-modal-lock'),
+}))));
+
+await openCallText();
+await page.keyboard.press('Escape');
+if (await sheetGone()) ok('Escape closes the Call / Text sheet');
+else fail('Escape closes the Call / Text sheet', JSON.stringify(await page.evaluate(() => ({
+  sheet: !!document.getElementById('dsp-sheet'),
+  lock: document.body.classList.contains('dsp-modal-lock'),
+}))));
+
+await openCallText();
+await page.click('#dsp-sms-edit');
+await page.waitForSelector('#dsp-sms-editor, #dsp-sms-new');
+await tapClose();
+if (await sheetGone()) ok('tapping × closes the Edit templates sheet');
+else fail('tapping × closes the Edit templates sheet');
+
+await openCallText();
+await page.$eval('#dsp-call-go', a => a.addEventListener('click', e => e.preventDefault()));
+await page.tap('#dsp-call-go');
+await page.evaluate(() => {
+  window.__dspVisibleFrame = { top: 47, left: 0, width: 390, height: 520 };
+  window.dispatchEvent(new Event('resize'));
+  if (window.visualViewport) window.visualViewport.dispatchEvent(new Event('resize'));
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('pageshow'));
+});
+await delay(80);
+const afterResume = await page.evaluate(() => {
+  const btn = document.getElementById('sheet-close');
+  const wrap = document.getElementById('dsp-sheet');
+  if (!btn || !wrap) return { open: !!wrap, close: !!btn };
+  const r = btn.getBoundingClientRect();
+  const wr = wrap.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return {
+    open: true,
+    close: true,
+    inView: r.top >= wr.top - 1 && r.bottom <= wr.bottom + 1,
+    hitClose: !!(hit && (hit.id === 'sheet-close' || (hit.closest && hit.closest('#sheet-close')))),
+  };
+});
+if (afterResume.open && afterResume.close && afterResume.inView && afterResume.hitClose) ok('Call / Text stays closable after a Call tap and PWA resume');
+else fail('Call / Text stays closable after a Call tap and PWA resume', JSON.stringify(afterResume));
+await tapClose();
+if (await sheetGone()) ok('tapping × closes Call / Text after resume and viewport resize');
+else fail('tapping × closes Call / Text after resume and viewport resize');
+
+await openCallText();
+await page.evaluate(() => {
+  const btn = document.getElementById('sheet-close');
+  if (!btn) return;
+  btn.onclick = null;
+  btn._sheetClose = null;
+});
+await tapClose();
+if (await sheetGone()) ok('× still closes Call / Text if the button handler was lost');
+else fail('× still closes Call / Text if the button handler was lost');
+
+await page.click('#dsp-tabs [data-tab="customers"]');
+await page.waitForSelector('#dsp-cust-add');
+await page.click('#dsp-cust-add');
+await page.waitForSelector('#sheet-first');
+await page.type('#sheet-first', 'Jane');
+await page.type('#sheet-last', 'Doe');
+await page.type('.sheet-phone-num', PHONE);
+await page.click('#sheet-save');
+await page.waitForSelector('#dsp-customers a.dsp-tel');
+await page.click('#dsp-customers a.dsp-tel');
+await page.waitForSelector('#dsp-sheet .dsp-call-sheet #sheet-close');
+const fromCustomers = await page.evaluate(() => ({
+  title: (document.querySelector('#dsp-sheet h2') || {}).textContent || '',
+  phone: (document.getElementById('dsp-call-phone') || {}).textContent || '',
+}));
+if (fromCustomers.title === 'Call / Text' && fromCustomers.phone === PHONE) ok('Customers phone opens the Call / Text sheet');
+else fail('Customers phone opens the Call / Text sheet', JSON.stringify(fromCustomers));
+await tapClose();
+if (await sheetGone()) ok('tapping × closes Call / Text opened from Customers');
+else fail('tapping × closes Call / Text opened from Customers');
+
+await page.click('#dsp-tabs [data-tab="feed"]');
+await page.waitForSelector('#dsp-feed [data-phone-act="text"]');
+await openCallText();
+await page.reload({ waitUntil: 'networkidle0' });
+await page.waitForSelector('#dsp-tabs');
+const afterReload = await page.evaluate(() => ({
+  sheet: !!document.getElementById('dsp-sheet'),
+  lock: document.body.classList.contains('dsp-modal-lock'),
+  stored: Object.keys(localStorage).filter(k => /sheet|modal|call-text/i.test(k)),
+}));
+if (!afterReload.sheet && !afterReload.lock && afterReload.stored.length === 0) ok('reload does not restore a stuck Call / Text modal');
+else fail('reload does not restore a stuck Call / Text modal', JSON.stringify(afterReload));
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');

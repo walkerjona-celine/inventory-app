@@ -554,6 +554,7 @@
         ${blank ? `<a class="big alt dsp-blank-text" id="dsp-blank-text" href="${esc(blank)}">Custom text</a>` : ''}
         <div class="dsp-sms-presets" id="dsp-sms-presets">${presets}</div>
         <button type="button" class="big alt" id="dsp-sms-edit">Edit templates</button>
+        <button type="button" class="big alt" id="sheet-cancel">Close</button>
       </div>
     </div>`;
   }

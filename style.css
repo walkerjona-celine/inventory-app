@@ -531,11 +531,12 @@ body.night .dsp-import-bar { background: #161e2b; }
 .dsp-addr-link { color: #1f3a5f; font-weight: 800; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .dsp-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsp-miss, .dsp-pin-kind { font-weight: 800; color: #1e3a5f; }
-.dsp-sheet-wrap, .dsp-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10010; display: flex; align-items: flex-end; justify-content: center; padding: 12px; overflow: hidden; touch-action: none; box-sizing: border-box; }
+.dsp-sheet-wrap, .dsp-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10010; display: flex; align-items: flex-end; justify-content: center; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); overflow: hidden; touch-action: manipulation; box-sizing: border-box; }
 .dsp-sheet { width: 100%; max-width: 720px; max-height: 100%; min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; background: #fff; color: #1b1b1b; border-radius: 16px 16px 12px 12px; padding: 14px; z-index: 10011; position: relative; }
-.dsp-sheet-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.dsp-sheet-top { display: flex; align-items: center; gap: 10px; margin: -14px -14px 8px; padding: 14px 14px 8px; position: sticky; top: 0; z-index: 2; background: inherit; }
 .dsp-sheet-top h2 { margin: 0; flex: 1; }
-.dsp-sheet-close { min-width: 52px; min-height: 52px; border-radius: 12px; border: 2px solid var(--chrome-line); background: #fff; color: var(--chrome-line); font-size: 24px; font-weight: 800; }
+.dsp-sheet-close { min-width: 52px; min-height: 52px; border-radius: 12px; border: 2px solid var(--chrome-line); background: #fff; color: var(--chrome-line); font-size: 24px; font-weight: 800; touch-action: manipulation; cursor: pointer; position: relative; z-index: 3; }
+.dsp-sheet button, .dsp-sheet a.big, .dsp-sheet a.chip { touch-action: manipulation; }
 .dsp-sheet h2 { margin-top: 0; }
 .dsp-sheet textarea, .dsp-sheet select { width: 100%; min-height: 52px; font-size: 18px; }
 body.dsp-dir main { padding-bottom: 24px; }
@@ -545,6 +546,7 @@ body.night .dsp-tel { color: #9CC4EC; }
 body.night .dsp-addr-link { color: #9CC4EC; }
 body.night .dsp-miss, body.night .dsp-pin-kind { color: #9CC4EC; }
 body.night .dsp-sheet { background: #1D2127; color: #ECEFF4; border: 1px solid #2F3640; }
+body.night .dsp-sheet-top { background: #1D2127; }
 body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
