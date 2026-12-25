@@ -760,8 +760,11 @@
   function matchedFeedCustomer(post, customers) {
     const text = String((post && post.text) || '');
     const first = text.split('\n')[0].trim();
-    const byFirst = (customers || []).find(c => C.normText(c.name) === C.normText(first));
+    const list = (customers || []).map(c => (C.coerceCustomer ? C.coerceCustomer(c) : c));
+    const byFirst = list.find(c => C.customerNamesMatch ? C.customerNamesMatch(c.name, first) : C.normText(c.name) === C.normText(first));
     if (byFirst) return byFirst;
+    const byAlias = list.find(c => (c.aliases || []).some(alias => C.customerNamesMatch ? C.customerNamesMatch(alias, first) : C.normText(alias) === C.normText(first)));
+    if (byAlias) return byAlias;
     const resolved = C.resolvePostCustomer(text, customers);
     return resolved && resolved.saved ? resolved.customer : null;
   }
@@ -771,8 +774,20 @@
     if (/^\$\s*\d/.test(t) || /^\$/.test(t)) return true;
     if (/^\d+(?:\.\d+)?\s*(?:co|r|cf|boxes?|cartons?|pcs?)?$/i.test(t)) return true;
     if (C.phoneKey(t) && C.digits(t).length >= 7 && !/[A-Za-z]/.test(t)) return true;
-    if (customerName && C.normText(t) === C.normText(customerName)) return true;
+    if (customerName && (C.customerNamesMatch ? C.customerNamesMatch(t, customerName) : C.normText(t) === C.normText(customerName))) return true;
     return false;
+  }
+  function customerNameSpan(line, customer, linkName) {
+    if (customer && C.findCustomerNameInLine) {
+      const hit = C.findCustomerNameInLine(line, customer);
+      if (hit) return hit;
+    }
+    const raw = String(line || '');
+    const name = String(linkName || (customer && customer.name) || '');
+    if (!name) return null;
+    const idx = raw.toLowerCase().indexOf(name.toLowerCase());
+    if (idx < 0) return null;
+    return { start: idx, end: idx + name.length, text: raw.slice(idx, idx + name.length) };
   }
   function indexOfPhrase(hay, phrase) {
     const h = String(hay || '').toLowerCase();
@@ -950,13 +965,13 @@
   function feedLineHtml(line, ctx) {
     const raw = String(line || '');
     const ranges = [];
-    if (ctx.isFirst && ctx.linkName) {
-      const idx = raw.toLowerCase().indexOf(ctx.linkName.toLowerCase());
-      if (idx >= 0) {
+    if (ctx.isFirst && (ctx.linkName || ctx.customer)) {
+      const span = customerNameSpan(raw, ctx.customer, ctx.linkName);
+      if (span) {
         ranges.push({
-          start: idx,
-          end: idx + ctx.linkName.length,
-          html: `<a href="#" class="dsp-cust-link" data-cust="${esc(ctx.customerId)}">${esc(raw.slice(idx, idx + ctx.linkName.length))}</a>`,
+          start: span.start,
+          end: span.end,
+          html: `<a href="#" class="dsp-cust-link" data-cust="${esc(ctx.customerId)}">${esc(raw.slice(span.start, span.end))}</a>`,
         });
       }
     }
@@ -1042,7 +1057,7 @@
     const customer = matchedFeedCustomer(post, customers);
     const linkName = customer && customer.name ? customer.name : '';
     const first = rawLines[0] || '';
-    const nameOnFirst = !!(linkName && first.toLowerCase().indexOf(linkName.toLowerCase()) >= 0);
+    const nameOnFirst = !!(customer && customerNameSpan(first, customer, linkName));
     return rawLines.map((line, i) => {
       const html = feedLineHtml(line, {
         customer: customer,
@@ -1089,7 +1104,7 @@
     const customer = matchedFeedCustomer(post, customers);
     const linkName = customer && customer.name ? customer.name : '';
     const first = rawLines[0] || '';
-    const nameOnFirst = !!(linkName && first.toLowerCase().indexOf(linkName.toLowerCase()) >= 0);
+    const nameOnFirst = !!(customer && customerNameSpan(first, customer, linkName));
     const nameHtml = cardLineHtml(first, {
       customer: customer,
       meets: meets || [],

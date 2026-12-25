@@ -373,6 +373,26 @@
     }
   }
 
+  async function loadMeets() {
+    const C = root.DspContacts;
+    const coerce = C && C.coerceMeet ? C.coerceMeet : (v => v);
+    try {
+      const rows = await q(sb.from('app_settings').select('key,value').like('key', 'dsp:meet:%').limit(5000));
+      const out = [];
+      (rows || []).forEach(r => {
+        if (String(r.key || '').indexOf('dsp:meet:') !== 0) return;
+        let v; try { v = JSON.parse(r.value); } catch (e) { return; }
+        const item = coerce(v);
+        if (!item.id) item.id = String(r.key).slice(9);
+        out.push(item);
+      });
+      return out;
+    } catch (e) {
+      const cached = root.DspSync && DspSync.readCache ? DspSync.readCache() : null;
+      return (cached && cached.meets) || [];
+    }
+  }
+
   function escHtml(s) {
     if (typeof esc === 'function') return esc(s);
     return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -411,6 +431,9 @@
     suggestFromPointer: false,
     suggestFromPointerTimer: null,
     feedBound: false,
+    sheetOpen: false,
+    sheetLockUntil: 0,
+    meets: [],
     feedScrollProgrammatic: false,
     feedScrollProgrammaticTimer: null,
     postedRevealToken: 0,
@@ -873,9 +896,89 @@
     if (topBtn) topBtn.onclick = () => { cancelPostedReveal(); pinFeedToTop(); paintJump(); };
   }
 
+  function customerById(custId) {
+    const C = root.DspContacts;
+    const id = String(custId || '');
+    if (!id) return null;
+    const hit = (ui.customers || []).find(c => c && String(c.id) === id);
+    if (!hit) return null;
+    return C && C.coerceCustomer ? C.coerceCustomer(hit) : hit;
+  }
+
+  function closeContactSheet() {
+    const wrap = document.getElementById('dsp-sheet');
+    if (wrap) wrap.remove();
+    ui.sheetOpen = false;
+    document.body.classList.remove('dsp-sheet-open');
+    document.body.classList.remove('dsp-modal-lock');
+  }
+
+  function bindContactSheet() {
+    const wrap = document.getElementById('dsp-sheet');
+    if (!wrap) return;
+    const close = e => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      closeContactSheet();
+    };
+    wrap.addEventListener('click', e => {
+      if (e.target !== wrap) return;
+      if (Date.now() < (ui.sheetLockUntil || 0)) return;
+      close(e);
+    });
+    const closeBtn = document.getElementById('sheet-close');
+    const cancel = document.getElementById('sheet-cancel');
+    if (closeBtn) {
+      closeBtn.onclick = close;
+      closeBtn.addEventListener('pointerup', e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        close(e);
+      });
+    }
+    if (cancel) cancel.onclick = close;
+    const edit = document.getElementById('dsp-contact-edit');
+    if (edit) edit.remove();
+  }
+
+  function openContactSheet(custId) {
+    const card = customerById(custId);
+    if (!card || !root.DspDir || !DspDir.contactSheetHtml) return;
+    closeContactSheet();
+    document.body.insertAdjacentHTML('beforeend', DspDir.contactSheetHtml(card, ui.meets || []));
+    ui.sheetOpen = true;
+    document.body.classList.add('dsp-sheet-open');
+    bindContactSheet();
+  }
+
+  function onCustomerNameTap(e) {
+    const link = e.target && e.target.closest && e.target.closest('.dsp-cust-link');
+    if (!link) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'pointerup' && e.pointerType === 'mouse' && e.button !== 0) return;
+    if (Date.now() < (ui.sheetLockUntil || 0)) return;
+    ui.sheetLockUntil = Date.now() + 450;
+    openContactSheet(link.dataset.cust);
+  }
+
+  function bindCustomerNameLinks(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.dsp-cust-link').forEach(link => {
+      link.addEventListener('click', onCustomerNameTap);
+      // iPhone Safari / Home Screen can follow href="#" and jump the list to the top.
+      link.addEventListener('pointerup', e => {
+        if (e.pointerType === 'mouse') return;
+        onCustomerNameTap(e);
+      });
+    });
+  }
+
   function bindFeed() {
     const app = document.getElementById('app');
     if (!app) return;
+    bindCustomerNameLinks(app);
     app.querySelectorAll('[data-pwo-edit-btn]').forEach(btn => {
       btn.onclick = () => {
         const post = ui.posts.find(p => p.id === btn.dataset.pwoEditBtn);
@@ -1002,6 +1105,7 @@
     ui.editingId = '';
     ui.feedBound = false;
     ui.suggestHold = null;
+    closeContactSheet();
     cancelPostedReveal();
   }
 
@@ -1016,10 +1120,12 @@
     if (app) app.innerHTML = '<p class="muted">Loading…</p>';
     try {
       ui.customers = await loadCustomers();
+      ui.meets = await loadMeets();
       ui.posts = await loadAll();
     } catch (e) {
       ui.posts = [];
       ui.customers = [];
+      ui.meets = [];
       if (!missingTable(e) && typeof fail === 'function') fail(e);
     }
     paintShell();
@@ -1036,7 +1142,7 @@
     key, likePattern, idFromKey, isPostKey, newId, trimText, isEmptyText,
     parse, blankPost, serialize, indexRows, sortPosts, findByDispatchId,
     firstNonEmptyLine, sortName, matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, looksLikeDateLine, formatFromDispatch,
-    buildFromDispatch, loadAll, save, saveAll, remove, ensureFromDispatch, loadCustomers,
+    buildFromDispatch, loadAll, save, saveAll, remove, ensureFromDispatch, loadCustomers, loadMeets,
     suggestComposer, applyComposerInsert,
     viewPeopleWhoOwe, homeTileHtml, pwoTeardown,
   };

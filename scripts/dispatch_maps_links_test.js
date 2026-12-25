@@ -141,5 +141,16 @@ ok('Meet Spot card body puts the customer name above the Meet Spot', paidBody.in
 ok('Meet Spot card body keeps products, $240, and notes under the address', paidBody.indexOf('200 River Rd') < paidBody.indexOf('4 CO') && paidBody.indexOf('4 CO') < paidBody.indexOf('$240') && paidBody.indexOf('$240') < paidBody.indexOf('Leave at the desk'));
 eq('Meet Spot replace keeps a $240 line', C.replaceMeetSpotInText('Alex Park\nRiverfront Hotel\n4 CO\n4 CL\n$240', { name: 'Riverfront Hotel' }, [riverMeet], alex).text, 'Alex Park\nRiverfront Hotel\n4 CO\n4 CL\n$240');
 
+const pairCustomers = [
+  C.coerceCustomer({ id: 'c-pair', name: 'Alex and Sam 30$', phones: ['(555) 123-4567'] }),
+  C.coerceCustomer({ id: 'c-sam', name: 'Sam', phones: ['(555) 000-1111'] }),
+];
+const pairPost = D.postTextHtml({ text: 'Alex & Sam\n2 boxes\n$40' }, pairCustomers, []);
+ok('Alex & Sam highlights the full typed name against Alex and Sam 30$', /class="dsp-cust-link"[^>]*data-cust="c-pair"/.test(pairPost) && />Alex &amp; Sam</.test(pairPost));
+ok('Alex & Sam does not highlight only Sam', !/>Sam<\/a>/.test(pairPost));
+eq('Alex & Sam resolves the pair phone, not the separate Sam phone', D.collectPostPhones({ text: 'Alex & Sam\n2 boxes' }, pairCustomers).map(p => p.digits).join(','), '5551234567');
+const pairAndPost = D.postTextHtml({ text: 'Alex and Sam\n2 boxes\n$40' }, pairCustomers, []);
+ok('Alex and Sam still links the fuller saved contact', /data-cust="c-pair"/.test(pairAndPost) && />Alex and Sam</.test(pairAndPost));
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all maps link checks passed');

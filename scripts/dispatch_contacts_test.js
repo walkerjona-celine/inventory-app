@@ -400,5 +400,18 @@ ok('typing a meet spot name still offers meet spots', meetNameSug.some(s => s.ki
 ok('meet spot typing does not switch the row to product-only', meetNameSug.every(s => s.kind !== 'product'));
 eq('tapping a product bubble still completes the code after a quantity', C.applyComposerInsert(laterQtyC, laterQtyC.length, 'CF', 'product').text, 'Sam Lee\n44 Pine\n3 CF');
 
+const pairCustomers = [
+  C.coerceCustomer({ id: 'pair', name: 'Alex and Sam 30$', phones: ['(555) 123-4567'] }),
+  C.coerceCustomer({ id: 'sam-only', name: 'Sam', phones: ['(555) 000-1111'] }),
+];
+eq('ampersand and and normalize to the same customer key', C.customerNameKey('Alex & Sam'), C.customerNameKey('Alex and Sam 30$'));
+eq('Alex & Sam matches the fuller Alex and Sam 30$ contact', C.resolvePostCustomer('Alex & Sam', pairCustomers).customer.id, 'pair');
+eq('Alex and Sam still matches Alex and Sam 30$', C.resolvePostCustomer('Alex and Sam', pairCustomers).customer.id, 'pair');
+eq('a lone Sam post still matches the Sam contact', C.resolvePostCustomer('Sam', pairCustomers).customer.id, 'sam-only');
+ok('Alex & Sam does not fall back to the separate Sam contact', C.findCustomerInText('Alex & Sam\n2 boxes', pairCustomers).id === 'pair');
+eq('highlight span keeps the typed Alex & Sam wording', C.findCustomerNameInLine('Alex & Sam', pairCustomers[0]).text, 'Alex & Sam');
+ok('suggestion bubbles still offer Alex and Sam 30$ for Alex &', C.suggestComposer('Alex &', pairCustomers, [], 6).some(s => s.kind === 'customer' && /Alex and Sam 30\$/.test(s.label)));
+ok('suggestion bubbles still offer Alex and Sam 30$ for Alex and Sam', C.suggestComposer('Alex and Sam', pairCustomers, [], 'Alex and Sam'.length).some(s => s.kind === 'customer' && s.id === 'pair'));
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
