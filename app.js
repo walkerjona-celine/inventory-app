@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261225b';
+const APP_VERSION = 'v20261225c';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -37,6 +37,9 @@ function toast(msg, ms = 5000) {
   t.hidden = false;
   clearTimeout(t._h);
   t._h = setTimeout(hideToast, ms);
+  if (window.WarningHorn) {
+    try { WarningHorn.playIfFailedSave(msg); } catch (e) { /* the toast still shows */ }
+  }
 }
 function setHead(title, home = true) { document.getElementById('title').textContent = title; document.getElementById('homeBtn').hidden = !home; document.getElementById('who').textContent = S.name; }
 let leaveGuard = null;
@@ -137,7 +140,8 @@ function watchUnsaved(kind, loc) {
   const start = formSnap();
   leaveGuard = () => {
     if (formSnap() === start) return true;
-    return confirm(loc ? `You haven't saved this ${kind} for ${loc}. Leave without saving?` : `You haven't saved this ${kind}. Leave without saving?`);
+    const ask = loc ? `You haven't saved this ${kind} for ${loc}. Leave without saving?` : `You haven't saved this ${kind}. Leave without saving?`;
+    return (window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn(ask) : confirm(ask);
   };
 }
 function fail(e) { console.error(e); toast('Problem: ' + (e.message || e), 6000); }
@@ -468,7 +472,8 @@ function bindNotesEditor(date, note, editing) {
     const start = box.value;
     leaveGuard = () => {
       if (box.value === start) return true;
-      return confirm('You haven\'t saved these notes. Leave without saving?');
+      const ask = 'You haven\'t saved these notes. Leave without saving?';
+      return (window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn(ask) : confirm(ask);
     };
     saveBtn.onclick = async () => {
       saveBtn.disabled = true;
@@ -1615,6 +1620,9 @@ function confirmProductEdit() {
     </div>`;
     document.body.appendChild(wrap);
     document.body.classList.add('pe-warn-open');
+    if (window.WarningHorn) {
+      try { WarningHorn.play(); } catch (e) { /* the warning still shows */ }
+    }
     wrap.addEventListener('click', e => { if (e.target === wrap) closeProductEditWarn(false); });
     document.getElementById('pe-warn-cancel').onclick = () => closeProductEditWarn(false);
     document.getElementById('pe-warn-edit').onclick = () => closeProductEditWarn(true);
@@ -2247,7 +2255,7 @@ function mainPayForm(r, backLedger = false) {
   const upd = () => { const a = parseMoney(el('mp-amt').value); el('mp-tot').innerHTML = a > 0 ? `Payment <b>${money(a)}</b>` : ''; };
   el('mp-amt').oninput = upd; upd();
   const start = snap();
-  leaveGuard = () => snap() === start || confirm("You haven't saved this payment. Leave without saving?");
+  leaveGuard = () => snap() === start || ((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn("You haven't saved this payment. Leave without saving?") : confirm("You haven't saved this payment. Leave without saving?"));
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   el('mp-save').onclick = async () => {
     const dt = el('mp-date').value;

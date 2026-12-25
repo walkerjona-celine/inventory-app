@@ -19,15 +19,16 @@ ok('approved clip is in sounds/cha-ching.mp3', fs.existsSync(path.join(ROOT, 'so
 ok('clip is a non-empty mp3', fs.statSync(path.join(ROOT, 'sounds/cha-ching.mp3')).size > 1000);
 eq('helper points at the approved clip', C.SRC, 'sounds/cha-ching.mp3');
 
-eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225b');
-eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225b');
-eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225b');
-ok('index.html cache-buster is v20261225b', /style\.css\?v=v20261225b/.test(read('index.html')) && /sounds\.js\?v=v20261225b/.test(read('index.html')));
+eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225c');
+eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225c');
+eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225c');
+ok('index.html cache-buster is v20261225c', /style\.css\?v=v20261225c/.test(read('index.html')) && /sounds\.js\?v=v20261225c/.test(read('index.html')));
 ok('index.html no longer uses v20261225a', read('index.html').indexOf('v20261225a') < 0);
 
 const sw = read('sw.js');
-ok('service worker precaches the cha-ching clip', sw.indexOf("SOUND_PATH = 'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(SOUND_URL\)/.test(sw));
-ok('service worker serves the cached clip', /isChaChingRequest/.test(sw) && /cache\.match\(SOUND_URL, \{ ignoreSearch: true \}\)/.test(sw));
+ok('service worker precaches the cha-ching clip', sw.indexOf("'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(url\)/.test(sw));
+ok('service worker precaches the warning horn', sw.indexOf("'sounds/warning-horn.mp3'") >= 0);
+ok('service worker serves the cached clip', /soundPathFor/.test(sw) && /cache\.match\(soundUrl, \{ ignoreSearch: true \}\)/.test(sw));
 ok('sound helper resolves the clip beside sounds.js', /sounds\\\.js/.test(read('sounds.js')) && /assetBase\(\) \+ file/.test(read('sounds.js')));
 
 const dispatch = read('dispatch.js');

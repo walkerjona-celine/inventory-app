@@ -1,24 +1,24 @@
-/* Depot service worker: Dispatch Web Push, Home Screen icon badge, notification tap, and cha-ching precache. */
-const APP_VERSION = 'v20261225b';
+/* Depot service worker: Dispatch Web Push, Home Screen icon badge, notification tap, and sound precache. */
+const APP_VERSION = 'v20261225c';
 const DISPATCH_URL = './#/dispatch';
 const ICON = './icons/icon-192.png';
 const SOUND_CACHE = 'depot-sounds-' + APP_VERSION;
-const SOUND_PATH = 'sounds/cha-ching.mp3';
-const SOUND_URL = './' + SOUND_PATH;
+const SOUND_PATHS = ['sounds/cha-ching.mp3', 'sounds/warning-horn.mp3'];
+const SOUND_URLS = SOUND_PATHS.map(path => './' + path);
 
-function isChaChingRequest(request) {
+function soundPathFor(request) {
   try {
     const url = new URL(request.url);
-    return url.pathname.endsWith('/' + SOUND_PATH) || url.pathname.endsWith(SOUND_PATH);
-  } catch (e) { return false; }
+    return SOUND_PATHS.find(path => url.pathname.endsWith('/' + path) || url.pathname.endsWith(path)) || '';
+  } catch (e) { return ''; }
 }
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     try {
       const cache = await caches.open(SOUND_CACHE);
-      await cache.add(SOUND_URL);
-    } catch (e) { /* the clip can still load from the network */ }
+      await Promise.all(SOUND_URLS.map(url => cache.add(url).catch(() => {})));
+    } catch (e) { /* the clips can still load from the network */ }
     await self.skipWaiting();
   })());
 });
@@ -34,15 +34,17 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (isChaChingRequest(event.request)) {
+  const soundPath = soundPathFor(event.request);
+  if (soundPath) {
+    const soundUrl = './' + soundPath;
     event.respondWith((async () => {
       const cache = await caches.open(SOUND_CACHE);
-      const cached = await cache.match(SOUND_URL, { ignoreSearch: true });
+      const cached = await cache.match(soundUrl, { ignoreSearch: true });
       if (cached) return cached;
       try {
         const fresh = await fetch(event.request);
         if (fresh && fresh.ok) {
-          try { await cache.put(SOUND_URL, fresh.clone()); } catch (e) { /* play from the network copy */ }
+          try { await cache.put(soundUrl, fresh.clone()); } catch (e) { /* play from the network copy */ }
         }
         return fresh;
       } catch (e) {

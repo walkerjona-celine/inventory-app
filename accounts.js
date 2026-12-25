@@ -539,7 +539,7 @@ function viewAcctDelivery(id, entryId) {
   copyBtn();
   const snap = () => JSON.stringify([el('ae-date').value, status, el('ae-where').value, el('ae-notes').value, lines]);
   const startSnap = snap();
-  leaveGuard = () => snap() === startSnap || confirm("You haven't saved this delivery. Leave without saving?");
+  leaveGuard = () => snap() === startSnap || ((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn("You haven't saved this delivery. Leave without saving?") : confirm("You haven't saved this delivery. Leave without saving?"));
   el('ae-save').onclick = async () => {
     const dt = el('ae-date').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
     const clues = old && old.clues ? old.clues : {};   // stored price clues are kept as they were
@@ -635,7 +635,7 @@ function viewAcctPayment(id, entryId) {
   }
   const snap = () => JSON.stringify([el('ae-date').value, el('ae-pay') ? el('ae-pay').value : '', el('ae-paidto') ? el('ae-paidto').value : '', el('ae-notes').value]);
   const startSnap = snap();
-  leaveGuard = () => snap() === startSnap || confirm("You haven't saved this payment. Leave without saving?");
+  leaveGuard = () => snap() === startSnap || ((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn("You haven't saved this payment. Leave without saving?") : confirm("You haven't saved this payment. Leave without saving?"));
   el('ae-save').onclick = async () => {
     const dt = el('ae-date').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
     const notes = el('ae-notes').value.trim();
