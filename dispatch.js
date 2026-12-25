@@ -537,6 +537,8 @@ const DspUI = {
       composeOpen: false,
       suggestHold: null,
       editSuggestHold: null,
+      suggestFromPointer: false,
+      suggestFromPointerTimer: 0,
       alerts: {},
       localTouch: {},
       syncing: false,
@@ -729,10 +731,12 @@ const DspUI = {
     }
     function bindSuggestChips(wrap, el, holdKey, afterInsert) {
       wrap.querySelectorAll('[data-insert]').forEach(btn => {
-        btn.onmousedown = e => { e.preventDefault(); };
-        btn.onclick = e => {
-          e.preventDefault();
-          e.stopPropagation();
+        let hold = null;
+        const apply = e => {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
           const next = DspContacts.applyComposerInsert(el.value, el.selectionStart, btn.dataset.insert, btn.dataset.kind);
           el.value = next.text;
           el.focus();
@@ -740,6 +744,41 @@ const DspUI = {
           state[holdKey] = snapshotHold(el);
           if (afterInsert) afterInsert();
         };
+        // iPhone Safari / Home Screen can skip click after the textarea blurs or the
+        // keyboard resizes Edit post. Insert on a clean pointer tap, and keep click
+        // as the desktop / accessibility fallback. A click that follows that pointer
+        // tap must not insert twice.
+        btn.addEventListener('pointerdown', e => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          if (e.pointerType === 'mouse') e.preventDefault();
+          state.suggestFromPointer = false;
+          hold = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+        });
+        btn.addEventListener('pointermove', e => {
+          if (!hold || hold.id !== e.pointerId) return;
+          if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) hold.moved = true;
+        });
+        btn.addEventListener('pointerup', e => {
+          const h = hold;
+          hold = null;
+          if (!h || h.id !== e.pointerId || h.moved) return;
+          apply(e);
+          state.suggestFromPointer = true;
+          clearTimeout(state.suggestFromPointerTimer);
+          state.suggestFromPointerTimer = setTimeout(() => { state.suggestFromPointer = false; }, 400);
+        });
+        btn.addEventListener('pointercancel', () => { hold = null; });
+        btn.addEventListener('click', e => {
+          if (state.suggestFromPointer) {
+            state.suggestFromPointer = false;
+            if (e) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+            return;
+          }
+          apply(e);
+        });
       });
     }
     function paintSuggest() {
@@ -4220,6 +4259,7 @@ const DspUI = {
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
+            state.suggestFromPointer = false;
             rememberEditCaret(ta);
             pause();
             paintEditSuggest();
@@ -5050,6 +5090,7 @@ const DspUI = {
     });
     text.addEventListener('input', () => {
       state.suggestHold = null;
+      state.suggestFromPointer = false;
       rememberComposeCaret();
       pause();
       paintSuggest();

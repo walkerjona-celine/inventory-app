@@ -311,9 +311,9 @@ body.night .prod-edit-link { color: #9AA4B2; }
 .dsp-actions .go-save { background: #2563eb; color: #fff; border-color: #2563eb; }
 .dsp-actions .go-quiet { background: #fff; }
 .dsp-edit { width: 100%; min-height: 96px; font-size: 16px; line-height: 1.35; }
-.dsp-edit-suggest-wrap { margin: 6px 0 0; flex: 0 0 auto; max-height: 88px; overflow: auto; }
+.dsp-edit-suggest-wrap { margin: 6px 0 0; flex: 0 0 auto; max-height: 88px; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
 .dsp-edit-suggest-wrap .dsp-suggest { padding: 0 0 4px; }
-.dsp-edit-tools { display: flex; gap: 8px; margin: 8px 0 0; flex-wrap: wrap; }
+.dsp-edit-tools { display: flex; gap: 8px; margin: 8px 0 0; flex-wrap: wrap; max-width: 100%; }
 .dsp-edit-tools .chip { min-height: 44px; font-weight: 800; }
 html.dsp-modal-lock, body.dsp-modal-lock { overflow: hidden; height: 100%; overscroll-behavior: none; }
 body.dsp-modal-lock { position: fixed; left: 0; right: 0; width: 100%; }
@@ -321,18 +321,19 @@ body.dsp-modal-lock { position: fixed; left: 0; right: 0; width: 100%; }
   position: fixed; z-index: 9999; left: 0; right: 0; top: 0;
   display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
   padding: max(12px, env(safe-area-inset-top)) 0 max(8px, env(safe-area-inset-bottom));
-  background: rgba(0,0,0,.45); touch-action: none; box-sizing: border-box;
+  background: rgba(0,0,0,.45); touch-action: manipulation; box-sizing: border-box;
+  overflow-x: hidden; max-width: 100%;
 }
 .dsp-edit-backdrop { position: absolute; inset: 0; z-index: 9999; background: rgba(0,0,0,.45); touch-action: none; }
 .dsp-edit-top { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; flex: 0 0 auto; }
 .dsp-edit-top h2 { margin: 0; flex: 1; font-size: 20px; }
 .dsp-edit-top .dsp-sheet-close { min-width: 44px; min-height: 44px; }
-.dsp-edit-body { flex: 1 1 auto; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+.dsp-edit-body { flex: 1 1 auto; min-height: 0; min-width: 0; max-width: 100%; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .dsp-card.dsp-editing .dsp-edit-body { display: flex; flex-direction: column; }
 .dsp-card.dsp-editing {
   position: relative; z-index: 10000; margin: 0 auto; display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 16px 40px rgba(0,0,0,.28); padding: 10px 12px;
-  width: 100%; max-width: none; height: 100%; max-height: 100%; flex: 1 1 auto; min-height: 0;
+  width: 100%; max-width: 100%; height: 100%; max-height: 100%; flex: 1 1 auto; min-height: 0; min-width: 0;
   border-radius: 0; border-left: 0; border-right: 0;
 }
 .dsp-card.dsp-editing .dsp-edit {
@@ -341,7 +342,7 @@ body.dsp-modal-lock { position: fixed; left: 0; right: 0; width: 100%; }
 }
 .dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit { min-height: 100px; }
 .dsp-card.dsp-editing .dsp-edit-tools {
-  flex: 0 0 auto; flex-wrap: wrap; align-items: center; margin: 6px 0 0;
+  flex: 0 0 auto; flex-wrap: wrap; align-items: center; margin: 6px 0 0; max-width: 100%; min-width: 0;
 }
 .dsp-card.dsp-editing .dsp-edit-tools .chip { min-height: 40px; flex: 0 0 auto; padding: 6px 12px; font-size: 15px; }
 .dsp-edit-park { flex: 0 0 auto; margin: 6px 0 0; }
@@ -354,19 +355,24 @@ body.dsp-modal-lock { position: fixed; left: 0; right: 0; width: 100%; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-edit-park-now { font-size: 13px; }
 body.night .dsp-edit-park-now { color: #9CC4EC; }
 body.night .dsp-edit-parkbox input[type=date] { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
-.dsp-card.dsp-editing .dsp-edit-time-field {
-  flex: 1 1 auto; margin: 0; min-width: 0; flex-direction: row; align-items: center; gap: 6px;
+.dsp-card.dsp-editing .dsp-edit-time-field,
+.dsp-card.dsp-editing .dsp-edit-meet-time-field {
+  flex: 1 1 100%; margin: 0; min-width: 0; max-width: 100%; width: 100%;
+  flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;
 }
-.dsp-card.dsp-editing .dsp-edit-time-field input { width: auto; flex: 1 1 auto; min-width: 0; min-height: 40px; font-size: 16px; }
+.dsp-card.dsp-editing .dsp-edit-time-field input,
+.dsp-card.dsp-editing .dsp-edit-meet-time-field input {
+  width: auto; flex: 1 1 8rem; min-width: 0; max-width: 100%; min-height: 40px; font-size: 16px;
+}
 .dsp-edit-time-label { flex: 0 0 auto; white-space: nowrap; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-edit-time-label { display: none; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-edit-tools { margin-top: 4px; gap: 6px; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-tools .chip,
 .dsp-edit-wrap.dsp-edit-tight .dsp-meet-time-clear { min-height: 40px; padding: 4px 10px; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-time-field,
-.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-meet-time-field { flex: 1 1 42%; margin: 0; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-meet-time-field { flex: 1 1 100%; margin: 0; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-time-field input,
-.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-meet-time-field input { min-height: 40px; }
+.dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing .dsp-edit-meet-time-field input { min-height: 40px; max-width: 100%; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-edit-park-now { display: none; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-edit-top { margin-bottom: 6px; }
 .dsp-edit-wrap.dsp-edit-tight .dsp-card.dsp-editing { padding: 8px 10px; }
@@ -551,8 +557,8 @@ body.night .dsp-sheet-wrap { background: rgba(18,20,23,.75); }
 body.night .dsp-sheet-close { background: #1D2127; color: #ECEFF4; border-color: #2F3640; }
 
 /* Phase 3 map, composer suggestions, typed phones (v20261222j) */
-.dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; }
-.dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: min(86vw, 22rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsp-suggest { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; touch-action: pan-x; max-width: 100%; }
+.dsp-suggest-chip { flex: 0 0 auto; min-height: 44px; font-size: 15px; max-width: min(86vw, 22rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; }
 .dsp-suggest-product { display: inline-flex; align-items: baseline; gap: 8px; }
 .dsp-suggest-product strong { font-size: 18px; font-weight: 800; letter-spacing: .02em; }
 .dsp-suggest-product .muted { font-size: 13px; }
