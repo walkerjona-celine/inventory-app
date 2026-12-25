@@ -19,7 +19,7 @@ const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 ok('approved horn is in sounds/warning-horn.mp3', fs.existsSync(path.join(ROOT, 'sounds/warning-horn.mp3')));
 ok('horn clip is a non-empty mp3', fs.statSync(path.join(ROOT, 'sounds/warning-horn.mp3')).size > 1000);
 eq('helper points at the approved horn', H.SRC, 'sounds/warning-horn.mp3');
-eq('cha-ching helper is unchanged', sounds.SRC, 'sounds/cha-ching.mp3');
+eq('Cha-Ching helper is unchanged', sounds.SRC, 'sounds/cha-ching.mp3');
 
 ok('Could not save messages match', H.isFailedSave('Could not save that post.'));
 ok('Could not save access matches', H.isFailedSave('Could not save access.'));
@@ -39,7 +39,7 @@ ok('Undo / Send back to Active plays the horn', /undoSheetHtml\(\)/.test(dispatc
 ok('Dispatch delete post still asks to confirm', /confirm\('Delete this post\?'\)/.test(dispatch));
 ok('Dispatch delete post does not sound the horn', !/confirmWithHorn\('Delete this post\?'\)/.test(dispatch));
 ok('Dispatch delete customer asks with the horn', /confirmWithHorn\('Delete this customer card\?'\)/.test(dispatch));
-ok('Paid close-out still plays cha-ching', /ChaChing\.play\(\)/.test(dispatch));
+ok('Paid close-out still plays Cha-Ching', /ChaChing\.play\(\)/.test(dispatch));
 
 const pwo = read('people-who-owe.js');
 ok('People Who Owe leave-without-saving asks with the horn', /confirmWithHorn\('Leave without saving this post\?'\)/.test(pwo));
@@ -48,7 +48,9 @@ ok('People Who Owe delete does not sound the horn', !/confirmWithHorn\('Delete t
 ok('leave-without-saving guards use the horn confirm', /confirmWithHorn\("You haven't saved this payment/.test(read('accounts.js')) && /Leave without saving\?/.test(read('app.js')));
 
 const sw = read('sw.js');
-ok('service worker precaches the horn beside cha-ching', sw.indexOf("'sounds/warning-horn.mp3'") >= 0 && sw.indexOf("'sounds/cha-ching.mp3'") >= 0);
+ok('service worker precaches the horn beside Cha-Ching', sw.indexOf("'sounds/warning-horn.mp3'") >= 0 && sw.indexOf("'sounds/cha-ching.mp3'") >= 0);
+
+ok('horn helper plays through Web Audio', /decodeAudioData/.test(read('sounds.js')) && /sounds\/warning-horn\.mp3/.test(read('sounds.js')));
 
 let playCalls = 0;
 global.Audio = function () {
@@ -68,10 +70,10 @@ global.Audio = function () {
 ok('horn play() stays silent when the browser blocks audio', (() => {
   try { H.play(); return true; } catch (e) { return false; }
 })());
-ok('blocked horn play still attempted HTML audio', playCalls >= 1);
 ok('playIfFailedSave stays silent on a blocked horn', (() => {
   try { return H.playIfFailedSave('Could not save that.') === true; } catch (e) { return false; }
 })());
+ok('blocked horn play still attempted HTML audio fallback when Web Audio is missing', playCalls >= 1);
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

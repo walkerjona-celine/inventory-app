@@ -1,4 +1,4 @@
-/* Browser checks that Paid and Account payments request the cha-ching clip. */
+/* Browser checks that Paid and Account payments request the Cha-Ching clip. */
 import puppeteer from '/tmp/pw/node_modules/puppeteer-core/lib/esm/puppeteer/puppeteer-core.js';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -53,12 +53,15 @@ const resolved = await page.evaluate(async () => {
   return { url, status };
 });
 if (/\/sounds\/cha-ching\.mp3/.test(resolved.url) && resolved.url.indexOf('/scripts/sounds/') < 0 && resolved.status === 200)
-  ok('harness resolves cha-ching.mp3 beside sounds.js');
-else fail('harness resolves cha-ching.mp3 beside sounds.js', JSON.stringify(resolved));
+  ok('harness resolves Cha-Ching beside sounds.js');
+else fail('harness resolves Cha-Ching beside sounds.js', JSON.stringify(resolved));
 
 await page.evaluate(() => {
   window.__chaPlays = 0;
   window.__chaSrc = [];
+  window.__htmlAudioConstructs = 0;
+  window.__htmlAudioPlays = 0;
+  window.__clipStarts = 0;
   const orig = window.ChaChing && ChaChing.play;
   if (orig) {
     ChaChing.play = function () {
@@ -69,14 +72,29 @@ await page.evaluate(() => {
   }
   const NativeAudio = window.Audio;
   window.Audio = function (src) {
+    window.__htmlAudioConstructs += 1;
     const audio = src ? new NativeAudio(src) : new NativeAudio();
     const play = audio.play.bind(audio);
     audio.play = function () {
-      window.__audioPlays = (window.__audioPlays || 0) + 1;
+      window.__htmlAudioPlays += 1;
       return play().catch(() => {});
     };
     return audio;
   };
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC && AC.prototype && AC.prototype.createBufferSource) {
+    const origSource = AC.prototype.createBufferSource;
+    AC.prototype.createBufferSource = function () {
+      const node = origSource.call(this);
+      const start = node.start.bind(node);
+      node.start = function () {
+        const dur = node.buffer && node.buffer.duration || 0;
+        if (dur > 0.05) window.__clipStarts += 1;
+        return start.apply(this, arguments);
+      };
+      return node;
+    };
+  }
 });
 
 await page.click('button[data-h="#/dispatch"]');
@@ -121,38 +139,51 @@ const paidPlay = await page.evaluate(() => ({
   badge: (([...document.querySelectorAll('#dsp-feed article')].find(node => /Alex Park/.test(node.innerText || '')) || {}).innerText || ''),
 }));
 if (paidPlay.plays === plays0 + 1 && /cha-ching\.mp3/.test(paidPlay.src) && /Paid/.test(paidPlay.badge))
-  ok('Marking a delivery Paid plays cha-ching');
-else fail('Marking a delivery Paid plays cha-ching', JSON.stringify(paidPlay));
+  ok('Marking a delivery Paid plays Cha-Ching');
+else fail('Marking a delivery Paid plays Cha-Ching', JSON.stringify(paidPlay));
+await delay(150);
+const paidAudio = await page.evaluate(() => ({
+  htmlConstructs: window.__htmlAudioConstructs || 0,
+  htmlPlays: window.__htmlAudioPlays || 0,
+  clipStarts: window.__clipStarts || 0,
+  media: navigator.mediaSession ? { metadata: navigator.mediaSession.metadata, state: navigator.mediaSession.playbackState } : null,
+}));
+if (paidAudio.htmlConstructs === 0 && paidAudio.htmlPlays === 0 && paidAudio.clipStarts >= 1)
+  ok('Paid Cha-Ching uses Web Audio and never starts HTML audio');
+else fail('Paid Cha-Ching uses Web Audio and never starts HTML audio', JSON.stringify(paidAudio));
+if (!paidAudio.media || (!paidAudio.media.metadata && (paidAudio.media.state === 'none' || paidAudio.media.state === undefined)))
+  ok('Paid Cha-Ching does not claim the media session');
+else fail('Paid Cha-Ching does not claim the media session', JSON.stringify(paidAudio.media));
 await page.screenshot({ path: ARTIFACTS + '/dispatch_paid_cha_ching.png' });
 
 await closeWith('Sam Rivera\n$25 e-transfer', 'Paid e-transfer');
 const wirePlay = await page.evaluate(() => window.__chaPlays);
-if (wirePlay === paidPlay.plays + 1) ok('Paid e-transfer plays cha-ching');
-else fail('Paid e-transfer plays cha-ching', String(wirePlay));
+if (wirePlay === paidPlay.plays + 1) ok('Paid e-transfer plays Cha-Ching');
+else fail('Paid e-transfer plays Cha-Ching', String(wirePlay));
 
 await closeWith('Pick up Cash\nJordan Lee\n$60', 'Paid');
 const cashPlay = await page.evaluate(() => window.__chaPlays);
-if (cashPlay === wirePlay + 1) ok('Cash pickup Paid plays cha-ching');
-else fail('Cash pickup Paid plays cha-ching', String(cashPlay));
+if (cashPlay === wirePlay + 1) ok('Cash pickup Paid plays Cha-Ching');
+else fail('Cash pickup Paid plays Cha-Ching', String(cashPlay));
 
 await closeWith('Morgan Blake\n$12 account payment', 'Received on Account');
 const accountPlay = await page.evaluate(() => window.__chaPlays);
-if (accountPlay === cashPlay + 1) ok('Received on Account plays cha-ching');
-else fail('Received on Account plays cha-ching', String(accountPlay));
+if (accountPlay === cashPlay + 1) ok('Received on Account plays Cha-Ching');
+else fail('Received on Account plays Cha-Ching', String(accountPlay));
 await page.screenshot({ path: ARTIFACTS + '/dispatch_received_on_account_cha_ching.png' });
 
 await closeWith('Riley Chen\n$15 owes', 'Delivered / Owes');
 const owesPlay = await page.evaluate(() => window.__chaPlays);
-if (owesPlay === accountPlay) ok('Delivered / Owes does not play cha-ching');
-else fail('Delivered / Owes does not play cha-ching', String(owesPlay));
+if (owesPlay === accountPlay) ok('Delivered / Owes does not play Cha-Ching');
+else fail('Delivered / Owes does not play Cha-Ching', String(owesPlay));
 
 await closeWith('Taylor Quinn\n$18 on account', 'Delivered / On Account');
 await closeWith('Jamie Cole\n$9 trade', 'Exchanged');
 await closeWith('Avery Shaw\n2 boxes\n$30', 'Delivered');
 await closeWith('Drew Patel\n1 box\n$10', 'Done');
 const silentPlay = await page.evaluate(() => window.__chaPlays);
-if (silentPlay === owesPlay) ok('Delivered / On Account, Exchanged, Delivered, and Done do not play cha-ching');
-else fail('Delivered / On Account, Exchanged, Delivered, and Done do not play cha-ching', String(silentPlay));
+if (silentPlay === owesPlay) ok('Delivered / On Account, Exchanged, Delivered, and Done do not play Cha-Ching');
+else fail('Delivered / On Account, Exchanged, Delivered, and Done do not play Cha-Ching', String(silentPlay));
 
 await page.evaluate(() => {
   window.ChaChing.play = function () { throw new Error('muted'); };
@@ -163,8 +194,8 @@ const mutedPaid = await page.evaluate(() => {
   const stored = window._dspHandle.getState().posts.find(p => /Casey Ng/.test(p.text || ''));
   return stored && stored.status === 'done' && stored.outcome === 'Paid';
 });
-if (mutedPaid) ok('Paid still saves when cha-ching playback throws');
-else fail('Paid still saves when cha-ching playback throws');
+if (mutedPaid) ok('Paid still saves when Cha-Ching playback throws');
+else fail('Paid still saves when Cha-Ching playback throws');
 
 await page.evaluate(() => {
   window.__chaPlays = 0;
@@ -199,8 +230,8 @@ const payPlay = await page.evaluate(() => ({
   hash: location.hash,
   saved: (window.__store.settings || []).some(r => String(r.key || '').indexOf('acctentry:alex-shop:') === 0 && /"payment":25/.test(r.value || '')),
 }));
-if (payPlay.plays === 1 && payPlay.saved) ok('Account Payment Received plays cha-ching and saves');
-else fail('Account Payment Received plays cha-ching and saves', JSON.stringify(payPlay));
+if (payPlay.plays === 1 && payPlay.saved) ok('Account Payment Received plays Cha-Ching and saves');
+else fail('Account Payment Received plays Cha-Ching and saves', JSON.stringify(payPlay));
 await page.screenshot({ path: ARTIFACTS + '/account_payment_saved.png' });
 
 await page.evaluate(() => { location.hash = '#/owe'; });

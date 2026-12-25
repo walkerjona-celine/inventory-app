@@ -45,6 +45,9 @@ async function spySounds(page) {
     window.__hornPlays = 0;
     window.__chaPlays = 0;
     window.__hornSrc = [];
+    window.__htmlAudioConstructs = 0;
+    window.__htmlAudioPlays = 0;
+    window.__clipStarts = 0;
     const horn = window.WarningHorn && WarningHorn.play;
     if (horn) {
       WarningHorn.play = function () {
@@ -59,6 +62,32 @@ async function spySounds(page) {
         window.__chaPlays += 1;
         try { return cha.apply(this, arguments); } catch (e) {}
       };
+    }
+    const NativeAudio = window.Audio;
+    window.Audio = function (src) {
+      window.__htmlAudioConstructs += 1;
+      const audio = src ? new NativeAudio(src) : new NativeAudio();
+      const play = audio.play.bind(audio);
+      audio.play = function () {
+        window.__htmlAudioPlays += 1;
+        return play().catch(() => {});
+      };
+      return audio;
+    };
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && AC.prototype && AC.prototype.createBufferSource && !AC.prototype.__depotHornSpy) {
+      const origSource = AC.prototype.createBufferSource;
+      AC.prototype.createBufferSource = function () {
+        const node = origSource.call(this);
+        const start = node.start.bind(node);
+        node.start = function () {
+          const dur = node.buffer && node.buffer.duration || 0;
+          if (dur > 0.05) window.__clipStarts += 1;
+          return start.apply(this, arguments);
+        };
+        return node;
+      };
+      AC.prototype.__depotHornSpy = true;
     }
   });
 }
@@ -105,12 +134,25 @@ const missing = await page.evaluate(() => ({
 if (missing.horn === 1 && missing.cha === 0 && /missing the product and price or total/.test(missing.sheet) && /warning-horn\.mp3/.test(missing.src))
   ok('Paid missing product and total shows the warning and sounds the horn');
 else fail('Paid missing product and total shows the warning and sounds the horn', JSON.stringify(missing));
+await delay(150);
+const hornAudio = await page.evaluate(() => ({
+  htmlConstructs: window.__htmlAudioConstructs || 0,
+  htmlPlays: window.__htmlAudioPlays || 0,
+  clipStarts: window.__clipStarts || 0,
+  media: navigator.mediaSession ? { metadata: navigator.mediaSession.metadata, state: navigator.mediaSession.playbackState } : null,
+}));
+if (hornAudio.htmlConstructs === 0 && hornAudio.htmlPlays === 0 && hornAudio.clipStarts >= 1)
+  ok('warning horn uses Web Audio and never starts HTML audio');
+else fail('warning horn uses Web Audio and never starts HTML audio', JSON.stringify(hornAudio));
+if (!hornAudio.media || (!hornAudio.media.metadata && (hornAudio.media.state === 'none' || hornAudio.media.state === undefined)))
+  ok('warning horn does not claim the media session');
+else fail('warning horn does not claim the media session', JSON.stringify(hornAudio.media));
 await page.screenshot({ path: ARTIFACTS + '/dispatch_missing_paid_horn.png' });
 await page.click('#dsp-paid-anyway');
 await delay(80);
 const afterAnyway = await page.evaluate(() => ({ horn: window.__hornPlays, cha: window.__chaPlays }));
-if (afterAnyway.cha === 1) ok('Mark Paid anyway still plays cha-ching');
-else fail('Mark Paid anyway still plays cha-ching', JSON.stringify(afterAnyway));
+if (afterAnyway.cha === 1) ok('Mark Paid anyway still plays Cha-Ching');
+else fail('Mark Paid anyway still plays Cha-Ching', JSON.stringify(afterAnyway));
 
 await page.evaluate(() => { window.__store.failUpsert = true; window.__hornPlays = 0; });
 await page.click('#homeBtn');
