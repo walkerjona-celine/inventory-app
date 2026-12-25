@@ -637,9 +637,16 @@
       return false;
     });
   }
+  function priceHintBody(text) {
+    const lines = postLines(text).map(s => s.trim()).filter(Boolean);
+    return (lines.length > 1 ? lines.slice(1) : lines).join('\n');
+  }
   function hasPriceHint(text) {
     if (saleAmount(text) > 0) return true;
-    return /\$\s*\d/.test(String(text || '')) || /\b(?:total|price)\b/i.test(String(text || ''));
+    // Line 1 is the customer name. A $XX carton-price reminder there is not the order total.
+    // A bare $ with no digits is also not a total.
+    const body = priceHintBody(text);
+    return /\$\s*\d/.test(body) || /\d(?:[.,]\d{1,2})?\s*\$/.test(body) || /\b(?:total|price)\b/i.test(body);
   }
   function paidMissing(text) {
     if (isPickupCash(text)) return [];

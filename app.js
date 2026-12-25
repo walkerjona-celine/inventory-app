@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224t';
+const APP_VERSION = 'v20261224v';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -191,6 +191,7 @@ async function loadRef() {
   S.allProducts = attached; S.products = attached.filter(x => x.active); S.locations = l; S.people = {};
   ppl.forEach(x => S.people[x.user_id] = x.display_name);
   S.name = S.people[S.user.id] || S.user.user_metadata?.display_name || S.user.email.split('@')[0];
+  if (typeof dspRememberAuthor === 'function') dspRememberAuthor(S.name, S.user && S.user.id);
 }
 const productById = id => S.allProducts.find(x => x.id == id) || S.products.find(x => x.id == id) || {};
 const activeLocs = () => S.locations.filter(l => l.active);
@@ -256,7 +257,7 @@ function viewLogin() {
 
 // ---------- home ----------
 // Home buttons (Dec 8 2026; Main Money Received added Dec 10 2026; Wholesale and Retail Accounts added Dec 12 2026, see accounts.js; Dispatch and Access added Dec 21 2026).
-// Inventory opens the inventory menu, Retail Night End opens its own menu (History, Monthly Totals, Cycle Totals; Dec 9 2026).
+// Inventory opens the inventory menu, Retail Night End opens its own menu (Night End History, Monthly Totals, Cycle Totals; Dec 9 2026).
 // A Dispatcher or Driver login only gets the sections saved for them. Lee and Habeeb stay Full / Admin unless Access says otherwise.
 async function viewHome() {
   lastHomeRefresh = Date.now();
@@ -290,7 +291,13 @@ async function viewHome() {
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   if (window.DspPush && DspPush.refreshHomeUnread) DspPush.refreshHomeUnread();
-  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
+  document.getElementById('out').onclick = async () => {
+    await sb.auth.signOut();
+    S.user = null;
+    S.name = '';
+    if (typeof dspClearAuthorCache === 'function') dspClearAuthorCache();
+    viewLogin();
+  };
   paintHomeNight();
   const nightBtn = document.getElementById('home-night');
   if (nightBtn) nightBtn.onclick = () => {
@@ -396,9 +403,18 @@ function nightEndDayButton(d, rec, notes) {
   return `<button class="big alt ne-day ne-missing" data-h="#/nightend/${d}">${esc(nice(d))}${badge}<small>No Night End \u00b7 Notes can still be saved</small></button>`;
 }
 async function viewNightEnds(date) {
-  setHead('Retail Night End');
-  if (date === 'notes') return viewNightEndNotes();
-  if (date) return viewNightEnd(date);
+  // Old Notes list lived at #/nightend/notes. Day notes now sit under each Night End History day.
+  if (date === 'notes') {
+    persistViewHash('#/nightend');
+    history.replaceState(null, '', location.pathname + location.search + '#/nightend');
+    routeHash = '#/nightend';
+    return viewNightEnds();
+  }
+  if (date) {
+    setHead('Retail Night End');
+    return viewNightEnd(date);
+  }
+  setHead('Night End History');
   let recs = [];
   let notes = {};
   let nightEndsReady = true;
@@ -414,43 +430,11 @@ async function viewNightEnds(date) {
   const first = [NIGHTEND_FIRST_DAY, ...recs.map(r => r.business_date), ...Object.keys(notes)].sort()[0];
   const days = [];
   for (let d = last; d >= first; d = addDays(d, -1)) days.push(d);
-  $app.innerHTML = `<h2>History</h2>
-    ${nightEndsReady ? '' : `<p class="card">The Retail Night End records are not set up yet. Notes can still be saved for each day.</p>`}
-    <p><button class="big alt" data-h="#/nightend/notes">Notes<small>Today, yesterday, the day before, and every day with saved notes</small></button></p>` +
+  $app.innerHTML = `<h2>Night End History</h2>
+    <p class="muted">Every day's report and notes</p>
+    ${nightEndsReady ? '' : `<p class="card">The Retail Night End records are not set up yet. Notes can still be saved for each day.</p>`}` +
     days.map(d => nightEndDayButton(d, byDate[d], notes)).join('') +
     `<p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>`;
-  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
-}
-function notesDayCard(d, rec, notes, todayClosed) {
-  const N = NENotes();
-  const note = notes[d];
-  const label = d === today() ? 'Today' : (d === addDays(today(), -1) ? 'Yesterday' : (d === addDays(today(), -2) ? 'The day before' : nice(d)));
-  const post = rec ? 'Night End posted' : (d === today() && !todayClosed ? 'Night End not closed yet' : 'No Night End');
-  const body = note ? esc(N.snippet(note.text, 110)) : 'No notes yet';
-  return `<button class="big alt ne-day" data-h="#/nightend/${d}">${esc(label)} \u00b7 ${esc(nice(d))}${notesBadgeHtml(!!note)}<small>${esc(post)} \u00b7 ${body}</small></button>`;
-}
-async function viewNightEndNotes() {
-  setHead('Night End Notes');
-  const N = NENotes();
-  let recs = [];
-  let notes = {};
-  try { recs = await q(sb.from('retail_night_ends').select('business_date, total_collected, retail_boxes_out').order('business_date', { ascending: false })); }
-  catch (e) { if (!nightendMissingTable(e)) throw e; }
-  try { notes = await loadNightEndNotes(); } catch (e) { fail(e); }
-  const byDate = {}; recs.forEach(r => { byDate[r.business_date] = r; });
-  const todayIso = today();
-  const recent = N ? N.recentDays(todayIso, 3) : [todayIso, addDays(todayIso, -1), addDays(todayIso, -2)];
-  const notedDays = Object.keys(notes).sort().reverse();
-  const todayClosed = !!byDate[todayIso];
-  $app.innerHTML = `<h2>Notes</h2>
-    <p class="muted">Day notes stay separate from the posted Night End. Use them for money movement, anomalies, and anything after close.</p>
-    ${!todayClosed ? `<button class="big" data-h="#/nightend/${todayIso}">Today's notes<small>Night End is not closed yet. Notes can still be saved.</small></button>` : ''}
-    <h3>Last 3 days</h3>
-    ${recent.map(d => notesDayCard(d, byDate[d], notes, todayClosed)).join('')}
-    <h3>Every day with notes</h3>
-    ${notedDays.length ? notedDays.map(d => notesDayCard(d, byDate[d], notes, todayClosed)).join('') : `<p class="card">No saved notes yet.</p>`}
-    <p><button class="big alt" data-h="#/nightend">History</button></p>
-    <p><button class="big alt" data-h="#/retail">Back to Retail Night End menu</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 function notesSectionHtml(date, note, editing) {
@@ -502,8 +486,7 @@ function paintNightEnd(date, rec, note, editing) {
   $app.innerHTML = `<h2>${esc(nice(date))}</h2>
     ${rec ? `<div class="card ne-post">${esc(rec.post_text)}</div>` : `<p class="card">No Night End for this day.</p>`}
     ${notesSectionHtml(date, note, editing)}
-    <p><button class="big alt" data-h="#/nightend">Back to History</button></p>
-    <p><button class="big alt" data-h="#/nightend/notes">All notes</button></p>`;
+    <p><button class="big alt" data-h="#/nightend">Back to Night End History</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   bindNotesEditor(date, note, editing);
   if (editing) {
@@ -639,23 +622,12 @@ async function viewCycleLedger(key) {
 // monthly side. Stock figures (boxes moved, wholesale) live only on Boxes Moved, which is built on real physical counts.
 async function viewRetailMenu() {
   setHead('Retail Night End');
-  const todayIso = today();
-  let todayClosed = false;
-  let notes = {};
-  try {
-    const recs = await q(sb.from('retail_night_ends').select('business_date').eq('business_date', todayIso));
-    todayClosed = recs.length > 0;
-  } catch (e) { if (!nightendMissingTable(e)) fail(e); }
-  try { notes = await loadNightEndNotes(); } catch (e) { fail(e); }
-  const noteDays = Object.keys(notes).length;
   $app.innerHTML = `
+    <button class="big" data-h="#/nightend">Night End History<small>Every day's report and notes</small></button>
     <button class="big" data-h="#/monthly">Monthly Totals<small>Retail money added up by month</small></button>
     <button class="big" data-h="#/monthledger">Monthly Totals Ledger<small>One line per month</small></button>
     <button class="big" data-h="#/cycletotals">Cycle Totals<small>Retail money added up between physical counts</small></button>
-    <button class="big" data-h="#/cycleledger">Cycle Totals Ledger<small>One line per inventory cycle</small></button>
-    <button class="big" data-h="#/nightend">History<small>Every day's Night End</small></button>
-    <button class="big" data-h="#/nightend/notes">Notes<small>${noteDays ? noteDays + ' day' + (noteDays === 1 ? '' : 's') + ' with saved notes' : 'Money movement, anomalies, and days after Night End'}</small></button>
-    ${!todayClosed ? `<button class="big alt" data-h="#/nightend/${todayIso}">Today's notes<small>Night End is not closed yet. Notes can still be saved.</small></button>` : (notes[todayIso] ? `<button class="big alt" data-h="#/nightend/${todayIso}">Today's notes<small>Saved notes for today</small></button>` : '')}`;
+    <button class="big" data-h="#/cycleledger">Cycle Totals Ledger<small>One line per inventory cycle</small></button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 
@@ -2839,6 +2811,9 @@ async function route() {
       const drawn = viewDispatch(a);
       Promise.resolve().then(async () => {
         try { await loadRef(); } catch (e) { fail(e); }
+        try {
+          if (window._dspHandle && window._dspHandle.refreshAuthor) window._dspHandle.refreshAuthor();
+        } catch (e) { /* feed still shows any author already stored on the post */ }
         try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { fail(e); }
         if (window.DepotAccess && !DepotAccess.canSee('dispatch')) {
           toast('That section is not on this login.');
@@ -2915,7 +2890,13 @@ window.addEventListener('hashchange', () => {
   route();
 });
 sb.auth.onAuthStateChange((ev, session) => {
-  if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); return; }
+  if (ev === 'SIGNED_OUT') {
+    S.user = null;
+    S.name = '';
+    if (typeof dspClearAuthorCache === 'function') dspClearAuthorCache();
+    viewLogin();
+    return;
+  }
   // Token refresh and a resumed session must not reboot Home or remount the page.
   if (session && session.user) S.user = session.user;
 });

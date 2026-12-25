@@ -282,6 +282,109 @@ if (insertOpen.display === 'none' || !insertOpen.postShown || insertOpen.hidden 
   fail('insert keeps the composer', JSON.stringify(insertOpen));
 } else ok('Insert post above keeps the composer bar visible');
 
+await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await delay(40);
+await page.evaluate(() => {
+  const el = [...document.querySelectorAll('#dsp-feed article')].find(node => /Customer A/.test((node.querySelector('.dsp-text') || {}).textContent || ''));
+  el.querySelector('button[data-act="more"]').click();
+});
+await page.waitForSelector('#dsp-sheet [data-act="edit"]');
+await page.click('#dsp-sheet [data-act="edit"]');
+await page.waitForSelector('#dsp-edit-dialog textarea.dsp-edit');
+const overflow = await page.evaluate(() => {
+  const dialog = document.getElementById('dsp-edit-dialog');
+  const body = dialog && dialog.querySelector('.dsp-edit-body');
+  const tools = dialog && dialog.querySelector('.dsp-edit-tools');
+  const wrap = document.getElementById('dsp-edit-wrap');
+  const box = el => el ? { scroll: el.scrollWidth, client: el.clientWidth } : null;
+  return {
+    dialog: box(dialog),
+    body: box(body),
+    tools: box(tools),
+    wrap: box(wrap),
+    page: { scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth },
+  };
+});
+const noSideScroll = part => part && part.scroll <= part.client + 1;
+if (!noSideScroll(overflow.dialog) || !noSideScroll(overflow.body) || !noSideScroll(overflow.tools) || !noSideScroll(overflow.wrap) || !noSideScroll(overflow.page))
+  fail('Edit post has no side-to-side scroll at 390px', JSON.stringify(overflow));
+else ok('Edit post stays within the 390px phone width with no side-to-side scroll');
+
+await page.$eval('textarea.dsp-edit', el => {
+  el.value = 'Alex Park\n3 bl';
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await delay(40);
+const editChips = await page.evaluate(() => [...document.querySelectorAll('#dsp-edit-suggest .chip')].map(el => ({
+  insert: el.dataset.insert,
+  label: el.textContent.trim(),
+})));
+if (!editChips.some(c => c.insert === 'BL')) fail('Edit post shows a BL product bubble for 3 bl', JSON.stringify(editChips));
+else ok('typing 3 bl in Edit post shows the BL product bubble');
+
+await page.evaluate(() => {
+  const ta = document.querySelector('textarea.dsp-edit');
+  const chip = [...document.querySelectorAll('#dsp-edit-suggest .chip')].find(el => el.dataset.insert === 'BL');
+  if (ta) ta.blur();
+  if (!chip) return;
+  const r = chip.getBoundingClientRect();
+  const x = (r.left + r.right) / 2;
+  const y = (r.top + r.bottom) / 2;
+  const opts = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', clientX: x, clientY: y };
+  chip.dispatchEvent(new PointerEvent('pointerdown', opts));
+  chip.dispatchEvent(new PointerEvent('pointerup', opts));
+});
+await delay(40);
+const afterTouchTap = await page.$eval('textarea.dsp-edit', el => el.value);
+if (afterTouchTap !== 'Alex Park\n3 BL') fail('iPhone-style tap inserts BL in Edit post', afterTouchTap);
+else ok('tapping the BL bubble in Edit post inserts BL on the first tap');
+
+await page.$eval('textarea.dsp-edit', el => {
+  el.value = 'Alex Park\n2 co';
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await delay(40);
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#dsp-edit-suggest .chip')].find(el => el.dataset.insert === 'CO');
+  if (chip) chip.click();
+});
+await delay(40);
+const afterClickTap = await page.$eval('textarea.dsp-edit', el => el.value);
+if (afterClickTap !== 'Alex Park\n2 CO') fail('click tap inserts CO in Edit post', afterClickTap);
+else ok('tapping the CO bubble in Edit post still works with a click');
+
+await page.click('#dsp-edit-dialog .dsp-actions button[data-act="cancel"]');
+await page.waitForFunction(() => !document.getElementById('dsp-edit-dialog'));
+
+await page.focus('#dsp-text');
+await page.$eval('#dsp-text', el => {
+  el.value = 'Alex Park\n3 bl';
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await delay(40);
+await page.evaluate(() => {
+  const ta = document.getElementById('dsp-text');
+  const chip = [...document.querySelectorAll('#dsp-suggest .chip')].find(el => el.dataset.insert === 'BL');
+  if (ta) ta.blur();
+  if (!chip) return;
+  const r = chip.getBoundingClientRect();
+  const x = (r.left + r.right) / 2;
+  const y = (r.top + r.bottom) / 2;
+  const opts = { bubbles: true, cancelable: true, pointerId: 2, pointerType: 'touch', clientX: x, clientY: y };
+  chip.dispatchEvent(new PointerEvent('pointerdown', opts));
+  chip.dispatchEvent(new PointerEvent('pointerup', opts));
+});
+await delay(40);
+const composerInsert = await page.$eval('#dsp-text', el => el.value);
+if (composerInsert !== 'Alex Park\n3 BL') fail('iPhone-style tap inserts BL in the composer', composerInsert);
+else ok('tapping the BL bubble in the composer inserts BL on the first tap');
+
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');
 

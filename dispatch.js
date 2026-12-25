@@ -202,6 +202,73 @@ async function writeAccess(email, name, role, sections) {
   } catch (e) { dspToast('Could not save access.'); }
 }
 
+const DSP_WHO_KEY = 'depot.who';
+const DSP_WHO_ID_KEY = 'depot.whoId';
+function dspRememberAuthor(name, id) {
+  const n = String(name || '').trim();
+  const i = String(id || '').trim();
+  try {
+    if (n) localStorage.setItem(DSP_WHO_KEY, n);
+    else localStorage.removeItem(DSP_WHO_KEY);
+    if (i) localStorage.setItem(DSP_WHO_ID_KEY, i);
+    else localStorage.removeItem(DSP_WHO_ID_KEY);
+  } catch (e) { /* private mode still uses the live signed-in name */ }
+}
+function dspClearAuthorCache() {
+  try {
+    localStorage.removeItem(DSP_WHO_KEY);
+    localStorage.removeItem(DSP_WHO_ID_KEY);
+  } catch (e) { /* private mode */ }
+}
+function dspCachedAuthor() {
+  try {
+    const cached = String(localStorage.getItem(DSP_WHO_KEY) || '').trim();
+    if (!cached) return '';
+    const cachedId = String(localStorage.getItem(DSP_WHO_ID_KEY) || '').trim();
+    const liveId = (typeof S !== 'undefined' && S.user && S.user.id) ? String(S.user.id) : '';
+    if (liveId && cachedId && cachedId !== liveId) return '';
+    return cached;
+  } catch (e) { return ''; }
+}
+function dspCurrentAuthorId() {
+  if (typeof S !== 'undefined' && S.user && S.user.id) return String(S.user.id);
+  try { return String(localStorage.getItem(DSP_WHO_ID_KEY) || '').trim(); } catch (e) { return ''; }
+}
+function dspCurrentAuthor() {
+  if (typeof S !== 'undefined') {
+    const live = String(S.name || '').trim();
+    if (live) return live;
+    const id = S.user && S.user.id;
+    if (id && S.people && S.people[id]) {
+      const named = String(S.people[id] || '').trim();
+      if (named) return named;
+    }
+  }
+  return dspCachedAuthor();
+}
+function dspAuthorForPost(post) {
+  const named = String((post && post.by) || '').trim();
+  if (named) return named;
+  const id = String((post && post.by_id) || '').trim();
+  if (id && typeof S !== 'undefined' && S.people && S.people[id]) {
+    const fromPeople = String(S.people[id] || '').trim();
+    if (fromPeople) return fromPeople;
+  }
+  if (id && id === dspCurrentAuthorId()) return dspCurrentAuthor();
+  return '';
+}
+function dspStampAuthor(post) {
+  if (!post || typeof post !== 'object') return post;
+  const next = Object.assign({}, post);
+  if (!String(next.by || '').trim()) {
+    const named = dspAuthorForPost(next);
+    if (named) next.by = named;
+  }
+  return next;
+}
+window.dspRememberAuthor = dspRememberAuthor;
+window.dspClearAuthorCache = dspClearAuthorCache;
+
 function dspCoerce(p) {
   const b = DspLogic.blankPost('');
   if (!p || typeof p !== 'object') return b;
@@ -222,8 +289,9 @@ function dspCoerce(p) {
   b.updated_at = p.updated_at || p.created_at || '';
   b.completed_at = p.completed_at || '';
   b.circle_at = p.circle_at || '';
-  b.by = p.by || '';
-  b.by_id = p.by_id || '';
+  b.by = String(p.by || '').trim();
+  b.by_id = String(p.by_id || '').trim();
+  if (!b.by) b.by = dspAuthorForPost(b);
   b.done_via = p.done_via || '';
   b.surfaced_on = p.surfaced_on || '';
   b.claimed_by = p.claimed_by || '';
@@ -372,7 +440,7 @@ async function dspLoadNightEnds() {
   return days;
 }
 async function dspSave(post) {
-  const rec = Object.assign({}, post, { photos: DspLogic.isDoneStatus(post && post.status) ? [] : (window.DspMedia ? DspMedia.coercePhotos(post && post.photos) : []) });
+  const rec = dspStampAuthor(Object.assign({}, post, { photos: DspLogic.isDoneStatus(post && post.status) ? [] : (window.DspMedia ? DspMedia.coercePhotos(post && post.photos) : []) }));
   delete rec._stripPhotoIds;
   await q(sb.from('app_settings').upsert({ key: 'dsp:' + rec.id, value: JSON.stringify(rec), updated_at: new Date().toISOString() }));
 }
@@ -538,6 +606,8 @@ const DspUI = {
       composeOpen: false,
       suggestHold: null,
       editSuggestHold: null,
+      suggestFromPointer: false,
+      suggestFromPointerTimer: 0,
       alerts: {},
       localTouch: {},
       syncing: false,
@@ -730,10 +800,12 @@ const DspUI = {
     }
     function bindSuggestChips(wrap, el, holdKey, afterInsert) {
       wrap.querySelectorAll('[data-insert]').forEach(btn => {
-        btn.onmousedown = e => { e.preventDefault(); };
-        btn.onclick = e => {
-          e.preventDefault();
-          e.stopPropagation();
+        let hold = null;
+        const apply = e => {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
           const next = DspContacts.applyComposerInsert(el.value, el.selectionStart, btn.dataset.insert, btn.dataset.kind);
           el.value = next.text;
           el.focus();
@@ -741,6 +813,41 @@ const DspUI = {
           state[holdKey] = snapshotHold(el);
           if (afterInsert) afterInsert();
         };
+        // iPhone Safari / Home Screen can skip click after the textarea blurs or the
+        // keyboard resizes Edit post. Insert on a clean pointer tap, and keep click
+        // as the desktop / accessibility fallback. A click that follows that pointer
+        // tap must not insert twice.
+        btn.addEventListener('pointerdown', e => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          if (e.pointerType === 'mouse') e.preventDefault();
+          state.suggestFromPointer = false;
+          hold = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+        });
+        btn.addEventListener('pointermove', e => {
+          if (!hold || hold.id !== e.pointerId) return;
+          if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) hold.moved = true;
+        });
+        btn.addEventListener('pointerup', e => {
+          const h = hold;
+          hold = null;
+          if (!h || h.id !== e.pointerId || h.moved) return;
+          apply(e);
+          state.suggestFromPointer = true;
+          clearTimeout(state.suggestFromPointerTimer);
+          state.suggestFromPointerTimer = setTimeout(() => { state.suggestFromPointer = false; }, 400);
+        });
+        btn.addEventListener('pointercancel', () => { hold = null; });
+        btn.addEventListener('click', e => {
+          if (state.suggestFromPointer) {
+            state.suggestFromPointer = false;
+            if (e) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+            return;
+          }
+          apply(e);
+        });
       });
     }
     function paintSuggest() {
@@ -1516,7 +1623,7 @@ const DspUI = {
       const notes = band === 'active' ? visibleNotes(post, L.rankNotes(post, partsNow()), L.meetSpotLook(post, partsNow(), !!(window.DspContacts && DspContacts.postMeetSpot(post, state.meets, state.customers)))) : [];
       const alert = state.alerts[post.id];
       const editing = state.editingId === post.id;
-      const who = [post.by || '', when].filter(Boolean).join(' · ');
+      const who = [dspAuthorForPost(post), when].filter(Boolean).join(' · ');
       const editTime = dspEsc(L.localStampValue(post.created_at, state.timeZone));
       const meetHit = (!editing && window.DspContacts) ? DspContacts.postMeetSpot(post, state.meets, state.customers) : null;
       const meetLook = editing ? null : L.meetSpotLook(post, partsNow(), !!meetHit);
@@ -2816,7 +2923,7 @@ const DspUI = {
       if (!rec.id) rec.id = DspContacts.newId();
       if (!rec.created_at) rec.created_at = new Date().toISOString();
       rec.updated_at = new Date().toISOString();
-      rec.updated_by = state.me;
+      rec.updated_by = dspCurrentAuthor() || state.me;
       const idx = state.customers.findIndex(c => c.id === rec.id);
       if (idx >= 0) state.customers[idx] = rec;
       else state.customers.push(rec);
@@ -4221,6 +4328,7 @@ const DspUI = {
           ta.addEventListener('focus', () => { pause(); rememberEditCaret(ta); paintEditSuggest(); });
           ta.addEventListener('input', () => {
             state.editSuggestHold = null;
+            state.suggestFromPointer = false;
             rememberEditCaret(ta);
             pause();
             paintEditSuggest();
@@ -4562,7 +4670,7 @@ const DspUI = {
     async function commit(post) {
       const prevPost = state.posts.find(p => p.id === post.id);
       const prevIds = window.DspMedia ? DspMedia.photoIds((prevPost && prevPost.photos) || post._stripPhotoIds || []) : [];
-      let rec = Object.assign({}, post);
+      let rec = dspStampAuthor(Object.assign({}, post));
       delete rec._stripPhotoIds;
       if (L.isDoneStatus(rec.status)) rec.photos = [];
       const nextIds = window.DspMedia ? DspMedia.photoIds(rec.photos) : [];
@@ -4761,7 +4869,7 @@ const DspUI = {
       if (act === 'park') { openParkSheet(id); return; }
       const nowIso = nowDate().toISOString();
       let next = post;
-      if (act === 'claim') next = window.DspSync ? DspSync.applyClaim(post, state.me, state.meId, nowIso) : post;
+      if (act === 'claim') next = window.DspSync ? DspSync.applyClaim(post, dspCurrentAuthor() || state.me, dspCurrentAuthorId() || state.meId, nowIso) : post;
       else if (act === 'park-day' || act === 'unpark') next = L.parkPost(post, act === 'unpark' ? '' : extra, todayIso(), nowIso);
       else if (act === 'reopen-go') {
         if (undoLocked(post)) return;
@@ -5062,6 +5170,7 @@ const DspUI = {
     });
     text.addEventListener('input', () => {
       state.suggestHold = null;
+      state.suggestFromPointer = false;
       rememberComposeCaret();
       pause();
       paintSuggest();
@@ -5296,13 +5405,17 @@ const DspUI = {
       const now = nowDate();
       const iso = now.toISOString();
       const created = state.composeAt || iso;
+      const author = dspCurrentAuthor() || state.me;
+      const authorId = dspCurrentAuthorId() || state.meId;
+      if (author) state.me = author;
+      if (authorId) state.meId = authorId;
       let post = Object.assign(L.blankPost(value), {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
         text: value,
         created_at: created,
         updated_at: iso,
-        by: state.me,
-        by_id: state.meId,
+        by: author,
+        by_id: authorId,
         first_time: state.composeFirst,
         first_manual: state.composeFirst,
         scheduled_for: state.composePark || '',
@@ -5584,6 +5697,15 @@ const DspUI = {
       tick,
       applyLiveFix,
       pause,
+      refreshAuthor() {
+        const name = dspCurrentAuthor();
+        const id = dspCurrentAuthorId();
+        if (name) state.me = name;
+        if (id) state.meId = id;
+        state.posts = (state.posts || []).map(p => dspStampAuthor(dspCoerce(p)));
+        if (state.held) state.held = state.held.map(p => dspStampAuthor(dspCoerce(p)));
+        if (state.tab === 'feed' && !state.editingId) renderFeed({ force: true });
+      },
     };
   },
 };
@@ -5634,8 +5756,8 @@ function dspMountHandle(root, bag) {
     storageOk,
     tab: bag.tab || dspInitialTab(bag),
     night: document.body.classList.contains('night'),
-    me: (typeof S !== 'undefined' && S.name) || '',
-    meId: (typeof S !== 'undefined' && S.user && S.user.id) || '',
+    me: dspCurrentAuthor(),
+    meId: dspCurrentAuthorId(),
   }, {
     persist: dspSave,
     remove: dspDelete,

@@ -147,16 +147,47 @@
     const first = trimText(text).split('\n')[0] || '';
     return first;
   }
+  function resolvedCustomer(text, customers) {
+    const C = root.DspContacts;
+    if (!C || !C.resolvePostCustomer) return null;
+    const hit = C.resolvePostCustomer(text, customers || []);
+    return hit && hit.customer ? hit.customer : null;
+  }
+  function customerInfoBlock(name, address, phone) {
+    const lines = [trimText(name)].filter(Boolean);
+    if (trimText(address)) lines.push(trimText(address));
+    if (trimText(phone)) lines.push(trimText(phone));
+    return lines.join('\n');
+  }
+  function availableCustomerInfo(text, customers) {
+    const C = root.DspContacts;
+    const customer = resolvedCustomer(text, customers);
+    const name = resolveName(text, customers) || 'Unknown';
+    const source = trimText(text).split('\n').map(s => s.trim()).filter(Boolean);
+    let address = '';
+    if (customer && C && C.customerAddressLineMatch) {
+      address = source.find(line => C.customerAddressLineMatch(line, customer)) || '';
+    }
+    if (!address && customer && C && C.customerPlaceLine) address = C.customerPlaceLine(customer) || '';
+    let phone = source.find(isPhoneOnlyLine) || '';
+    if (!phone && customer && C && C.customerPrimaryPhone) phone = C.customerPrimaryPhone(customer) || '';
+    return { name: name, address: address, phone: phone, customer: customer };
+  }
 
-  function bodyLines(text, name) {
+  function bodyLines(text, name, skip) {
     const lines = String(text || '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean);
     const nameLc = trimText(name).toLowerCase();
+    const skipLc = {};
+    (skip || []).forEach(line => {
+      const key = trimText(line).toLowerCase();
+      if (key) skipLc[key] = true;
+    });
     const out = [];
     lines.forEach((line, idx) => {
-      if (isPhoneOnlyLine(line)) return;
       if (idx === 0 && nameLc && line.toLowerCase() === nameLc) return;
       if (idx === 0 && nameLc && line.toLowerCase().indexOf(nameLc) === 0 && line.length <= nameLc.length + 2) return;
       if (line === OUTCOME) return;
+      if (skipLc[line.toLowerCase()]) return;
       out.push(line);
     });
     return out;
@@ -164,11 +195,14 @@
 
   function formatFromDispatch(post, customers, whenIso) {
     const text = trimText(post && post.text);
-    const name = resolveName(text, customers) || 'Unknown';
+    const info = availableCustomerInfo(text, customers);
+    const name = info.name || 'Unknown';
     const day = formatDay((post && (post.completed_at || post.updated_at || post.created_at)) || whenIso || nowIso());
     const lines = [name];
     if (day) lines.push(day);
-    bodyLines(text, name).forEach(line => lines.push(line));
+    if (info.address) lines.push(info.address);
+    if (info.phone) lines.push(info.phone);
+    bodyLines(text, name, [info.address, info.phone]).forEach(line => lines.push(line));
     lines.push(OUTCOME);
     return lines.join('\n');
   }
@@ -194,6 +228,53 @@
     return label.split(' · ')[0] || label;
   }
 
+  function looksLikeDateLine(line) {
+    const s = String(line || '').trim();
+    if (!s) return false;
+    if (/^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?$/i.test(s)) return true;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return true;
+    if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(s)) return true;
+    return false;
+  }
+  function customerSuggestLine(text, caret) {
+    const C = root.DspContacts;
+    if (!C || !C.composerToken) return false;
+    const token = C.composerToken(text, caret);
+    if (token.lineIndex <= 0) return true;
+    if (token.lineIndex !== 1) return false;
+    const first = String(text || '').replace(/\r/g, '').split('\n')[0];
+    return looksLikeDateLine(first);
+  }
+  function customerSuggestItems(text, customers, caret, products) {
+    const C = root.DspContacts;
+    const token = C.composerToken(text, caret);
+    const q = C.normText ? C.normText(token.word || token.line) : String(token.word || token.line || '').toLowerCase();
+    if (!q || q.length < 2) return [];
+    const qText = token.lineIndex <= 0 ? text : String(token.line || '');
+    const qCaret = token.lineIndex <= 0 ? caret : qText.length;
+    const seen = {};
+    const out = [];
+    (C.suggestComposer(qText, customers, [], qCaret, products) || []).forEach(item => {
+      if (!item || item.kind !== 'customer') return;
+      const name = customerName(item, customers);
+      if (!name) return;
+      const key = String(item.id || name) + '|' + String(item.address || item.label || '');
+      if (seen[key]) return;
+      seen[key] = true;
+      const hit = (customers || []).map(c => (C.coerceCustomer ? C.coerceCustomer(c) : c)).find(c => c && String(c.id) === String(item.id));
+      const address = item.address || (hit && C.customerPlaceLine ? C.customerPlaceLine(hit) : '') || '';
+      const phone = hit && C.customerPrimaryPhone ? C.customerPrimaryPhone(hit) : '';
+      out.push({
+        kind: 'customer',
+        id: item.id,
+        label: item.label || name,
+        insert: customerInfoBlock(name, address, phone),
+        address: address,
+      });
+    });
+    return out.slice(0, 8);
+  }
+
   function suggestComposer(text, customers, caret, products) {
     const C = root.DspContacts;
     if (!C || !C.composerToken || !C.suggestComposer) return [];
@@ -202,25 +283,27 @@
     if (C.productSuggestOnly && C.productSuggestOnly(text, caret, live)) {
       return (C.suggestComposer(text, customers, [], caret, live) || []).filter(item => item && item.kind === 'product');
     }
-    if (token.lineIndex <= 0) {
-      const q = C.normText ? C.normText(token.word || token.line) : String(token.word || token.line || '').toLowerCase();
-      if (!q || q.length < 2) return [];
-      const seen = {};
-      const out = [];
-      (C.suggestComposer(text, customers, [], caret, live) || []).forEach(item => {
-        if (!item || item.kind !== 'customer' || seen[item.id]) return;
-        seen[item.id] = true;
-        const name = customerName(item, customers);
-        if (!name) return;
-        out.push({ kind: 'customer', id: item.id, label: name, insert: name });
-      });
-      return out.slice(0, 8);
+    if (customerSuggestLine(text, caret)) {
+      const hits = customerSuggestItems(text, customers, caret, live);
+      if (hits.length || token.lineIndex <= 0) return hits;
     }
     return (C.suggestComposer(text, customers, [], caret, live) || []).filter(item => item && item.kind === 'product');
   }
 
   function applyComposerInsert(text, caret, insert, kind) {
     const C = root.DspContacts;
+    if (kind === 'customer' && C && C.composerToken) {
+      const token = C.composerToken(text, caret);
+      const src = String(text || '');
+      const name = String(insert || '');
+      if (token.lineIndex <= 0 || customerSuggestLine(text, caret)) {
+        const breakAt = src.slice(token.lineStart).indexOf('\n');
+        const lineEnd = breakAt < 0 ? src.length : token.lineStart + breakAt;
+        const block = trimText(name);
+        const next = src.slice(0, token.lineStart) + block + src.slice(lineEnd);
+        return { text: next, caret: token.lineStart + block.length };
+      }
+    }
     if (C && C.applyComposerInsert) return C.applyComposerInsert(text, caret, insert, kind);
     const src = String(text || '');
     const at = caret == null ? src.length : caret;
@@ -325,6 +408,8 @@
     draft: '',
     editDraft: '',
     suggestHold: null,
+    suggestFromPointer: false,
+    suggestFromPointerTimer: null,
     feedBound: false,
     feedScrollProgrammatic: false,
     feedScrollProgrammaticTimer: null,
@@ -353,7 +438,10 @@
            <button type="button" class="chip" data-pwo-cancel>Cancel</button>
          </div>`;
     } else {
-      body = `<div class="pwo-card-top">${icons}<pre class="pwo-text">${escHtml(post.text)}</pre></div>
+      const textHtml = (root.DspDir && DspDir.postTextHtml)
+        ? DspDir.postTextHtml(fake, ui.customers, [], { card: true })
+        : escHtml(post.text);
+      body = `<div class="pwo-card-top">${icons}<pre class="pwo-text">${textHtml}</pre></div>
          <div class="pwo-acts">
            <button type="button" class="chip" data-pwo-edit-btn="${escHtml(post.id)}">Edit</button>
            <button type="button" class="chip pwo-del" data-pwo-del="${escHtml(post.id)}">Delete</button>
@@ -441,10 +529,12 @@
   function bindSuggestChips(wrap, el, afterInsert) {
     if (!wrap || !el) return;
     wrap.querySelectorAll('[data-insert]').forEach(btn => {
-      btn.onmousedown = e => { e.preventDefault(); };
-      btn.onclick = e => {
-        e.preventDefault();
-        e.stopPropagation();
+      let hold = null;
+      const apply = e => {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
         const next = applyComposerInsert(el.value, el.selectionStart, btn.dataset.insert, btn.dataset.kind);
         el.value = next.text;
         el.focus();
@@ -454,6 +544,39 @@
         else ui.editDraft = el.value;
         if (afterInsert) afterInsert();
       };
+      // iPhone Safari / Home Screen can skip click after the textarea blurs.
+      // Insert on a clean pointer tap, and keep click as the desktop fallback.
+      btn.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (e.pointerType === 'mouse') e.preventDefault();
+        ui.suggestFromPointer = false;
+        hold = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      });
+      btn.addEventListener('pointermove', e => {
+        if (!hold || hold.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) hold.moved = true;
+      });
+      btn.addEventListener('pointerup', e => {
+        const h = hold;
+        hold = null;
+        if (!h || h.id !== e.pointerId || h.moved) return;
+        apply(e);
+        ui.suggestFromPointer = true;
+        clearTimeout(ui.suggestFromPointerTimer);
+        ui.suggestFromPointerTimer = setTimeout(() => { ui.suggestFromPointer = false; }, 400);
+      });
+      btn.addEventListener('pointercancel', () => { hold = null; });
+      btn.addEventListener('click', e => {
+        if (ui.suggestFromPointer) {
+          ui.suggestFromPointer = false;
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
+        apply(e);
+      });
     });
   }
 
@@ -774,6 +897,7 @@
     });
     app.querySelectorAll('.pwo-edit').forEach(box => {
       box.oninput = () => { ui.editDraft = box.value; paintEditSuggest(); setLeaveGuard(); };
+      box.onfocus = () => { paintEditSuggest(); };
       box.onkeyup = () => { paintEditSuggest(); };
       box.onclick = () => { paintEditSuggest(); };
     });
@@ -911,7 +1035,7 @@
     PREFIX, LIKE, OUTCOME,
     key, likePattern, idFromKey, isPostKey, newId, trimText, isEmptyText,
     parse, blankPost, serialize, indexRows, sortPosts, findByDispatchId,
-    firstNonEmptyLine, sortName, matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, formatFromDispatch,
+    firstNonEmptyLine, sortName, matchesQuery, filterPosts, formatDay, isPhoneOnlyLine, looksLikeDateLine, formatFromDispatch,
     buildFromDispatch, loadAll, save, saveAll, remove, ensureFromDispatch, loadCustomers,
     suggestComposer, applyComposerInsert,
     viewPeopleWhoOwe, homeTileHtml, pwoTeardown,
