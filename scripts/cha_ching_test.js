@@ -27,7 +27,8 @@ ok('index.html no longer uses v20261225a', read('index.html').indexOf('v20261225
 
 const sw = read('sw.js');
 ok('service worker precaches the cha-ching clip', sw.indexOf("SOUND_PATH = 'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(SOUND_URL\)/.test(sw));
-ok('service worker serves the cached clip', /isChaChingRequest/.test(sw) && /cache\.match\(SOUND_URL\)/.test(sw));
+ok('service worker serves the cached clip', /isChaChingRequest/.test(sw) && /cache\.match\(SOUND_URL, \{ ignoreSearch: true \}\)/.test(sw));
+ok('sound helper resolves the clip beside sounds.js', /sounds\\\.js/.test(read('sounds.js')) && /assetBase\(\) \+ file/.test(read('sounds.js')));
 
 const dispatch = read('dispatch.js');
 ok('Dispatch Paid and Paid e-transfer play the clip', /extra === 'Paid' \|\| extra === 'Paid e-transfer'/.test(dispatch) && /ChaChing\.play\(\)/.test(dispatch));

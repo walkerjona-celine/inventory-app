@@ -37,7 +37,7 @@ self.addEventListener('fetch', event => {
   if (isChaChingRequest(event.request)) {
     event.respondWith((async () => {
       const cache = await caches.open(SOUND_CACHE);
-      const cached = await cache.match(SOUND_URL);
+      const cached = await cache.match(SOUND_URL, { ignoreSearch: true });
       if (cached) return cached;
       try {
         const fresh = await fetch(event.request);

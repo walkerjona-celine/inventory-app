@@ -9,10 +9,23 @@
   let unlocked = false;
   let playGen = 0;
 
+  function assetBase() {
+    try {
+      if (typeof document === 'undefined') return '';
+      const scripts = document.getElementsByTagName('script');
+      for (let i = scripts.length - 1; i >= 0; i--) {
+        const src = String(scripts[i].src || '');
+        if (src.indexOf('sounds.js') >= 0) return src.replace(/sounds\.js(?:\?.*)?$/, '');
+      }
+    } catch (e) { /* fall back to a path beside the current page */ }
+    return '';
+  }
+
   function soundUrl() {
     try {
       const v = (typeof APP_VERSION === 'string' && APP_VERSION) ? APP_VERSION : '';
-      return v ? SRC + '?v=' + encodeURIComponent(v) : SRC;
+      const file = v ? SRC + '?v=' + encodeURIComponent(v) : SRC;
+      return assetBase() + file;
     } catch (e) { return SRC; }
   }
 

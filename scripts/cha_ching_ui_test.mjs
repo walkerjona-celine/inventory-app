@@ -46,6 +46,15 @@ page.on('dialog', async dialog => { await dialog.accept(); });
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
+const resolved = await page.evaluate(async () => {
+  const url = window.ChaChing ? ChaChing.soundUrl() : '';
+  let status = 0;
+  try { status = (await fetch(url)).status; } catch (e) { status = 0; }
+  return { url, status };
+});
+if (/\/sounds\/cha-ching\.mp3/.test(resolved.url) && resolved.url.indexOf('/scripts/sounds/') < 0 && resolved.status === 200)
+  ok('harness resolves cha-ching.mp3 beside sounds.js');
+else fail('harness resolves cha-ching.mp3 beside sounds.js', JSON.stringify(resolved));
 
 await page.evaluate(() => {
   window.__chaPlays = 0;
