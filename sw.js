@@ -1,5 +1,5 @@
 /* Depot service worker: Dispatch Web Push, Home Screen icon badge, notification tap, and sound precache. */
-const APP_VERSION = 'v20261225e';
+const APP_VERSION = 'v20261225g';
 const DISPATCH_URL = './#/dispatch';
 const ICON = './icons/icon-192.png';
 const SOUND_CACHE = 'depot-sounds-' + APP_VERSION;

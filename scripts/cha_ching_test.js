@@ -1,4 +1,4 @@
-/* Cha-ching helper, cache-buster, and service-worker precache.
+/* Cha-Ching helper, cache-buster, and service-worker precache.
    Run: node scripts/cha_ching_test.js */
 const fs = require('fs');
 const path = require('path');
@@ -19,22 +19,28 @@ ok('approved clip is in sounds/cha-ching.mp3', fs.existsSync(path.join(ROOT, 'so
 ok('clip is a non-empty mp3', fs.statSync(path.join(ROOT, 'sounds/cha-ching.mp3')).size > 1000);
 eq('helper points at the approved clip', C.SRC, 'sounds/cha-ching.mp3');
 
-eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225e');
-eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225e');
-eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225e');
-ok('index.html cache-buster is v20261225e', /style\.css\?v=v20261225e/.test(read('index.html')) && /sounds\.js\?v=v20261225e/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225e/.test(read('index.html')));
+eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225g');
+eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225g');
+eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225g');
+ok('index.html cache-buster is v20261225g', /style\.css\?v=v20261225g/.test(read('index.html')) && /sounds\.js\?v=v20261225g/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225g/.test(read('index.html')));
 ok('index.html no longer uses v20261225a', read('index.html').indexOf('v20261225a') < 0);
 ok('index.html no longer uses v20261225c', read('index.html').indexOf('v20261225c') < 0);
+ok('index.html no longer uses v20261225d', read('index.html').indexOf('v20261225d') < 0);
+ok('index.html no longer uses v20261225e', read('index.html').indexOf('v20261225e') < 0);
 
 const sw = read('sw.js');
-ok('service worker precaches the cha-ching clip', sw.indexOf("'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(url\)/.test(sw));
+ok('service worker precaches the Cha-Ching clip', sw.indexOf("'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(url\)/.test(sw));
 ok('service worker precaches the warning horn', sw.indexOf("'sounds/warning-horn.mp3'") >= 0);
 ok('service worker serves the cached clip', /soundPathFor/.test(sw) && /cache\.match\(soundUrl, \{ ignoreSearch: true \}\)/.test(sw));
 ok('sound helper resolves the clip beside sounds.js', /sounds\\\.js/.test(read('sounds.js')) && /assetBase\(\) \+ file/.test(read('sounds.js')));
+ok('Cha-Ching helper plays through Web Audio', /decodeAudioData/.test(read('sounds.js')) && /AudioContext/.test(read('sounds.js')) && /createBufferSource/.test(read('sounds.js')));
+ok('sounds.js does not claim the media session', !/mediaSession\s*\.\s*(metadata|playbackState)\s*=/.test(read('sounds.js')) && !/mediaSession\.setActionHandler/.test(read('sounds.js')));
+ok('HTML audio fallback is gated behind missing Web Audio', /htmlAudioAllowed/.test(read('sounds.js')) && /!hasWebAudio\(\) && !isAppleMobile\(\)/.test(read('sounds.js')));
 
 const dispatch = read('dispatch.js');
 ok('Dispatch Paid, Paid e-transfer, and Received on Account play the clip', /extra === 'Paid' \|\| extra === 'Paid e-transfer' \|\| extra === 'Received on Account'/.test(dispatch) && /ChaChing\.play\(\)/.test(dispatch));
-ok('other Dispatch close-outs are not named in the cha-ching play check', !/ChaChing\.play\(\)[\s\S]{0,80}Delivered \/ Owes/.test(dispatch));
+ok('Dispatch Paid close-out is a button tap that plays Cha-Ching before save awaits', /menu\.addEventListener\('click'/.test(dispatch) && /onAct\(id, 'close', outcome\)/.test(dispatch) && /ChaChing\.play\(\)[\s\S]{0,400}await commit\(next\)/.test(dispatch));
+ok('other Dispatch close-outs are not named in the Cha-Ching play check', !/ChaChing\.play\(\)[\s\S]{0,80}Delivered \/ Owes/.test(dispatch));
 
 const accounts = read('accounts.js');
 ok('new Account payments play the clip', /!old && !isBal && Number\(e\.payment \|\| 0\) > 0/.test(accounts) && /ChaChing\.play\(\)/.test(accounts));
@@ -70,7 +76,7 @@ global.Audio = function () {
 ok('play() stays silent when the browser blocks audio', (() => {
   try { C.play(); return true; } catch (e) { return false; }
 })());
-ok('blocked play still attempted HTML audio', playCalls >= 1);
+ok('blocked play still attempted HTML audio fallback when Web Audio is missing', playCalls >= 1);
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

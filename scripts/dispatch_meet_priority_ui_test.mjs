@@ -110,6 +110,7 @@ await page.waitForSelector('#dsp-text');
 await page.evaluate(() => {
   const meet = DspContacts.coerceMeet({ id: 'sample-cafe', name: 'Sample Cafe', aliases: ['Sample Spot'], address: '100 Example Ave' });
   window._dspHandle.getState().meets.push(meet);
+  window.__store.settings.push({ key: 'dsp:meet:' + meet.id, value: JSON.stringify(meet), updated_at: new Date().toISOString() });
 });
 
 async function post(text) {
