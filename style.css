@@ -852,6 +852,7 @@ body.pwo-on.pwo-feed main { flex: 1; min-height: 0; height: auto; display: flex;
 .pwo-card-top { position: relative; }
 .pwo-card.has-phone .pwo-text { padding-right: 78px; }
 .pwo-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; font-size: 16px; line-height: 1.35; }
+.pwo-text .dsp-addr-link { font: inherit; font-weight: 800; }
 .pwo-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .pwo-acts-edit { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pwo-acts .chip { width: 100%; min-width: 0; min-height: 44px; height: 44px; padding: 0 6px; font-size: 16px; font-weight: 800; text-align: center; line-height: 1.1; }

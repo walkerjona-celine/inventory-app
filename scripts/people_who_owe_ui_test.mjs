@@ -91,6 +91,7 @@ await page.evaluate(() => {
       first_name: 'Alex',
       last_name: 'Park',
       phones: ['3065550142'],
+      addresses: ['18 River'],
     }),
   });
   window.__store.settings.push({
@@ -240,15 +241,36 @@ const contacts = await page.evaluate(() => ({
   labels: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.textContent.trim()),
   kinds: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.dataset.kind),
 }));
-if (contacts.kinds.includes('customer') && contacts.labels.some(label => /Alex Park/.test(label)))
-  ok('Typing a customer name shows Dispatch contact bubbles');
-else fail('Typing a customer name shows Dispatch contact bubbles', JSON.stringify(contacts));
+if (contacts.kinds.includes('customer') && contacts.labels.some(label => /Alex Park/.test(label) && /18 River/.test(label)))
+  ok('Typing a customer name shows Dispatch contact bubbles with the street');
+else fail('Typing a customer name shows Dispatch contact bubbles with the street', JSON.stringify(contacts));
 await page.screenshot({ path: ARTIFACTS + '/pwo_contact_bubbles.png' });
 await page.click('#pwo-suggest .chip');
 await delay(40);
 const inserted = await page.evaluate(() => document.getElementById('pwo-text').value);
-if (inserted.indexOf('Alex Park') === 0) ok('Tapping a contact bubble inserts the name');
-else fail('Tapping a contact bubble inserts the name', inserted);
+if (/^Alex Park\n18 River\n/.test(inserted) && /306-555-0142|3065550142/.test(inserted)) ok('Tapping a contact bubble copies name, address, and phone');
+else fail('Tapping a contact bubble copies name, address, and phone', inserted);
+
+await setComposer(page, 'Dec 18\nAlex');
+await page.waitForSelector('#pwo-suggest .chip');
+const dateContacts = await page.evaluate(() => ({
+  labels: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.textContent.trim()),
+  kinds: [...document.querySelectorAll('#pwo-suggest .chip')].map(el => el.dataset.kind),
+}));
+if (dateContacts.kinds.includes('customer') && dateContacts.labels.some(label => /Alex Park/.test(label) && /18 River/.test(label)))
+  ok('Typing a customer name under a date shows contact bubbles');
+else fail('Typing a customer name under a date shows contact bubbles', JSON.stringify(dateContacts));
+await page.screenshot({ path: ARTIFACTS + '/pwo_contact_bubbles_under_date.png' });
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('#pwo-suggest .chip')].find(el => /Alex Park/.test(el.textContent || ''));
+  if (!chip) return;
+  chip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: 1, clientX: 20, clientY: 20 }));
+  chip.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: 1, clientX: 20, clientY: 20 }));
+});
+await delay(40);
+const insertedUnderDate = await page.evaluate(() => document.getElementById('pwo-text').value);
+if (/^Dec 18\nAlex Park\n18 River\n/.test(insertedUnderDate) && /306-555-0142|3065550142/.test(insertedUnderDate)) ok('A pointer tap on a contact bubble copies customer info under the date');
+else fail('A pointer tap on a contact bubble copies customer info under the date', insertedUnderDate);
 
 await setComposer(page, 'Alex Park\n2 b');
 await page.waitForSelector('#pwo-suggest .dsp-suggest-product');
@@ -380,6 +402,26 @@ else fail('A–Z People Who Owe order survives a reload', JSON.stringify(reloade
 
 await page.click('[data-pwo-id="alex-new"] [data-pwo-edit-btn]');
 await page.waitForSelector('.pwo-edit');
+await page.$eval('.pwo-card.editing .pwo-edit', el => {
+  el.value = 'Dec 18\nAl';
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.waitForSelector('#pwo-edit-suggest-wrap .chip');
+const editContacts = await page.evaluate(() => ({
+  labels: [...document.querySelectorAll('#pwo-edit-suggest-wrap .chip')].map(el => el.textContent.trim()),
+  kinds: [...document.querySelectorAll('#pwo-edit-suggest-wrap .chip')].map(el => el.dataset.kind),
+}));
+if (editContacts.kinds.includes('customer') && editContacts.labels.some(label => /Alex Park/.test(label) && /18 River/.test(label)))
+  ok('Edit shows customer suggestion bubbles under a date');
+else fail('Edit shows customer suggestion bubbles under a date', JSON.stringify(editContacts));
+await page.screenshot({ path: ARTIFACTS + '/pwo_edit_contact_bubbles.png' });
+await page.click('#pwo-edit-suggest-wrap .chip');
+await delay(40);
+const editInserted = await page.$eval('.pwo-card.editing .pwo-edit', el => el.value);
+if (/^Dec 18\nAlex Park\n18 River\n/.test(editInserted) && /306-555-0142|3065550142/.test(editInserted)) ok('Tapping an Edit contact bubble copies name, address, and phone');
+else fail('Tapping an Edit contact bubble copies name, address, and phone', editInserted);
 await page.$eval('.pwo-card.editing .pwo-edit', el => {
   el.value = 'Alex Park\nDec 24, 2026\n2 boxes\n$40\nPaid $30, Owes $10';
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -535,11 +577,14 @@ await page.waitForSelector('button[data-h="#/owe"]');
 await page.click('button[data-h="#/owe"]');
 await page.waitForFunction(() => /Alex Park/.test(document.getElementById('app').innerText) && /Delivered \/ Owes/.test(document.getElementById('app').innerText));
 const board = await page.evaluate(() => {
-  const card = [...document.querySelectorAll('.pwo-card')].find(node => /Alex Park/.test(node.innerText || '') && /Delivered \/ Owes/.test(node.innerText || ''));
+  const card = [...document.querySelectorAll('.pwo-card')].find(node => /Alex Park/.test(node.innerText || '') && /Will pay Dec 26/.test(node.innerText || ''));
   return {
     text: document.getElementById('app').innerText,
     call: !!(card && card.querySelector('[data-phone-act="call"]')),
     sms: !!(card && card.querySelector('[data-phone-act="text"]')),
+    addr: !!(card && card.querySelector('a.dsp-addr-link')),
+    addrText: card && card.querySelector('a.dsp-addr-link') ? card.querySelector('a.dsp-addr-link').textContent.trim() : '',
+    addrHref: card && card.querySelector('a.dsp-addr-link') ? card.querySelector('a.dsp-addr-link').getAttribute('href') : '',
     edit: !!(card && card.querySelector('[data-pwo-edit-btn]')),
     move: !!(card && card.querySelector('[data-pwo-move]')),
     del: !!(card && card.querySelector('[data-pwo-del]')),
@@ -549,6 +594,9 @@ const board = await page.evaluate(() => {
 if (/Alex Park/.test(board.text) && /Delivered \/ Owes/.test(board.text) && board.call && board.sms && board.edit && !board.move && board.del && board.composer)
   ok('Feed card shows the auto-added post with Call, Text, Edit, and Delete');
 else fail('Feed card shows the auto-added post with Call, Text, Edit, and Delete', JSON.stringify(board));
+if (board.addr && /18 River/.test(board.addrText) && /google\.com\/maps|maps\.google/.test(board.addrHref || ''))
+  ok('Auto-added People Who Owe card shows a clickable Dispatch-style address');
+else fail('Auto-added People Who Owe card shows a clickable Dispatch-style address', JSON.stringify(board));
 
 await page.click('#homeBtn');
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => /People Who Owe/.test(b.textContent || '')));

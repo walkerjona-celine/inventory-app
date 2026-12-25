@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261224t';
+const APP_VERSION = 'v20261224u';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -191,6 +191,7 @@ async function loadRef() {
   S.allProducts = attached; S.products = attached.filter(x => x.active); S.locations = l; S.people = {};
   ppl.forEach(x => S.people[x.user_id] = x.display_name);
   S.name = S.people[S.user.id] || S.user.user_metadata?.display_name || S.user.email.split('@')[0];
+  if (typeof dspRememberAuthor === 'function') dspRememberAuthor(S.name, S.user && S.user.id);
 }
 const productById = id => S.allProducts.find(x => x.id == id) || S.products.find(x => x.id == id) || {};
 const activeLocs = () => S.locations.filter(l => l.active);
@@ -290,7 +291,13 @@ async function viewHome() {
     + '<div class="home-foot" id="home-foot"><button class="chip" id="out">Sign Out</button><button type="button" class="chip" id="home-night"></button></div>';
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   if (window.DspPush && DspPush.refreshHomeUnread) DspPush.refreshHomeUnread();
-  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); S.user = null; viewLogin(); };
+  document.getElementById('out').onclick = async () => {
+    await sb.auth.signOut();
+    S.user = null;
+    S.name = '';
+    if (typeof dspClearAuthorCache === 'function') dspClearAuthorCache();
+    viewLogin();
+  };
   paintHomeNight();
   const nightBtn = document.getElementById('home-night');
   if (nightBtn) nightBtn.onclick = () => {
@@ -2804,6 +2811,9 @@ async function route() {
       const drawn = viewDispatch(a);
       Promise.resolve().then(async () => {
         try { await loadRef(); } catch (e) { fail(e); }
+        try {
+          if (window._dspHandle && window._dspHandle.refreshAuthor) window._dspHandle.refreshAuthor();
+        } catch (e) { /* feed still shows any author already stored on the post */ }
         try { if (window.DepotAccess) await DepotAccess.load(); } catch (e) { fail(e); }
         if (window.DepotAccess && !DepotAccess.canSee('dispatch')) {
           toast('That section is not on this login.');
@@ -2880,7 +2890,13 @@ window.addEventListener('hashchange', () => {
   route();
 });
 sb.auth.onAuthStateChange((ev, session) => {
-  if (ev === 'SIGNED_OUT') { S.user = null; viewLogin(); return; }
+  if (ev === 'SIGNED_OUT') {
+    S.user = null;
+    S.name = '';
+    if (typeof dspClearAuthorCache === 'function') dspClearAuthorCache();
+    viewLogin();
+    return;
+  }
   // Token refresh and a resumed session must not reboot Home or remount the page.
   if (session && session.user) S.user = session.user;
 });
