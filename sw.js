@@ -1,17 +1,56 @@
-/* Depot service worker: Dispatch Web Push, Home Screen icon badge, and notification tap. */
-const APP_VERSION = 'v20261225a';
+/* Depot service worker: Dispatch Web Push, Home Screen icon badge, notification tap, and cha-ching precache. */
+const APP_VERSION = 'v20261225b';
 const DISPATCH_URL = './#/dispatch';
 const ICON = './icons/icon-192.png';
+const SOUND_CACHE = 'depot-sounds-' + APP_VERSION;
+const SOUND_PATH = 'sounds/cha-ching.mp3';
+const SOUND_URL = './' + SOUND_PATH;
+
+function isChaChingRequest(request) {
+  try {
+    const url = new URL(request.url);
+    return url.pathname.endsWith('/' + SOUND_PATH) || url.pathname.endsWith(SOUND_PATH);
+  } catch (e) { return false; }
+}
 
 self.addEventListener('install', event => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(SOUND_CACHE);
+      await cache.add(SOUND_URL);
+    } catch (e) { /* the clip can still load from the network */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(key => key.indexOf('depot-sounds-') === 0 && key !== SOUND_CACHE).map(key => caches.delete(key)));
+    } catch (e) { /* keep going so push still claims clients */ }
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', event => {
+  if (isChaChingRequest(event.request)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(SOUND_CACHE);
+      const cached = await cache.match(SOUND_URL);
+      if (cached) return cached;
+      try {
+        const fresh = await fetch(event.request);
+        if (fresh && fresh.ok) {
+          try { await cache.put(SOUND_URL, fresh.clone()); } catch (e) { /* play from the network copy */ }
+        }
+        return fresh;
+      } catch (e) {
+        return cached || Response.error();
+      }
+    })());
+    return;
+  }
   event.respondWith(fetch(event.request));
 });
 

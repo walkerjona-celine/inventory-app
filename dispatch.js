@@ -4872,6 +4872,9 @@ const DspUI = {
         next = L.setStatus(post, act, nowIso, extra);
       }
       else next = L.setStatus(post, act, nowIso, extra);
+      if (act === 'close' && (extra === 'Paid' || extra === 'Paid e-transfer') && window.ChaChing) {
+        try { ChaChing.play(); } catch (e) { /* sound never blocks Paid */ }
+      }
       state.paused = false;
       state.frozenIds = null;
       state.parkingId = null;
