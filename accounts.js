@@ -656,8 +656,13 @@ function viewAcctPayment(id, entryId) {
     const dup = !old && !isBal && A.entries.find(x => x.acct === a.id && x.date === dt && entryPaid(x) === Number(e.payment || 0) && entryPaid(x) > 0);
     if (dup && !confirm('A payment with the same date and amount is already saved. Save this one too?')) return;
     if (!confirm((old ? 'Save changes for ' : 'Save this payment for ') + a.name + ' on ' + nice(dt) + '?')) return;
-    if (!old && !isBal && Number(e.payment || 0) > 0 && window.ChaChing) {
-      try { ChaChing.play(); } catch (err) { /* sound never blocks the payment save */ }
+    if (!old && !isBal && Number(e.payment || 0) > 0) {
+      if (window.ChaChing) {
+        try { ChaChing.play(); } catch (err) { /* sound never blocks the payment save */ }
+      }
+      try {
+        if (window.PaymentAlerts) PaymentAlerts.announceLocalAccountPayment(e, a.name);
+      } catch (err) { /* remote alerts never block the payment save */ }
     }
     try {
       el('ae-save').disabled = true;

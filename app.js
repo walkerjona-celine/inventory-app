@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261225c';
+const APP_VERSION = 'v20261225d';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -300,6 +300,7 @@ async function viewHome() {
     S.user = null;
     S.name = '';
     if (typeof dspClearAuthorCache === 'function') dspClearAuthorCache();
+    if (window.PaymentAlerts && PaymentAlerts.stop) PaymentAlerts.stop();
     viewLogin();
   };
   paintHomeNight();
@@ -2883,7 +2884,11 @@ async function start() {
   restoreLastViewHash();
   const { data } = await sb.auth.getSession();
   S.user = data.session?.user || null;
-  if (!S.user) return viewLogin();
+  if (!S.user) {
+    if (window.PaymentAlerts && PaymentAlerts.stop) PaymentAlerts.stop();
+    return viewLogin();
+  }
+  if (window.PaymentAlerts && PaymentAlerts.start) PaymentAlerts.start();
   route();
 }
 window.addEventListener('hashchange', () => {
@@ -2902,6 +2907,7 @@ sb.auth.onAuthStateChange((ev, session) => {
     S.user = null;
     S.name = '';
     if (typeof dspClearAuthorCache === 'function') dspClearAuthorCache();
+    if (window.PaymentAlerts && PaymentAlerts.stop) PaymentAlerts.stop();
     viewLogin();
     return;
   }

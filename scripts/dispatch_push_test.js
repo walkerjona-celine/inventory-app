@@ -63,6 +63,42 @@ eq('payload url opens Dispatch', payload.url, './#/dispatch');
 eq('payload unread count', payload.unreadCount, 3);
 eq('payload tag uses the post id', payload.tag, 'dispatch-p1');
 
+eq('payment preview keeps the summary', P.paymentPreview('Paid · $40.00 · Alex Park'), 'Paid · $40.00 · Alex Park');
+eq('empty payment preview falls back', P.paymentPreview(''), 'Cha-Ching! Payment received');
+ok('long payment preview is shortened', P.paymentPreview('A'.repeat(90)).length <= 80);
+
+const payReq = P.buildPaymentPushRequest({
+  id: 'dsp:p9',
+  summary: 'Paid e-transfer · $25.00 · Sam Rivera',
+  url: './#/dispatch',
+}, { senderDeviceId: 'device-a' });
+eq('payment push request kind', payReq.kind, 'payment');
+eq('payment push request title', payReq.title, 'Cha-Ching!');
+eq('payment push request preview', payReq.preview, 'Paid e-transfer · $25.00 · Sam Rivera');
+eq('payment push request keeps the payment id', payReq.paymentId, 'dsp:p9');
+eq('payment push request keeps the sender device', payReq.senderDeviceId, 'device-a');
+eq('payment push request opens Dispatch', payReq.url, './#/dispatch');
+
+const acctReq = P.buildPaymentPushRequest({
+  id: 'acct:alex-shop:p1',
+  summary: 'Payment Received · $25.00 · Alex Shop',
+  url: './#/accounts/payposts/alex-shop',
+}, { senderDeviceId: 'device-b' });
+eq('account payment push opens the account posts', acctReq.url, './#/accounts/payposts/alex-shop');
+eq('account payment push title', acctReq.title, 'Cha-Ching!');
+
+const payPayload = P.buildPaymentPushPayload({
+  paymentId: 'dsp:p9',
+  title: 'Cha-Ching!',
+  preview: 'Paid · $40.00 · Alex Park',
+  url: './#/dispatch',
+});
+eq('payment payload title', payPayload.title, 'Cha-Ching!');
+eq('payment payload body', payPayload.body, 'Paid · $40.00 · Alex Park');
+eq('payment payload url opens Dispatch', payPayload.url, './#/dispatch');
+eq('payment payload does not bump the Dispatch unread badge', payPayload.unreadCount, 0);
+eq('payment payload tag uses the payment id', payPayload.tag, 'payment-dsp:p9');
+
 eq('push storage key', P.pushKey('device-a'), 'dsp:push:device-a');
 ok('push key helper matches the prefix', P.isPushKey('dsp:push:device-a'));
 ok('a post key is not a push key', !P.isPushKey('dsp:abc123'));

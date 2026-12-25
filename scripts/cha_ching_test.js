@@ -19,11 +19,12 @@ ok('approved clip is in sounds/cha-ching.mp3', fs.existsSync(path.join(ROOT, 'so
 ok('clip is a non-empty mp3', fs.statSync(path.join(ROOT, 'sounds/cha-ching.mp3')).size > 1000);
 eq('helper points at the approved clip', C.SRC, 'sounds/cha-ching.mp3');
 
-eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225c');
-eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225c');
-eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225c');
-ok('index.html cache-buster is v20261225c', /style\.css\?v=v20261225c/.test(read('index.html')) && /sounds\.js\?v=v20261225c/.test(read('index.html')));
+eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225d');
+eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225d');
+eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225d');
+ok('index.html cache-buster is v20261225d', /style\.css\?v=v20261225d/.test(read('index.html')) && /sounds\.js\?v=v20261225d/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225d/.test(read('index.html')));
 ok('index.html no longer uses v20261225a', read('index.html').indexOf('v20261225a') < 0);
+ok('index.html no longer uses v20261225c', read('index.html').indexOf('v20261225c') < 0);
 
 const sw = read('sw.js');
 ok('service worker precaches the cha-ching clip', sw.indexOf("'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(url\)/.test(sw));
@@ -36,7 +37,10 @@ ok('Dispatch Paid, Paid e-transfer, and Received on Account play the clip', /ext
 ok('other Dispatch close-outs are not named in the cha-ching play check', !/ChaChing\.play\(\)[\s\S]{0,80}Delivered \/ Owes/.test(dispatch));
 
 const accounts = read('accounts.js');
-ok('new Account payments play the clip', /!old && !isBal && Number\(e\.payment \|\| 0\) > 0 && window\.ChaChing/.test(accounts));
+ok('new Account payments play the clip', /!old && !isBal && Number\(e\.payment \|\| 0\) > 0/.test(accounts) && /ChaChing\.play\(\)/.test(accounts));
+ok('local Dispatch payments announce remote alerts', /PaymentAlerts\.announceLocalDispatchPayment\(next\)/.test(dispatch));
+ok('local Account payments announce remote alerts', /PaymentAlerts\.announceLocalAccountPayment\(e, a\.name\)/.test(accounts));
+ok('payment watcher starts after sign-in', /PaymentAlerts\.start/.test(read('app.js')));
 
 const pwo = read('people-who-owe.js');
 ok('People Who Owe cards still have Edit and Delete only', /data-pwo-edit-btn/.test(pwo) && /data-pwo-del/.test(pwo) && !/>Paid</.test(pwo));
