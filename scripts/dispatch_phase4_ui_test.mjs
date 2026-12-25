@@ -663,14 +663,16 @@ const cleanFallback = await page.$eval('#dsp-map-style', el => el.value);
 if (cleanFallback !== 'classic' && cleanFallback !== 'dark') fail('clean style fallback', cleanFallback);
 else ok('saved clean Map Style falls back to Classic Street');
 
-await page.evaluate(() => {
+await page.evaluate(async () => {
   const st = window._dspHandle.getState();
+  const customer = { id: 'c1', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: [{ text: '44 Pine', lat: 52.13, lng: -106.67 }], phones: [] };
   st.posts = [
     { id: 'eta1', text: 'Sam Lee 2 boxes', status: 'open', created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
   ];
-  st.customers = [
-    { id: 'c1', name: 'Sam Lee', first_name: 'Sam', last_name: 'Lee', addresses: [{ text: '44 Pine', lat: 52.13, lng: -106.67 }], phones: [] },
-  ];
+  st.customers = [customer];
+  window.__store.settings = (window.__store.settings || []).filter(r => String(r.key || '') !== 'dsp:cust:c1');
+  window.__store.settings.push({ key: 'dsp:cust:c1', value: JSON.stringify(customer) });
+  if (window._dspHandle.pull) await window._dspHandle.pull();
 });
 await page.$eval('#dsp-tabs [data-tab="feed"]', el => el.click());
 await page.$eval('#dsp-tabs [data-tab="map"]', el => el.click());
