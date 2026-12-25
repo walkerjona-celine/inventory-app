@@ -106,7 +106,12 @@ async function closeWith(text, outcome) {
 await post('Alex Park\n2 boxes\n$40');
 await post('Sam Rivera\n$25 e-transfer');
 await post('Pick up Cash\nJordan Lee\n$60');
+await post('Morgan Blake\n$12 account payment');
 await post('Riley Chen\n$15 owes');
+await post('Taylor Quinn\n$18 on account');
+await post('Jamie Cole\n$9 trade');
+await post('Avery Shaw\n2 boxes\n$30');
+await post('Drew Patel\n1 box\n$10');
 
 const plays0 = await page.evaluate(() => window.__chaPlays);
 await closeWith('Alex Park\n2 boxes\n$40', 'Paid');
@@ -130,10 +135,24 @@ const cashPlay = await page.evaluate(() => window.__chaPlays);
 if (cashPlay === wirePlay + 1) ok('Cash pickup Paid plays cha-ching');
 else fail('Cash pickup Paid plays cha-ching', String(cashPlay));
 
+await closeWith('Morgan Blake\n$12 account payment', 'Received on Account');
+const accountPlay = await page.evaluate(() => window.__chaPlays);
+if (accountPlay === cashPlay + 1) ok('Received on Account plays cha-ching');
+else fail('Received on Account plays cha-ching', String(accountPlay));
+await page.screenshot({ path: ARTIFACTS + '/dispatch_received_on_account_cha_ching.png' });
+
 await closeWith('Riley Chen\n$15 owes', 'Delivered / Owes');
 const owesPlay = await page.evaluate(() => window.__chaPlays);
-if (owesPlay === cashPlay) ok('Delivered / Owes does not play cha-ching');
+if (owesPlay === accountPlay) ok('Delivered / Owes does not play cha-ching');
 else fail('Delivered / Owes does not play cha-ching', String(owesPlay));
+
+await closeWith('Taylor Quinn\n$18 on account', 'Delivered / On Account');
+await closeWith('Jamie Cole\n$9 trade', 'Exchanged');
+await closeWith('Avery Shaw\n2 boxes\n$30', 'Delivered');
+await closeWith('Drew Patel\n1 box\n$10', 'Done');
+const silentPlay = await page.evaluate(() => window.__chaPlays);
+if (silentPlay === owesPlay) ok('Delivered / On Account, Exchanged, Delivered, and Done do not play cha-ching');
+else fail('Delivered / On Account, Exchanged, Delivered, and Done do not play cha-ching', String(silentPlay));
 
 await page.evaluate(() => {
   window.ChaChing.play = function () { throw new Error('muted'); };

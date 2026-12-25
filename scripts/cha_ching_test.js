@@ -31,7 +31,8 @@ ok('service worker serves the cached clip', /isChaChingRequest/.test(sw) && /cac
 ok('sound helper resolves the clip beside sounds.js', /sounds\\\.js/.test(read('sounds.js')) && /assetBase\(\) \+ file/.test(read('sounds.js')));
 
 const dispatch = read('dispatch.js');
-ok('Dispatch Paid and Paid e-transfer play the clip', /extra === 'Paid' \|\| extra === 'Paid e-transfer'/.test(dispatch) && /ChaChing\.play\(\)/.test(dispatch));
+ok('Dispatch Paid, Paid e-transfer, and Received on Account play the clip', /extra === 'Paid' \|\| extra === 'Paid e-transfer' \|\| extra === 'Received on Account'/.test(dispatch) && /ChaChing\.play\(\)/.test(dispatch));
+ok('other Dispatch close-outs are not named in the cha-ching play check', !/ChaChing\.play\(\)[\s\S]{0,80}Delivered \/ Owes/.test(dispatch));
 
 const accounts = read('accounts.js');
 ok('new Account payments play the clip', /!old && !isBal && Number\(e\.payment \|\| 0\) > 0 && window\.ChaChing/.test(accounts));
