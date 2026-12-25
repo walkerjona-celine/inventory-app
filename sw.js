@@ -1,17 +1,58 @@
-/* Depot service worker: Dispatch Web Push, Home Screen icon badge, and notification tap. */
-const APP_VERSION = 'v20261225b';
+/* Depot service worker: Dispatch Web Push, Home Screen icon badge, notification tap, and sound precache. */
+const APP_VERSION = 'v20261225d';
 const DISPATCH_URL = './#/dispatch';
 const ICON = './icons/icon-192.png';
+const SOUND_CACHE = 'depot-sounds-' + APP_VERSION;
+const SOUND_PATHS = ['sounds/cha-ching.mp3', 'sounds/warning-horn.mp3'];
+const SOUND_URLS = SOUND_PATHS.map(path => './' + path);
+
+function soundPathFor(request) {
+  try {
+    const url = new URL(request.url);
+    return SOUND_PATHS.find(path => url.pathname.endsWith('/' + path) || url.pathname.endsWith(path)) || '';
+  } catch (e) { return ''; }
+}
 
 self.addEventListener('install', event => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(SOUND_CACHE);
+      await Promise.all(SOUND_URLS.map(url => cache.add(url).catch(() => {})));
+    } catch (e) { /* the clips can still load from the network */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(key => key.indexOf('depot-sounds-') === 0 && key !== SOUND_CACHE).map(key => caches.delete(key)));
+    } catch (e) { /* keep going so push still claims clients */ }
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', event => {
+  const soundPath = soundPathFor(event.request);
+  if (soundPath) {
+    const soundUrl = './' + soundPath;
+    event.respondWith((async () => {
+      const cache = await caches.open(SOUND_CACHE);
+      const cached = await cache.match(soundUrl, { ignoreSearch: true });
+      if (cached) return cached;
+      try {
+        const fresh = await fetch(event.request);
+        if (fresh && fresh.ok) {
+          try { await cache.put(soundUrl, fresh.clone()); } catch (e) { /* play from the network copy */ }
+        }
+        return fresh;
+      } catch (e) {
+        return cached || Response.error();
+      }
+    })());
+    return;
+  }
   event.respondWith(fetch(event.request));
 });
 

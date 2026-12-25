@@ -626,12 +626,15 @@ const board = await page.evaluate(() => {
     edit: !!(card && card.querySelector('[data-pwo-edit-btn]')),
     move: !!(card && card.querySelector('[data-pwo-move]')),
     del: !!(card && card.querySelector('[data-pwo-del]')),
+    paid: !!(card && [...card.querySelectorAll('button')].some(btn => /^Paid$/i.test((btn.textContent || '').trim()))),
     composer: !!document.getElementById('pwo-text'),
   };
 });
 if (/Alex Park/.test(board.text) && /Delivered \/ Owes/.test(board.text) && board.call && board.sms && board.edit && !board.move && board.del && board.composer)
   ok('Feed card shows the auto-added post with Call, Text, Edit, and Delete');
 else fail('Feed card shows the auto-added post with Call, Text, Edit, and Delete', JSON.stringify(board));
+if (!board.paid) ok('People Who Owe cards have no Paid button');
+else fail('People Who Owe cards have no Paid button', JSON.stringify(board));
 if (board.addr && /18 River/.test(board.addrText) && /google\.com\/maps|maps\.google/.test(board.addrHref || ''))
   ok('Auto-added People Who Owe card shows a clickable Dispatch-style address');
 else fail('Auto-added People Who Owe card shows a clickable Dispatch-style address', JSON.stringify(board));

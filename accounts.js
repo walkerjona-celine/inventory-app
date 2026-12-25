@@ -539,7 +539,7 @@ function viewAcctDelivery(id, entryId) {
   copyBtn();
   const snap = () => JSON.stringify([el('ae-date').value, status, el('ae-where').value, el('ae-notes').value, lines]);
   const startSnap = snap();
-  leaveGuard = () => snap() === startSnap || confirm("You haven't saved this delivery. Leave without saving?");
+  leaveGuard = () => snap() === startSnap || ((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn("You haven't saved this delivery. Leave without saving?") : confirm("You haven't saved this delivery. Leave without saving?"));
   el('ae-save').onclick = async () => {
     const dt = el('ae-date').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
     const clues = old && old.clues ? old.clues : {};   // stored price clues are kept as they were
@@ -635,7 +635,7 @@ function viewAcctPayment(id, entryId) {
   }
   const snap = () => JSON.stringify([el('ae-date').value, el('ae-pay') ? el('ae-pay').value : '', el('ae-paidto') ? el('ae-paidto').value : '', el('ae-notes').value]);
   const startSnap = snap();
-  leaveGuard = () => snap() === startSnap || confirm("You haven't saved this payment. Leave without saving?");
+  leaveGuard = () => snap() === startSnap || ((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn("You haven't saved this payment. Leave without saving?") : confirm("You haven't saved this payment. Leave without saving?"));
   el('ae-save').onclick = async () => {
     const dt = el('ae-date').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
     const notes = el('ae-notes').value.trim();
@@ -656,6 +656,9 @@ function viewAcctPayment(id, entryId) {
     const dup = !old && !isBal && A.entries.find(x => x.acct === a.id && x.date === dt && entryPaid(x) === Number(e.payment || 0) && entryPaid(x) > 0);
     if (dup && !confirm('A payment with the same date and amount is already saved. Save this one too?')) return;
     if (!confirm((old ? 'Save changes for ' : 'Save this payment for ') + a.name + ' on ' + nice(dt) + '?')) return;
+    if (!old && !isBal && Number(e.payment || 0) > 0 && window.ChaChing) {
+      try { ChaChing.play(); } catch (err) { /* sound never blocks the payment save */ }
+    }
     try {
       el('ae-save').disabled = true;
       await acctPut('acctentry:' + a.id + ':' + e.id, e);

@@ -2783,6 +2783,9 @@ const DspUI = {
       pause();
       state.sheet = { kind: 'undo', postId: postId };
       mountSheet(DspDir.undoSheetHtml());
+      if (window.WarningHorn) {
+        try { WarningHorn.play(); } catch (e) { /* the Send back to Active sheet still shows */ }
+      }
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);
@@ -4092,7 +4095,7 @@ const DspUI = {
           if (btn.dataset.custAct === 'edit') openCustomerSheet(rec);
           if (btn.dataset.custAct === 'vcf') await DspDir.shareFile((rec.name || 'customer').replace(/\s+/g, '-') + '.vcf', DspContacts.customerToVcf(rec), 'text/vcard');
           if (btn.dataset.custAct === 'del') {
-            if (!confirm('Delete this customer card?')) return;
+            if (!((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn('Delete this customer card?') : confirm('Delete this customer card?'))) return;
             state.customers = state.customers.filter(c => c.id !== rec.id);
             try { await queueOrSave('customer-del', null, rec.id); dspToast('Deleted'); }
             catch (e) { dspToast('Could not delete that customer.'); }
@@ -4848,7 +4851,7 @@ const DspUI = {
         return;
       }
       if (act === 'del') {
-        if (!confirm('Delete this post?')) return;
+        if (!((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn('Delete this post?') : confirm('Delete this post?'))) return;
         const prev = state.posts.map(p => Object.assign({}, p));
         state.pendingIds.delete(id);
         const photoIds = window.DspMedia ? DspMedia.photoIds(post.photos) : [];
@@ -4884,6 +4887,9 @@ const DspUI = {
         next = L.setStatus(post, act, nowIso, extra);
       }
       else next = L.setStatus(post, act, nowIso, extra);
+      if (act === 'close' && (extra === 'Paid' || extra === 'Paid e-transfer' || extra === 'Received on Account') && window.ChaChing) {
+        try { ChaChing.play(); } catch (e) { /* sound never blocks the close-out */ }
+      }
       state.paused = false;
       state.frozenIds = null;
       state.parkingId = null;
@@ -4899,6 +4905,9 @@ const DspUI = {
       pause();
       state.sheet = { kind: 'paid-missing', postId: postId, outcome: outcome };
       mountSheet(DspDir.paidMissingSheetHtml(missing));
+      if (window.WarningHorn) {
+        try { WarningHorn.play(); } catch (e) { /* the missing-details sheet still shows */ }
+      }
       const wrap = document.getElementById('dsp-sheet');
       if (!wrap) return;
       bindSheetCard(wrap);

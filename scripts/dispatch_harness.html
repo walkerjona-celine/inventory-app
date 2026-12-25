@@ -96,6 +96,7 @@ function run(st) {
   if (st.op === 'upsert') {
     const row = st.payload;
     const finish = () => {
+      if (window.__store.failUpsert) return { data: null, error: { message: 'save failed' } };
       const i = rows.findIndex(r => r.key === row.key);
       if (i >= 0) rows[i] = Object.assign({}, rows[i], row);
       else rows.push(Object.assign({}, row));
@@ -174,6 +175,7 @@ window.__dspWalletRefresh = async function (date) {
 </script>
 <script src="../nightend-notes.js"></script>
 <script src="../app.js"></script>
+<script src="../sounds.js"></script>
 <script src="../accounts.js"></script>
 <script src="../boxtiers.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

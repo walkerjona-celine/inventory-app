@@ -1029,7 +1029,7 @@
     try {
       const draft = trimText(ui.draft);
       if (!ui.editingId && !draft) { leaveGuard = null; return; }
-      leaveGuard = () => confirm('Leave without saving this post?');
+      leaveGuard = () => (window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn('Leave without saving this post?') : confirm('Leave without saving this post?');
     } catch (e) { /* ignore */ }
   }
 
@@ -1079,7 +1079,7 @@
   }
 
   async function deletePost(id) {
-    if (!confirm('Delete this post?')) return;
+    if (!((window.WarningHorn && WarningHorn.confirmWithHorn) ? WarningHorn.confirmWithHorn('Delete this post?') : confirm('Delete this post?'))) return;
     const prev = ui.posts.slice();
     ui.posts = ui.posts.filter(p => p.id !== id);
     if (ui.editingId === id) { ui.editingId = ''; ui.editDraft = ''; }
