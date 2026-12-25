@@ -16,6 +16,9 @@
   }
 
   let sharedCtx = null;
+  let needsFreshContext = false;
+  let gestureDepth = 0;
+  const players = [];
 
   function AudioContextCtor() {
     try { return root.AudioContext || root.webkitAudioContext || null; } catch (e) { return null; }
@@ -42,26 +45,131 @@
     return !hasWebAudio() && !isAppleMobile();
   }
 
-  function audioContext() {
+  function contextState(c) {
+    try { return String((c && c.state) || ''); } catch (e) { return ''; }
+  }
+
+  function dropDecodedBuffers() {
+    for (let i = 0; i < players.length; i++) {
+      try { players[i].dropDecoded(); } catch (e) { /* later decode still tries */ }
+    }
+  }
+
+  function discardSharedContext() {
+    const old = sharedCtx;
+    sharedCtx = null;
+    dropDecodedBuffers();
+    if (!old) return;
+    try { old.onstatechange = null; } catch (e) { /* closed contexts ignore listeners */ }
+    try {
+      if (contextState(old) !== 'closed' && typeof old.close === 'function') {
+        const closed = old.close();
+        if (closed && typeof closed.catch === 'function') closed.catch(function () {});
+      }
+    } catch (e) { /* a wedged context can stay unused */ }
+  }
+
+  function watchContext(c) {
+    if (!c) return;
+    try {
+      c.onstatechange = function () {
+        const state = contextState(c);
+        if (state === 'interrupted' || state === 'suspended') needsFreshContext = needsFreshContext || state === 'interrupted';
+        if (state === 'closed') {
+          needsFreshContext = true;
+          if (sharedCtx === c) sharedCtx = null;
+          dropDecodedBuffers();
+        }
+        if (state === 'running') needsFreshContext = false;
+      };
+    } catch (e) { /* state watching is optional */ }
+  }
+
+  function createFreshContext() {
     const AC = AudioContextCtor();
     if (!AC) return null;
-    if (!sharedCtx) {
-      try { sharedCtx = new AC(); } catch (e) { sharedCtx = null; }
+    discardSharedContext();
+    try {
+      sharedCtx = new AC();
+      watchContext(sharedCtx);
+      needsFreshContext = false;
+    } catch (e) { sharedCtx = null; }
+    return sharedCtx;
+  }
+
+  function existingContext() {
+    if (sharedCtx && contextState(sharedCtx) === 'closed') {
+      discardSharedContext();
+      needsFreshContext = true;
     }
     return sharedCtx;
   }
 
-  function resumeContext() {
-    const c = audioContext();
+  function resumeExisting() {
+    const c = existingContext();
     if (!c) return null;
-    const state = String(c.state || '');
+    const state = contextState(c);
     if ((state === 'suspended' || state === 'interrupted') && typeof c.resume === 'function') {
       try {
         const resumed = c.resume();
-        if (resumed && typeof resumed.catch === 'function') resumed.catch(function () {});
-      } catch (e) { /* gesture unlock is optional */ }
+        if (resumed && typeof resumed.then === 'function') {
+          resumed.then(function () {
+            if (contextState(c) !== 'running') needsFreshContext = true;
+          }).catch(function () { needsFreshContext = true; });
+        }
+      } catch (e) { needsFreshContext = true; }
     }
     return c;
+  }
+
+  function recoverPlayers() {
+    const c = existingContext();
+    playSilentUnlock(c);
+    for (let i = 0; i < players.length; i++) {
+      try { players[i].decode(); } catch (e) { /* later play still tries */ }
+    }
+    return c;
+  }
+
+  function prepareContext(fromGesture) {
+    let c = existingContext();
+    const state = contextState(c);
+    const wedged = !!(c && (state === 'closed' || state === 'interrupted' || needsFreshContext));
+    if (fromGesture && (!c || wedged)) c = createFreshContext();
+    if (!c) return null;
+    const now = contextState(c);
+    if ((now === 'suspended' || now === 'interrupted') && typeof c.resume === 'function') {
+      try {
+        const resumed = c.resume();
+        if (resumed && typeof resumed.then === 'function') {
+          resumed.then(function () {
+            if (contextState(sharedCtx) !== 'running') needsFreshContext = true;
+          }).catch(function () {
+            needsFreshContext = true;
+            if (fromGesture) {
+              try {
+                createFreshContext();
+                const fresh = existingContext();
+                if (fresh && typeof fresh.resume === 'function') {
+                  try {
+                    const kicked = fresh.resume();
+                    if (kicked && typeof kicked.catch === 'function') kicked.catch(function () {});
+                  } catch (e) { /* next tap still tries */ }
+                }
+                recoverPlayers();
+              } catch (e) { /* next tap still tries */ }
+            }
+          });
+        }
+      } catch (e) {
+        needsFreshContext = true;
+        if (fromGesture) {
+          c = createFreshContext();
+          recoverPlayers();
+        }
+      }
+    }
+    return sharedCtx || c;
   }
 
   function playSilentUnlock(c) {
@@ -86,26 +194,59 @@
     });
   }
 
-  function whenRunning(c, fn) {
+  function startNode(c, decoded) {
+    if (!c || !decoded) return false;
+    try {
+      const node = c.createBufferSource();
+      node.buffer = decoded;
+      node.connect(c.destination);
+      node.start(0);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function whenUsable(c, fromGesture, fn) {
     if (!c) return;
-    const run = function () { try { fn(); } catch (e) { /* closed or muted context */ } };
-    if (String(c.state || '') === 'running') { run(); return; }
+    const run = function (ctx) { try { fn(ctx || c); } catch (e) { /* closed or muted context */ } };
+    if (contextState(c) === 'running') { run(c); return; }
+    const afterResume = function () {
+      const live = existingContext() || c;
+      if (contextState(live) === 'running') { run(live); return; }
+      if (!fromGesture) { needsFreshContext = true; return; }
+      const fresh = createFreshContext();
+      if (!fresh) return;
+      const kick = function () { run(existingContext() || fresh); };
+      if (contextState(fresh) === 'running') { kick(); return; }
+      if (typeof fresh.resume === 'function') {
+        try {
+          const resumed = fresh.resume();
+          if (resumed && typeof resumed.then === 'function') {
+            resumed.then(kick).catch(kick);
+            return;
+          }
+        } catch (e) { /* try to start anyway */ }
+      }
+      kick();
+    };
     if (typeof c.resume === 'function') {
       try {
         const resumed = c.resume();
         if (resumed && typeof resumed.then === 'function') {
-          resumed.then(run).catch(function () { run(); });
+          resumed.then(afterResume).catch(afterResume);
           return;
         }
-      } catch (e) { /* try to start anyway */ }
+      } catch (e) { /* recreate below when this is a gesture */ }
     }
-    run();
+    afterResume();
   }
 
   function makePlayer(SRC) {
     let clip = null;
+    let raw = null;
+    let rawWait = null;
     let buffer = null;
     let bufferWait = null;
+    let decodeCtx = null;
 
     function soundUrl() {
       try {
@@ -131,18 +272,51 @@
       return clip;
     }
 
-    function loadBuffer() {
-      const c = audioContext();
-      if (!c) return Promise.resolve(null);
-      if (buffer) return Promise.resolve(buffer);
-      if (bufferWait) return bufferWait;
+    function prefetchRaw() {
+      if (raw) return Promise.resolve(raw);
+      if (rawWait) return rawWait;
       if (typeof fetch !== 'function') return Promise.resolve(null);
-      bufferWait = fetch(soundUrl()).then(function (r) {
+      rawWait = fetch(soundUrl()).then(function (r) {
         if (!r || !r.ok) throw new Error('sound');
         return r.arrayBuffer();
       }).then(function (arr) {
-        return decode(c, arr);
+        raw = arr;
+        return raw;
+      }).catch(function () {
+        rawWait = null;
+        return null;
+      });
+      return rawWait;
+    }
+
+    function dropDecoded() {
+      buffer = null;
+      bufferWait = null;
+      decodeCtx = null;
+    }
+
+    function decodeBuffer() {
+      const c = existingContext();
+      if (!c) return Promise.resolve(null);
+      if (buffer && decodeCtx === c) return Promise.resolve(buffer);
+      if (bufferWait && decodeCtx === c) return bufferWait;
+      decodeCtx = c;
+      bufferWait = prefetchRaw().then(function (arr) {
+        if (!arr) return null;
+        const live = existingContext();
+        if (!live) return null;
+        decodeCtx = live;
+        return decode(live, arr);
       }).then(function (decoded) {
+        if (!decoded) {
+          bufferWait = null;
+          return null;
+        }
+        const live = existingContext();
+        if (!live || decodeCtx !== live) {
+          dropDecoded();
+          return live ? decodeBuffer() : null;
+        }
         buffer = decoded;
         return buffer;
       }).catch(function () {
@@ -152,25 +326,30 @@
       return bufferWait;
     }
 
-    function startDecoded(decoded) {
-      const c = resumeContext();
-      if (!c || !decoded) return;
-      whenRunning(c, function () {
-        const node = c.createBufferSource();
-        node.buffer = decoded;
-        node.connect(c.destination);
-        node.start(0);
-      });
+    function playDecodedNow(c, decoded) {
+      if (!c || !decoded) return false;
+      if (contextState(c) !== 'running') return false;
+      return startNode(c, decoded);
     }
 
-    function playBuffer() {
-      try {
-        resumeContext();
-        loadBuffer().then(function (decoded) {
+    function playWhenReady(fromGesture) {
+      const c = prepareContext(fromGesture);
+      if (buffer && c && decodeCtx === c && playDecodedNow(c, buffer)) return;
+      whenUsable(c, fromGesture, function (live) {
+        const ctx = live || existingContext();
+        if (buffer && decodeCtx === ctx && playDecodedNow(ctx, buffer)) return;
+        decodeBuffer().then(function (decoded) {
           if (!decoded) return;
-          startDecoded(decoded);
+          const ready = existingContext();
+          if (ready && contextState(ready) === 'running') {
+            startNode(ready, decoded);
+            return;
+          }
+          whenUsable(ready, fromGesture, function (running) {
+            startNode(running || existingContext(), decoded);
+          });
         }).catch(function () {});
-      } catch (e) { /* never throw into a save */ }
+      });
     }
 
     function playHtml() {
@@ -186,29 +365,45 @@
 
     function unlock() {
       try {
-        const c = resumeContext();
+        const c = prepareContext(true);
         playSilentUnlock(c);
-        loadBuffer();
+        decodeBuffer();
       } catch (e) { /* later taps still try to unlock */ }
     }
 
     function play() {
       try {
         if (hasWebAudio()) {
-          playBuffer();
+          const fromGesture = gestureDepth > 0 || !existingContext() || typeof document === 'undefined';
+          playWhenReady(fromGesture);
           return;
         }
         if (htmlAudioAllowed()) playHtml();
       } catch (e) {
-        try { if (hasWebAudio()) playBuffer(); } catch (e2) { /* stay silent */ }
+        try {
+          if (hasWebAudio()) {
+            const fromGesture = gestureDepth > 0 || !existingContext() || typeof document === 'undefined';
+            playWhenReady(fromGesture);
+          }
+        } catch (e2) { /* stay silent */ }
       }
     }
 
     function bind() {
-      try { loadBuffer(); } catch (e) { /* prefetch is optional */ }
+      try { prefetchRaw(); } catch (e) { /* prefetch is optional */ }
     }
 
-    return { SRC: SRC, play: play, unlock: unlock, soundUrl: soundUrl, bind: bind };
+    const player = {
+      SRC: SRC,
+      play: play,
+      unlock: unlock,
+      soundUrl: soundUrl,
+      bind: bind,
+      dropDecoded: dropDecoded,
+      decode: decodeBuffer,
+    };
+    players.push(player);
+    return player;
   }
 
   const ChaChing = makePlayer('sounds/cha-ching.mp3');
@@ -235,17 +430,42 @@
     },
   };
 
+  function onGesture() {
+    gestureDepth += 1;
+    try {
+      ChaChing.unlock();
+      horn.unlock();
+    } finally {
+      gestureDepth -= 1;
+    }
+  }
+
+  function onReturn() {
+    try {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      resumeExisting();
+    } catch (e) { /* next tap still unlocks */ }
+  }
+
+  function listen(target, type, fn, capture) {
+    if (!target || typeof target.addEventListener !== 'function') return;
+    try {
+      target.addEventListener(type, fn, { capture: !!capture, passive: true });
+    } catch (e) {
+      try { target.addEventListener(type, fn, !!capture); } catch (e2) { /* older hosts still play on tap */ }
+    }
+  }
+
   function bind() {
     ChaChing.bind();
     horn.bind();
     if (typeof document === 'undefined') return;
-    const onGesture = function () {
-      ChaChing.unlock();
-      horn.unlock();
-    };
-    ['pointerdown', 'touchstart', 'mousedown', 'click', 'keydown'].forEach(function (type) {
-      document.addEventListener(type, onGesture, { capture: true, passive: true });
+    ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown', 'change'].forEach(function (type) {
+      listen(document, type, onGesture, true);
     });
+    listen(document, 'visibilitychange', onReturn, false);
+    listen(root, 'pageshow', onReturn, false);
+    listen(root, 'focus', onReturn, false);
   }
 
   if (typeof document !== 'undefined') {

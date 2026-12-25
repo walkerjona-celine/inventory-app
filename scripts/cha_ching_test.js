@@ -19,13 +19,14 @@ ok('approved clip is in sounds/cha-ching.mp3', fs.existsSync(path.join(ROOT, 'so
 ok('clip is a non-empty mp3', fs.statSync(path.join(ROOT, 'sounds/cha-ching.mp3')).size > 1000);
 eq('helper points at the approved clip', C.SRC, 'sounds/cha-ching.mp3');
 
-eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225e');
-eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225e');
-eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225e');
-ok('index.html cache-buster is v20261225e', /style\.css\?v=v20261225e/.test(read('index.html')) && /sounds\.js\?v=v20261225e/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225e/.test(read('index.html')));
+eq('app cache-buster', read('app.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225f');
+eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261225f');
+eq('service worker cache-buster', read('sw.js').match(/const APP_VERSION = '([^']+)'/)[1], 'v20261225f');
+ok('index.html cache-buster is v20261225f', /style\.css\?v=v20261225f/.test(read('index.html')) && /sounds\.js\?v=v20261225f/.test(read('index.html')) && /payment-alerts\.js\?v=v20261225f/.test(read('index.html')));
 ok('index.html no longer uses v20261225a', read('index.html').indexOf('v20261225a') < 0);
 ok('index.html no longer uses v20261225c', read('index.html').indexOf('v20261225c') < 0);
 ok('index.html no longer uses v20261225d', read('index.html').indexOf('v20261225d') < 0);
+ok('index.html no longer uses v20261225e', read('index.html').indexOf('v20261225e') < 0);
 
 const sw = read('sw.js');
 ok('service worker precaches the Cha-Ching clip', sw.indexOf("'sounds/cha-ching.mp3'") >= 0 && /cache\.add\(url\)/.test(sw));
@@ -38,6 +39,7 @@ ok('HTML audio fallback is gated behind missing Web Audio', /htmlAudioAllowed/.t
 
 const dispatch = read('dispatch.js');
 ok('Dispatch Paid, Paid e-transfer, and Received on Account play the clip', /extra === 'Paid' \|\| extra === 'Paid e-transfer' \|\| extra === 'Received on Account'/.test(dispatch) && /ChaChing\.play\(\)/.test(dispatch));
+ok('Dispatch Paid close-out is a button tap that plays Cha-Ching before save awaits', /menu\.addEventListener\('click'/.test(dispatch) && /onAct\(id, 'close', outcome\)/.test(dispatch) && /ChaChing\.play\(\)[\s\S]{0,400}await commit\(next\)/.test(dispatch));
 ok('other Dispatch close-outs are not named in the Cha-Ching play check', !/ChaChing\.play\(\)[\s\S]{0,80}Delivered \/ Owes/.test(dispatch));
 
 const accounts = read('accounts.js');

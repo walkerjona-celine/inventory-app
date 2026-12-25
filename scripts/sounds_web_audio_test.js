@@ -18,6 +18,9 @@ const src = read('sounds.js');
 ok('sounds.js fetches and decodes clips', /fetch\(soundUrl\(\)\)/.test(src) && /decodeAudioData/.test(src));
 ok('sounds.js starts an AudioBufferSourceNode', /createBufferSource/.test(src) && /node\.start\(0\)/.test(src));
 ok('gesture unlock listens for click as well as touch', /'click'/.test(src) && /touchstart/.test(src) && /pointerdown/.test(src) && /keydown/.test(src));
+ok('gesture unlock also listens for touchend, pointerup, and change', /touchend/.test(src) && /pointerup/.test(src) && /'change'/.test(src));
+ok('page load prefetches raw bytes and waits for a gesture to decode', /prefetchRaw/.test(src) && /function bind\(\) \{\s*try \{ prefetchRaw/.test(src));
+ok('iPhone recovery listens for visibility, pageshow, focus, and context state', /visibilitychange/.test(src) && /pageshow/.test(src) && /'focus'/.test(src) && /onstatechange/.test(src));
 ok('iPhone and iPad never take the HTML audio path', /isAppleMobile/.test(src) && /htmlAudioAllowed/.test(src));
 ok('Cha-Ching stays capitalized in the sound helper comments', /Cha-Ching/.test(src));
 
@@ -64,12 +67,35 @@ Object.defineProperty(globalThis, 'navigator', {
   },
 });
 
+const docListeners = {};
+const winListeners = {};
+function addListener(bag, type, fn) {
+  (bag[type] || (bag[type] = [])).push(fn);
+}
+function fire(bag, type) {
+  (bag[type] || []).forEach(function (fn) { fn({ type: type }); });
+}
+
+global.document = {
+  readyState: 'complete',
+  visibilityState: 'visible',
+  addEventListener: function (type, fn) { addListener(docListeners, type, fn); },
+  getElementsByTagName: function () { return []; },
+};
+global.window = globalThis;
+if (typeof globalThis.addEventListener !== 'function') {
+  globalThis.addEventListener = function (type, fn) { addListener(winListeners, type, fn); };
+}
+
 let contextCount = 0;
 let resumeCount = 0;
+let closeCount = 0;
 let clipStarts = 0;
 let silentStarts = 0;
 let lastStartedDuration = 0;
 let lastCtx = null;
+let resumeMode = 'ok';
+let decodeCount = 0;
 
 function FakeBuffer(duration) {
   this.duration = duration;
@@ -84,12 +110,31 @@ function FakeContext() {
   this.state = 'suspended';
   this.sampleRate = 44100;
   this.destination = {};
+  this.onstatechange = null;
   this.resume = function () {
     resumeCount += 1;
-    this.state = 'running';
+    const ctx = this;
+    if (resumeMode === 'reject') {
+      resumeMode = 'ok';
+      return Promise.reject(new Error('resume failed'));
+    }
+    if (resumeMode === 'stuck') {
+      resumeMode = 'ok';
+      ctx.state = 'interrupted';
+      return Promise.resolve();
+    }
+    ctx.state = 'running';
+    if (typeof ctx.onstatechange === 'function') ctx.onstatechange();
+    return Promise.resolve();
+  };
+  this.close = function () {
+    closeCount += 1;
+    this.state = 'closed';
+    if (typeof this.onstatechange === 'function') this.onstatechange();
     return Promise.resolve();
   };
   this.decodeAudioData = function (arr, success, failure) {
+    decodeCount += 1;
     const buf = new FakeBuffer(0.4);
     try {
       if (typeof success === 'function') success(buf);
@@ -143,46 +188,51 @@ global.fetch = function (url) {
   });
 };
 
-const sounds = require('../sounds.js');
-const ChaChing = sounds.ChaChing;
-const WarningHorn = sounds.WarningHorn;
-
 function settle(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms || 20); });
 }
 
 (async function () {
+  fetchOk = true;
+  fetchDelay = 0;
+  const sounds = require('../sounds.js');
+  const ChaChing = sounds.ChaChing;
+  const WarningHorn = sounds.WarningHorn;
+
   eq('Cha-Ching clip path is unchanged', ChaChing.SRC, 'sounds/cha-ching.mp3');
   eq('horn clip path is unchanged', WarningHorn.SRC, 'sounds/warning-horn.mp3');
 
-  fetchOk = false;
-  let threw = false;
-  try { ChaChing.play(); } catch (e) { threw = true; }
   await settle(30);
-  ok('offline or missing clip never throws', !threw);
-  eq('failed fetch does not start a clip', clipStarts, 0);
-  eq('failed fetch does not construct HTML audio on iPhone', audioConstructs, 0);
+  eq('DOMContentLoaded bind does not create AudioContext', contextCount, 0);
+  ok('bind prefetches the Cha-Ching clip bytes', fetchUrls.some(u => /cha-ching\.mp3/.test(u)), JSON.stringify(fetchUrls));
+  ok('bind prefetches the warning horn clip bytes', fetchUrls.some(u => /warning-horn\.mp3/.test(u)), JSON.stringify(fetchUrls));
+  eq('bind does not decode before a gesture', decodeCount, 0);
+  const fetchesAfterBind = fetchCount;
 
-  fetchOk = true;
-  fetchDelay = 40;
+  fire(docListeners, 'touchend');
+  await settle(30);
+  ok('touchend unlock creates AudioContext', contextCount === 1, String(contextCount));
+  ok('touchend unlock decodes the cached Cha-Ching bytes', decodeCount >= 1, String(decodeCount));
+  eq('touchend unlock reuses the prefetched bytes', fetchCount, fetchesAfterBind);
+  ok('touchend unlock plays a silent Web Audio buffer', silentStarts >= 1, String(silentStarts));
+  eq('unlock does not construct HTML audio on iPhone', audioConstructs, 0);
+
+  lastCtx.state = 'running';
   clipStarts = 0;
   ChaChing.play();
-  await settle(10);
-  eq('play() before decode does not start the clip yet', clipStarts, 0);
-  await settle(80);
-  eq('play() still sounds the clip after decode finishes', clipStarts, 1);
+  eq('decoded running play starts the clip synchronously', clipStarts, 1);
   ok('decoded Cha-Ching buffer keeps a real clip duration', lastStartedDuration > 0.05, String(lastStartedDuration));
   eq('Cha-Ching play does not construct HTML audio when Web Audio exists', audioConstructs, 0);
   eq('Cha-Ching play does not call HTML audio.play', htmlPlays, 0);
 
   const fetchesAfterFirst = fetchCount;
   ChaChing.play();
-  await settle(30);
   eq('second Cha-Ching play starts another buffer', clipStarts, 2);
+  eq('second Cha-Ching play starts synchronously from the cached buffer', clipStarts, 2);
   eq('second Cha-Ching play reuses the cached buffer', fetchCount, fetchesAfterFirst);
 
   WarningHorn.play();
-  await settle(50);
+  await settle(30);
   eq('warning horn play starts a decoded buffer', clipStarts, 3);
   ok('horn fetch uses warning-horn.mp3', fetchUrls.some(u => /warning-horn\.mp3/.test(u)), JSON.stringify(fetchUrls));
   eq('warning horn play does not construct HTML audio when Web Audio exists', audioConstructs, 0);
@@ -195,13 +245,62 @@ function settle(ms) {
   ok('play() resumes a suspended AudioContext', resumeCount > resumesBefore, String(resumeCount));
   eq('play() still starts the clip after resume', clipStarts, startsBeforeResume + 1);
 
-  const silentBefore = silentStarts;
-  ChaChing.unlock();
-  WarningHorn.unlock();
+  lastCtx.state = 'interrupted';
+  resumeMode = 'ok';
+  const contextsBeforeInterrupt = contextCount;
+  const fetchesBeforeInterrupt = fetchCount;
+  const decodeBeforeInterrupt = decodeCount;
+  fire(docListeners, 'touchend');
+  await settle(40);
+  ok('interrupted AudioContext is replaced on the next tap', contextCount > contextsBeforeInterrupt, String(contextCount));
+  ok('interrupted recovery closes the wedged context', closeCount >= 1, String(closeCount));
+  ok('interrupted recovery re-decodes from cached raw bytes', decodeCount > decodeBeforeInterrupt, String(decodeCount));
+  eq('interrupted recovery does not refetch the clip', fetchCount, fetchesBeforeInterrupt);
+  resumeMode = 'ok';
+  lastCtx.state = 'running';
+  const startsAfterRecover = clipStarts;
+  ChaChing.play();
+  eq('play() after interrupted recovery starts synchronously', clipStarts, startsAfterRecover + 1);
+
+  lastCtx.state = 'closed';
+  const contextsBeforeClosed = contextCount;
+  const fetchesBeforeClosed = fetchCount;
+  fire(docListeners, 'click');
+  await settle(40);
+  ok('closed AudioContext is replaced on the next tap', contextCount > contextsBeforeClosed, String(contextCount));
+  eq('closed recovery does not refetch the clip', fetchCount, fetchesBeforeClosed);
+  lastCtx.state = 'running';
+  const startsAfterClosed = clipStarts;
+  ChaChing.play();
+  eq('play() after closed recovery starts the clip', clipStarts, startsAfterClosed + 1);
+
+  lastCtx.state = 'suspended';
+  resumeMode = 'reject';
+  const contextsBeforeReject = contextCount;
+  fire(docListeners, 'pointerup');
+  await settle(40);
+  ok('failed resume recreates AudioContext on the next tap', contextCount > contextsBeforeReject, String(contextCount));
+  resumeMode = 'ok';
+  if (lastCtx) lastCtx.state = 'running';
   await settle(30);
-  ok('gesture unlock creates a shared AudioContext', contextCount === 1, String(contextCount));
-  ok('gesture unlock plays a silent Web Audio buffer', silentStarts > silentBefore, String(silentStarts));
-  eq('unlock does not construct HTML audio on iPhone', audioConstructs, 0);
+  const startsAfterReject = clipStarts;
+  ChaChing.play();
+  eq('play() after failed resume starts the clip', clipStarts, startsAfterReject + 1);
+
+  document.visibilityState = 'visible';
+  lastCtx.state = 'interrupted';
+  const resumesBeforeReturn = resumeCount;
+  fire(docListeners, 'visibilitychange');
+  fire(winListeners, 'pageshow');
+  fire(winListeners, 'focus');
+  await settle(20);
+  ok('returning to the app resumes an interrupted AudioContext', resumeCount > resumesBeforeReturn, String(resumeCount));
+
+  fetchOk = false;
+  let threw = false;
+  try { ChaChing.play(); } catch (e) { threw = true; }
+  await settle(30);
+  ok('offline or missing clip never throws', !threw);
 
   const Ctx = global.AudioContext;
   global.AudioContext = null;
