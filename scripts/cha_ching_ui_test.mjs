@@ -44,8 +44,28 @@ const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 page.on('dialog', async dialog => { await dialog.accept(); });
 await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  window.__audioContextConstructs = 0;
+  const wrap = (Orig) => {
+    if (!Orig) return Orig;
+    const Wrapped = function (...args) {
+      window.__audioContextConstructs += 1;
+      return new Orig(...args);
+    };
+    Wrapped.prototype = Orig.prototype;
+    Object.getOwnPropertyNames(Orig).forEach((key) => {
+      try { Wrapped[key] = Orig[key]; } catch (e) { /* native constructors keep their static fields */ }
+    });
+    return Wrapped;
+  };
+  window.AudioContext = wrap(window.AudioContext);
+  window.webkitAudioContext = wrap(window.webkitAudioContext);
+});
 await page.goto('http://127.0.0.1:' + PORT + '/scripts/dispatch_harness.html', { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => [...document.querySelectorAll('button.big')].some(b => b.textContent === 'Dispatch'));
+const loadContexts = await page.evaluate(() => window.__audioContextConstructs || 0);
+if (loadContexts === 0) ok('page load does not create AudioContext before a tap');
+else fail('page load does not create AudioContext before a tap', String(loadContexts));
 const resolved = await page.evaluate(async () => {
   const url = window.ChaChing ? ChaChing.soundUrl() : '';
   let status = 0;
