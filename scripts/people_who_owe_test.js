@@ -90,7 +90,7 @@ ok('auto-add keeps the customer name', formatted.indexOf('Alex Park') === 0);
 ok('auto-add keeps product lines', /2 boxes/.test(formatted) && /1 pack/.test(formatted));
 ok('auto-add keeps the dollar amount and note', /\$40/.test(formatted) && /Will pay Dec 26/.test(formatted));
 ok('auto-add writes Delivered / Owes', /Delivered \/ Owes/.test(formatted));
-ok('auto-add drops a raw phone line', !/306-555-0142/.test(formatted));
+ok('auto-add keeps a raw phone line from the Dispatch post', /306-555-0142/.test(formatted));
 ok('auto-add includes a date', /Dec 2[34], 2026/.test(formatted));
 
 const built = P.buildFromDispatch({
@@ -104,22 +104,47 @@ ok('auto-add record stores formatted text', /Jordan Lee/.test(built.text) && /De
 ok('auto-add record omits sort_order', built.sort_order == null);
 
 const customers = [
-  C.coerceCustomer({ id: 'alex', name: 'Alex Park', first_name: 'Alex', last_name: 'Park', phones: ['3065550142'] }),
+  C.coerceCustomer({ id: 'alex', name: 'Alex Park', first_name: 'Alex', last_name: 'Park', phones: ['3065550142'], addresses: ['18 River'] }),
   C.coerceCustomer({ id: 'sam', name: 'Sam Rivera', first_name: 'Sam', last_name: 'Rivera' }),
 ];
+const filled = P.formatFromDispatch({
+  id: 'dsp2',
+  text: 'Alex Park\n2 boxes\n$40',
+  completed_at: '2026-12-24T18:00:00.000Z',
+  outcome: 'Delivered / Owes',
+}, customers, '2026-12-24T18:00:00.000Z');
+ok('auto-add copies the saved address when the Dispatch post omitted it', /18 River/.test(filled));
+ok('auto-add copies the saved phone when the Dispatch post omitted it', /306-555-0142|3065550142/.test(filled));
+const partial = P.formatFromDispatch({
+  id: 'dsp3',
+  text: 'Sam Rivera\n1 pack\n$12',
+  completed_at: '2026-12-24T18:00:00.000Z',
+  outcome: 'Delivered / Owes',
+}, customers, '2026-12-24T18:00:00.000Z');
+ok('auto-add copies only the customer fields that are on file', /^Sam Rivera\n/.test(partial) && !/18 River/.test(partial) && !/306-555/.test(partial));
 const products = [
   { code: 'BOX', display_name: 'Box', active: true },
   { code: 'PACK', display_name: 'Pack', active: true },
 ];
 const nameHits = P.suggestComposer('Al', customers, 2, products);
-ok('line 1 suggests a matching contact', nameHits.some(item => item.kind === 'customer' && item.insert === 'Alex Park'));
-ok('contact bubbles insert the name only', nameHits.every(item => item.kind !== 'customer' || item.insert === item.label));
+ok('line 1 suggests a matching contact', nameHits.some(item => item.kind === 'customer' && /^Alex Park\n/.test(item.insert)));
+ok('contact bubbles keep the street on the label', nameHits.some(item => item.kind === 'customer' && /Alex Park/.test(item.label) && /18 River/.test(item.label)));
+ok('contact bubbles copy name, address, and phone', nameHits.some(item => item.insert === 'Alex Park\n18 River\n306-555-0142' || item.insert === 'Alex Park\n18 River\n3065550142'));
 ok('line 1 does not offer meet spots', nameHits.every(item => item.kind !== 'meet'));
+const dateHits = P.suggestComposer('Dec 18\nAlex', customers, 'Dec 18\nAlex'.length, products);
+ok('line 2 under a date suggests a matching contact', dateHits.some(item => item.kind === 'customer' && /Alex Park/.test(item.insert) && /18 River/.test(item.insert) && /18 River/.test(item.label)));
+const datedYearHits = P.suggestComposer('Dec 18, 2026\nAl', customers, 'Dec 18, 2026\nAl'.length, products);
+ok('line 2 under a dated line still suggests contacts', datedYearHits.some(item => item.kind === 'customer' && /Alex Park/.test(item.insert)));
+const namedSecond = P.suggestComposer('Sam Rivera\nAlex', customers, 'Sam Rivera\nAlex'.length, products);
+ok('line 2 under a customer name stays free of contact bubbles', namedSecond.every(item => item.kind !== 'customer'));
 const productHits = P.suggestComposer('Alex Park\n2 b', customers, 'Alex Park\n2 b'.length, products);
 ok('product lines suggest catalog products', productHits.some(item => item.kind === 'product' && /box/i.test(item.insert || item.label || '')));
 ok('product lines stay free of contact bubbles', productHits.every(item => item.kind === 'product'));
-const inserted = P.applyComposerInsert('Al', 2, 'Alex Park', 'customer');
-eq('tapping a contact bubble writes the name', inserted.text, 'Alex Park');
+const alexInsert = nameHits.find(item => item.kind === 'customer' && /Alex Park/.test(item.insert));
+const inserted = P.applyComposerInsert('Al', 2, alexInsert.insert, 'customer');
+eq('tapping a contact bubble writes the available customer info', inserted.text, alexInsert.insert);
+const insertedUnderDate = P.applyComposerInsert('Dec 18\nAl', 'Dec 18\nAl'.length, alexInsert.insert, 'customer');
+eq('tapping a contact bubble under a date writes the available customer info', insertedUnderDate.text, 'Dec 18\n' + alexInsert.insert);
 
 eq('home tile is a plain People Who Owe button', P.homeTileHtml(), '<button class="big" data-h="#/owe">People Who Owe</button>');
 ok('home tile has no count badge', P.homeTileHtml().indexOf('home-owe-badge') < 0 && P.homeTileHtml().indexOf('home-unread-badge') < 0);
