@@ -23,6 +23,8 @@ ok('page load prefetches raw bytes and waits for a gesture to decode', /prefetch
 ok('iPhone recovery listens for visibility, pageshow, focus, and context state', /visibilitychange/.test(src) && /pageshow/.test(src) && /'focus'/.test(src) && /onstatechange/.test(src));
 ok('iPhone and iPad never take the HTML audio path', /isAppleMobile/.test(src) && /htmlAudioAllowed/.test(src));
 ok('Cha-Ching stays capitalized in the sound helper comments', /Cha-Ching/.test(src));
+ok('playback is cancelled if AudioContext does not resume within 1.5s', /PLAY_DEADLINE_MS = 1500/.test(src) && /cancelPendingPlayback/.test(src) && /playStillWanted/.test(src));
+ok('returning to the app cancels queued Cha-Ching instead of flushing it', /cancelPendingPlayback\(\)/.test(src) && /pagehide/.test(src));
 
 let audioConstructs = 0;
 let htmlPlays = 0;
@@ -122,6 +124,15 @@ function FakeContext() {
       resumeMode = 'ok';
       ctx.state = 'interrupted';
       return Promise.resolve();
+    }
+    if (resumeMode === 'hang') {
+      return new Promise(function (resolve) {
+        ctx._hangResolve = function () {
+          ctx.state = 'running';
+          if (typeof ctx.onstatechange === 'function') ctx.onstatechange();
+          resolve();
+        };
+      });
     }
     ctx.state = 'running';
     if (typeof ctx.onstatechange === 'function') ctx.onstatechange();
@@ -295,6 +306,37 @@ function settle(ms) {
   fire(winListeners, 'focus');
   await settle(20);
   ok('returning to the app resumes an interrupted AudioContext', resumeCount > resumesBeforeReturn, String(resumeCount));
+
+  lastCtx.state = 'running';
+  await settle(10);
+  resumeMode = 'hang';
+  lastCtx.state = 'suspended';
+  const startsBeforeHang = clipStarts;
+  ChaChing.play();
+  await settle(40);
+  eq('suspended play does not start Cha-Ching while resume is still hung', clipStarts, startsBeforeHang);
+  document.visibilityState = 'hidden';
+  fire(docListeners, 'visibilitychange');
+  fire(winListeners, 'pagehide');
+  document.visibilityState = 'visible';
+  if (lastCtx && typeof lastCtx._hangResolve === 'function') lastCtx._hangResolve();
+  fire(docListeners, 'visibilitychange');
+  fire(winListeners, 'pageshow');
+  fire(winListeners, 'focus');
+  await settle(40);
+  eq('hung Cha-Ching is cancelled and does not play late when the app reopens', clipStarts, startsBeforeHang);
+
+  resumeMode = 'hang';
+  lastCtx.state = 'suspended';
+  const startsBeforeDeadline = clipStarts;
+  ChaChing.play();
+  await settle(1600);
+  eq('AudioContext that stays suspended past 1.5s drops Cha-Ching', clipStarts, startsBeforeDeadline);
+  if (lastCtx && typeof lastCtx._hangResolve === 'function') lastCtx._hangResolve();
+  await settle(40);
+  eq('late resume after the deadline still does not play the dropped Cha-Ching', clipStarts, startsBeforeDeadline);
+  resumeMode = 'ok';
+  if (lastCtx) lastCtx.state = 'running';
 
   fetchOk = false;
   let threw = false;

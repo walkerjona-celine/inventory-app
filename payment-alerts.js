@@ -5,7 +5,8 @@
 (function (root) {
   const PAYMENT_OUTCOMES = ['Paid', 'Paid e-transfer', 'Received on Account'];
   const POLL_MS = 4000;
-  const LOCAL_HOLD_MS = 20000;
+  const LOCAL_HOLD_MS = 60000;
+  const FRESH_MS = 15000;
 
   let primedDispatch = false;
   let primedAccounts = false;
@@ -16,6 +17,8 @@
   let started = false;
   let ticking = false;
   let visBound = false;
+  let catchUp = true;
+  let leftApp = false;
 
   function nowMs() { return Date.now(); }
 
@@ -135,6 +138,32 @@
     return map;
   }
 
+  function paymentStamp(rec) {
+    if (!rec || typeof rec !== 'object') return '';
+    return String(rec.paid_at || rec.completed_at || rec.updated_at || rec.updatedAt || rec.at || rec.edited_at || rec.created_at || rec.createdAt || '');
+  }
+
+  function paymentAgeMs(rec, now) {
+    const stamp = paymentStamp(rec);
+    if (!stamp) return null;
+    const t = Date.parse(stamp);
+    if (!Number.isFinite(t)) return null;
+    return (now == null ? nowMs() : now) - t;
+  }
+
+  function isFreshPayment(rec, now) {
+    const age = paymentAgeMs(rec, now);
+    if (age == null) return true;
+    return age <= FRESH_MS;
+  }
+
+  function appVisible() {
+    try {
+      if (typeof document === 'undefined') return true;
+      return document.visibilityState !== 'hidden';
+    } catch (e) { return true; }
+  }
+
   function pruneLocal(now) {
     const t = now == null ? nowMs() : now;
     Object.keys(localUntil).forEach(key => {
@@ -155,11 +184,26 @@
   }
 
   function noteLocalDispatchPayment(post) {
-    return noteLocalPayment(dispatchKey(post));
+    const key = noteLocalPayment(dispatchKey(post));
+    if (post && post.id) {
+      dispatchSeen[String(post.id)] = {
+        payment: true,
+        outcome: String(post.outcome || ''),
+        status: String(post.status || 'done'),
+      };
+    }
+    return key;
   }
 
   function noteLocalAccountPayment(entry) {
-    return noteLocalPayment(accountKey(entry));
+    const key = noteLocalPayment(accountKey(entry));
+    if (entry && entry.id) {
+      accountSeen[accountKey(entry)] = {
+        payment: true,
+        amount: Number(entry.payment || 0),
+      };
+    }
+    return key;
   }
 
   function detectDispatchPayments(prevMap, posts, opts) {
@@ -176,6 +220,7 @@
       if (skipLocal && isLocalKey(key, o.now)) return;
       const old = prev[id];
       if (old && old.payment) return;
+      if (!isFreshPayment(post, o.now)) return;
       found.push(dispatchEvent(post));
     });
     return found;
@@ -195,6 +240,7 @@
       if (skipLocal && isLocalKey(key, o.now)) return;
       const old = prev[key];
       if (old && old.payment) return;
+      if (!isFreshPayment(entry, o.now)) return;
       found.push(accountEvent(entry, names[entry.acct] || entry.accountName || ''));
     });
     return found;
@@ -243,6 +289,7 @@
       accountSeen = snapshotAccounts(bag.entries);
       primedAccounts = true;
     }
+    if (o.catchUp) return [];
     if (o.play !== false) events.forEach(() => playRemoteChaChing());
     return events;
   }
@@ -253,6 +300,8 @@
     dispatchSeen = {};
     accountSeen = {};
     localUntil = {};
+    catchUp = true;
+    leftApp = false;
   }
 
   function watcherState() {
@@ -262,7 +311,14 @@
       started: started,
       dispatchSeen: dispatchSeen,
       accountSeen: accountSeen,
+      catchUp: catchUp,
     };
+  }
+
+  function requestCatchUp() {
+    catchUp = true;
+    leftApp = true;
+    return catchUp;
   }
 
   async function loadDispatchPosts() {
@@ -312,24 +368,49 @@
     if (!signedIn()) return [];
     ticking = true;
     const events = [];
+    const baseline = catchUp || leftApp || !appVisible();
     try {
       try {
         const posts = await loadDispatchPosts();
-        events.push.apply(events, applyRemoteSnapshot({ posts: posts }, { play: false }));
+        events.push.apply(events, applyRemoteSnapshot({ posts: posts }, { play: false, catchUp: baseline }));
       } catch (e) { /* keep the last Dispatch snapshot; a failed poll is not a payment */ }
       try {
         const bag = await loadAccountBag();
-        events.push.apply(events, applyRemoteSnapshot({ entries: bag.entries, accountNames: bag.accountNames }, { play: false }));
+        events.push.apply(events, applyRemoteSnapshot({ entries: bag.entries, accountNames: bag.accountNames }, { play: false, catchUp: baseline }));
       } catch (e) { /* keep the last Account snapshot */ }
-      events.forEach(() => playRemoteChaChing());
+      if (!baseline) events.forEach(() => playRemoteChaChing());
+      if (appVisible()) {
+        catchUp = false;
+        leftApp = false;
+      } else {
+        catchUp = true;
+        leftApp = true;
+      }
     } finally {
       ticking = false;
     }
-    return events;
+    return baseline ? [] : events;
+  }
+
+  function onHidden() {
+    catchUp = true;
+    leftApp = true;
   }
 
   function onVisible() {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') tick();
+    if (!appVisible()) {
+      onHidden();
+      return;
+    }
+    catchUp = true;
+    leftApp = true;
+    tick();
+  }
+
+  function onFocus() {
+    if (!appVisible()) return;
+    if (!catchUp && !leftApp) return;
+    onVisible();
   }
 
   function start() {
@@ -339,10 +420,18 @@
     }
     started = true;
     resetWatcherState();
+    catchUp = true;
     tick();
     if (typeof setInterval === 'function') pollTimer = setInterval(tick, POLL_MS);
-    if (typeof document !== 'undefined' && !visBound) {
-      document.addEventListener('visibilitychange', onVisible);
+    if (!visBound) {
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisible);
+      }
+      if (typeof root.addEventListener === 'function') {
+        root.addEventListener('pageshow', onVisible);
+        root.addEventListener('focus', onFocus);
+        root.addEventListener('pagehide', onHidden);
+      }
       visBound = true;
     }
     return started;
@@ -352,8 +441,15 @@
     started = false;
     if (pollTimer && typeof clearInterval === 'function') clearInterval(pollTimer);
     pollTimer = null;
-    if (typeof document !== 'undefined' && visBound) {
-      document.removeEventListener('visibilitychange', onVisible);
+    if (visBound) {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+      if (typeof root.removeEventListener === 'function') {
+        root.removeEventListener('pageshow', onVisible);
+        root.removeEventListener('focus', onFocus);
+        root.removeEventListener('pagehide', onHidden);
+      }
       visBound = false;
     }
     resetWatcherState();
@@ -388,13 +484,14 @@
   }
 
   const api = {
-    PAYMENT_OUTCOMES, POLL_MS, LOCAL_HOLD_MS,
+    PAYMENT_OUTCOMES, POLL_MS, LOCAL_HOLD_MS, FRESH_MS,
     isPaymentOutcome, isDispatchPayment, isAccountPayment,
     dispatchKey, accountKey, moneyTxt, dispatchPaymentSummary, accountPaymentSummary,
     dispatchEvent, accountEvent, snapshotDispatch, snapshotAccounts,
+    paymentStamp, paymentAgeMs, isFreshPayment,
     noteLocalPayment, noteLocalDispatchPayment, noteLocalAccountPayment, isLocalKey,
     detectDispatchPayments, detectAccountPayments, detectRemotePayments,
-    applyRemoteSnapshot, playRemoteChaChing, resetWatcherState, watcherState,
+    applyRemoteSnapshot, playRemoteChaChing, resetWatcherState, watcherState, requestCatchUp,
     loadDispatchPosts, loadAccountBag, tick, start, stop,
     announceLocalDispatchPayment, announceLocalAccountPayment,
   };

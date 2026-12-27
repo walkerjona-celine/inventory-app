@@ -15,9 +15,15 @@
     return '';
   }
 
+  const PLAY_DEADLINE_MS = 1500;
+  const GESTURE_WINDOW_MS = 1500;
+
   let sharedCtx = null;
   let needsFreshContext = false;
   let gestureDepth = 0;
+  let lastGestureAt = 0;
+  let playGeneration = 0;
+  let pendingPlayTimer = null;
   const players = [];
 
   function AudioContextCtor() {
@@ -105,6 +111,47 @@
     return sharedCtx;
   }
 
+  function nowMs() {
+    try { return Date.now(); } catch (e) { return 0; }
+  }
+
+  function recentlyGestured() {
+    return lastGestureAt > 0 && (nowMs() - lastGestureAt) <= GESTURE_WINDOW_MS;
+  }
+
+  function pageIsHidden() {
+    try {
+      return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    } catch (e) { return false; }
+  }
+
+  function cancelPendingPlayback() {
+    playGeneration += 1;
+    if (pendingPlayTimer && typeof clearTimeout === 'function') {
+      try { clearTimeout(pendingPlayTimer); } catch (e) { /* timer already gone */ }
+    }
+    pendingPlayTimer = null;
+  }
+
+  function armPlayDeadline(generation, startedAt) {
+    if (pendingPlayTimer && typeof clearTimeout === 'function') {
+      try { clearTimeout(pendingPlayTimer); } catch (e) { /* replace the previous deadline */ }
+    }
+    pendingPlayTimer = null;
+    if (typeof setTimeout !== 'function') return;
+    const wait = Math.max(0, PLAY_DEADLINE_MS - (nowMs() - startedAt));
+    pendingPlayTimer = setTimeout(function () {
+      pendingPlayTimer = null;
+      if (generation === playGeneration) cancelPendingPlayback();
+    }, wait);
+  }
+
+  function playStillWanted(generation, startedAt) {
+    if (generation !== playGeneration) return false;
+    if (pageIsHidden()) return false;
+    return (nowMs() - startedAt) <= PLAY_DEADLINE_MS;
+  }
+
   function resumeExisting() {
     const c = existingContext();
     if (!c) return null;
@@ -135,7 +182,8 @@
     let c = existingContext();
     const state = contextState(c);
     const wedged = !!(c && (state === 'closed' || state === 'interrupted' || needsFreshContext));
-    if (fromGesture && (!c || wedged)) c = createFreshContext();
+    if ((fromGesture || wedged) && (!c || wedged)) c = createFreshContext();
+    if (!c && fromGesture) c = createFreshContext();
     if (!c) return null;
     const now = contextState(c);
     if ((now === 'suspended' || now === 'interrupted') && typeof c.resume === 'function') {
@@ -205,23 +253,32 @@
     } catch (e) { return false; }
   }
 
-  function whenUsable(c, fromGesture, fn) {
+  function whenUsable(c, fromGesture, fn, generation, startedAt) {
     if (!c) return;
-    const run = function (ctx) { try { fn(ctx || c); } catch (e) { /* closed or muted context */ } };
+    const run = function (ctx) {
+      if (!playStillWanted(generation, startedAt)) return;
+      try { fn(ctx || c); } catch (e) { /* closed or muted context */ }
+    };
     if (contextState(c) === 'running') { run(c); return; }
     const afterResume = function () {
+      if (!playStillWanted(generation, startedAt)) return;
       const live = existingContext() || c;
       if (contextState(live) === 'running') { run(live); return; }
       if (!fromGesture) { needsFreshContext = true; return; }
       const fresh = createFreshContext();
       if (!fresh) return;
-      const kick = function () { run(existingContext() || fresh); };
+      const kick = function () {
+        if (!playStillWanted(generation, startedAt)) return;
+        run(existingContext() || fresh);
+      };
       if (contextState(fresh) === 'running') { kick(); return; }
       if (typeof fresh.resume === 'function') {
         try {
           const resumed = fresh.resume();
           if (resumed && typeof resumed.then === 'function') {
-            resumed.then(kick).catch(kick);
+            resumed.then(kick).catch(function () {
+              if (playStillWanted(generation, startedAt)) needsFreshContext = true;
+            });
             return;
           }
         } catch (e) { /* try to start anyway */ }
@@ -333,23 +390,36 @@
     }
 
     function playWhenReady(fromGesture) {
+      const generation = playGeneration + 1;
+      playGeneration = generation;
+      const startedAt = nowMs();
+      armPlayDeadline(generation, startedAt);
       const c = prepareContext(fromGesture);
-      if (buffer && c && decodeCtx === c && playDecodedNow(c, buffer)) return;
+      if (buffer && c && decodeCtx === c && playDecodedNow(c, buffer)) {
+        if (pendingPlayTimer && typeof clearTimeout === 'function') {
+          try { clearTimeout(pendingPlayTimer); } catch (e) { /* playback already started */ }
+        }
+        pendingPlayTimer = null;
+        return;
+      }
       whenUsable(c, fromGesture, function (live) {
+        if (!playStillWanted(generation, startedAt)) return;
         const ctx = live || existingContext();
         if (buffer && decodeCtx === ctx && playDecodedNow(ctx, buffer)) return;
         decodeBuffer().then(function (decoded) {
-          if (!decoded) return;
+          if (!decoded || !playStillWanted(generation, startedAt)) return;
           const ready = existingContext();
           if (ready && contextState(ready) === 'running') {
             startNode(ready, decoded);
             return;
           }
           whenUsable(ready, fromGesture, function (running) {
-            startNode(running || existingContext(), decoded);
-          });
+            if (!playStillWanted(generation, startedAt)) return;
+            const liveCtx = running || existingContext();
+            if (liveCtx && contextState(liveCtx) === 'running') startNode(liveCtx, decoded);
+          }, generation, startedAt);
         }).catch(function () {});
-      });
+      }, generation, startedAt);
     }
 
     function playHtml() {
@@ -373,8 +443,12 @@
 
     function play() {
       try {
+        if (pageIsHidden()) {
+          cancelPendingPlayback();
+          return;
+        }
         if (hasWebAudio()) {
-          const fromGesture = gestureDepth > 0 || !existingContext() || typeof document === 'undefined';
+          const fromGesture = gestureDepth > 0 || recentlyGestured() || !existingContext() || typeof document === 'undefined';
           playWhenReady(fromGesture);
           return;
         }
@@ -382,7 +456,7 @@
       } catch (e) {
         try {
           if (hasWebAudio()) {
-            const fromGesture = gestureDepth > 0 || !existingContext() || typeof document === 'undefined';
+            const fromGesture = gestureDepth > 0 || recentlyGestured() || !existingContext() || typeof document === 'undefined';
             playWhenReady(fromGesture);
           }
         } catch (e2) { /* stay silent */ }
@@ -432,17 +506,28 @@
 
   function onGesture() {
     gestureDepth += 1;
+    lastGestureAt = nowMs();
     try {
       ChaChing.unlock();
       horn.unlock();
     } finally {
-      gestureDepth -= 1;
+      const release = function () { gestureDepth = Math.max(0, gestureDepth - 1); };
+      if (typeof setTimeout === 'function') setTimeout(release, 0);
+      else release();
     }
+  }
+
+  function onHidden() {
+    try { cancelPendingPlayback(); } catch (e) { /* next tap still tries */ }
   }
 
   function onReturn() {
     try {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (pageIsHidden()) {
+        onHidden();
+        return;
+      }
+      cancelPendingPlayback();
       resumeExisting();
     } catch (e) { /* next tap still unlocks */ }
   }
@@ -463,9 +548,13 @@
     ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown', 'change'].forEach(function (type) {
       listen(document, type, onGesture, true);
     });
-    listen(document, 'visibilitychange', onReturn, false);
+    listen(document, 'visibilitychange', function () {
+      if (pageIsHidden()) onHidden();
+      else onReturn();
+    }, false);
     listen(root, 'pageshow', onReturn, false);
     listen(root, 'focus', onReturn, false);
+    listen(root, 'pagehide', onHidden, false);
   }
 
   if (typeof document !== 'undefined') {
