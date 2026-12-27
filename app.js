@@ -1,5 +1,5 @@
 /* Inventory app, stage 1. Plain JS, no build step. */
-const APP_VERSION = 'v20261227a';
+const APP_VERSION = 'v20261227b';
 const C = window.APP_CONFIG;
 const sb = supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -339,8 +339,7 @@ async function viewInventoryMenu() {
       ? `<button class="big counted" data-h="#/counted/${l.id}">Update - ${esc(l.display_name)}</button>`
       : `<button class="big" data-h="#/count/${l.id}">Begin - ${esc(l.display_name)}</button>`).join('')}
     <h2>Other</h2>
-    <button class="big alt" data-h="#/restock">New Delivery</button>
-    <button class="big alt" data-h="#/deliveries">Delivery History</button>
+    <button class="big alt" data-h="#/deliveries">Deliveries &amp; Returns</button>
     <button class="big alt" data-h="#/current">Current Box Count</button>
     <button class="big alt" data-h="#/summary">Count History</button>
     <button class="big alt" data-h="#/moved">Boxes Moved</button>
@@ -583,11 +582,11 @@ async function viewMonthLedger(ym) {
   }
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
-// Count-based cost of goods for one cycle: (opening complete count + reloads) - closing count, at the stock rates.
+// Count-based cost of goods for one cycle: (opening complete count + reloads - returns) - closing count, at the stock rates.
 // The open cycle uses the current count figure as its closing count, the same as Boxes Moved.
 async function cycleCountCogs(cycle) {
   const [data, costs] = await Promise.all([loadMovedData(), loadCategoryCosts()]);
-  const current = currentFigure(data.estimates, data.counted, data.cycles.length ? data.cycles[0].start : cycle.start);
+  const current = await currentFigureLive(data, data.cycles.length ? data.cycles[0].start : cycle.start);
   const { qty } = movedByProduct(data, cycle, current);
   let total = 0; const unpriced = [];
   Object.keys(qty).forEach(id => {
@@ -612,7 +611,7 @@ async function viewCycleLedger(key) {
         const c = await cycleCountCogs(g.cycle);
         $app.querySelector('.tscroll').insertAdjacentHTML('afterend', '<p class="card">Count-based cost of goods for this cycle' + (g.cycle.open ? ' (so far)' : '') + ': <b>' + money(c.total) + '</b>' +
           (c.unpriced.length ? ' <span class="muted">(' + esc(c.unpriced.join(', ')) + ' not priced)</span>' : '') +
-          '<br><small class="muted">(opening count + reloads) - closing count, at the stock rates; covers all boxes moved, retail and wholesale.</small></p>');
+          '<br><small class="muted">(opening count + deliveries - returns) - closing count, at the stock rates; covers all boxes moved, retail and wholesale.</small></p>');
       } catch (e) { /* the day ledger still shows */ }
     }
   } else {
@@ -896,7 +895,7 @@ async function viewCounted(locId, date) {
 }
 
 // ---------- restock page ----------
-// New Delivery (#/restock[/date]) and Add a Missed Delivery (#/deliveries/new) are the same editor (Dec 9 2026):
+// New Delivery (#/restock[/date] and #/deliveries/new) is the same editor:
 // any date up to today, optional free-text source, several deliveries per day, edit / delete in Delivery History.
 async function viewRestock(date) { return viewDeliveryEdit(null, null, date || today(), 'new'); }
 
@@ -1105,21 +1104,26 @@ async function viewValue() {
     if (!vStale) await applyCountEdits(vq, vrows, null);
     await applyPending(vq, vStale ? [] : vrows, vLatest);
     Object.keys(vq).forEach(pid => { const l = lines.find(x => String(x.product_id) === String(pid)); if (l) l.estimate_boxes = vq[pid]; else lines.push({ product_id: +pid, estimate_boxes: vq[pid] }); });
-    lines.forEach(r => {
-      const f = (productById(r.product_id) || {}).family;
+    Object.keys(vq).forEach(pid => {
+      const f = (productById(pid) || {}).family;
       if (!f) return;
       if (!(f in byFam)) byFam[f] = 0;
-      byFam[f] = r2(byFam[f] + Number(r.estimate_boxes));
+      byFam[f] = r2(byFam[f] + Number(vq[pid] || 0));
     });
     if (!vStale) basis = 'Estimate for ' + shortDate(date);
   } else {
     const comp = await q(sb.from('complete_count_dates').select('count_date').order('count_date', { ascending: false }).limit(1));
     if (!comp.length) { $app.innerHTML = '<p class="card">No complete count yet, so there is nothing to value.</p>'; return; }
     date = comp[0].count_date;
-    const lines = await q(sb.from('count_line_boxes').select('family, decimal_boxes').eq('count_date', date));
-    lines.forEach(r => {
-      if (!(r.family in byFam)) byFam[r.family] = 0;
-      byFam[r.family] = r2(byFam[r.family] + Number(r.decimal_boxes));
+    const lines = await q(sb.from('count_line_boxes').select('product_id, family, decimal_boxes').eq('count_date', date));
+    const vq = {};
+    lines.forEach(r => { vq[r.product_id] = r2((vq[r.product_id] || 0) + Number(r.decimal_boxes)); });
+    await applyPending(vq, [], date);
+    Object.keys(vq).forEach(pid => {
+      const f = (productById(pid) || {}).family;
+      if (!f) return;
+      if (!(f in byFam)) byFam[f] = 0;
+      byFam[f] = r2(byFam[f] + Number(vq[pid] || 0));
     });
     basis = 'From ' + shortDate(date) + ' count';
   }
@@ -1152,10 +1156,10 @@ async function viewValue() {
 // ---------- boxes moved between complete counts (read-only) ----------
 // Lee, Dec 7 2026: finished-cycle daily estimates and daily retail/wholesale
 // moves will eventually be deleted. Only counts and reloads are kept.
-// Boxes moved for a finished cycle = opening complete count + reloads in that cycle
-//   − closing complete count.
-// Current open cycle = opening complete count + reloads since that count
-//   − today's current figure, the same number the Current count page shows.
+// Boxes moved for a finished cycle = opening complete count + deliveries in that cycle
+//   − returns to Main − closing complete count.
+// Current open cycle = opening complete count + deliveries since that count
+//   − returns to Main − today's current figure, the same number the Current count page shows.
 // Counts are mornings, so a reload dated on a count date is after that count
 // and belongs to the cycle that starts that day.
 function buildCycles(completeDates) {
@@ -1204,7 +1208,8 @@ function cycleLabel(c) {
 // Found-product reload: product found during a complete count and already inside that count. The ledger counts it in the
 // cycle that CLOSES on that count, so on Boxes moved a restock_in dated on a complete count date whose note starts with
 // "Found product reload" is treated as the day before (the cycle that ends that day). Other reloads dated on a count date
-// stay in the cycle that starts that day (they arrived after the morning count).
+// stay in the cycle that starts that day (they arrived after the morning count). Returns to Main use the same window as
+// deliveries: a return dated on a count date belongs to the cycle that starts that day.
 // Accepts the stored wording "Found product reload" and the newer display wording "Found product delivery".
 const FOUND_RELOAD_NOTE = /^found product (reload|delivery)/i;
 function reloadCycleDate(m, completeDates) {
@@ -1226,14 +1231,15 @@ function addQty(map, id, n) {
 }
 
 async function loadMovedData() {
-  const [{ comp, cycles }, lines, reloads] = await Promise.all([
+  const [{ comp, cycles }, lines, reloads, returns] = await Promise.all([
     loadCycles(),
     q(sb.from('count_line_boxes').select('count_date, product_id, decimal_boxes')),
     q(sb.from('movements').select('move_date, product_id, quantity_boxes, note, source_note').eq('move_type', 'restock_in')),
+    loadReturnMoveRows(),
   ]);
   let estimates = [];
   try {
-    estimates = await q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date').order('est_date'));
+    estimates = await q(sb.from('daily_estimates').select('est_date, product_id, estimate_boxes, counted_boxes, basis_count_date, updated_at, created_at').order('est_date'));
   } catch (e) {
     if (!/daily_estimates|schema cache|does not exist/i.test(e.message || '')) throw e;
   }
@@ -1243,7 +1249,7 @@ async function loadMovedData() {
     addQty(counted[r.count_date], r.product_id, r.decimal_boxes);
   });
   await applyCountEditsToEstimates(estimates, counted);
-  return { comp, cycles, counted, reloads, estimates };
+  return { comp, cycles, counted, reloads, returns, estimates };
 }
 
 // Count edits (see applyCountEdits): adjust the latest snapshot rows in place so currentFigure matches #/current.
@@ -1291,13 +1297,32 @@ function movedByProduct(data, cycle, current) {
     if (!inCycleWindow(cycle, reloadCycleDate(m, data.comp))) return;
     addQty(reloads, m.product_id, m.quantity_boxes);
   });
-  const ids = new Set([...Object.keys(opening), ...Object.keys(closing), ...Object.keys(reloads)]);
+  const returns = {};
+  (data.returns || []).forEach(m => {
+    if (!inCycleWindow(cycle, m.move_date)) return;
+    addQty(returns, m.product_id, m.quantity_boxes);
+  });
+  const ids = new Set([...Object.keys(opening), ...Object.keys(closing), ...Object.keys(reloads), ...Object.keys(returns)]);
   const qty = {};
   ids.forEach(id => {
-    qty[id] = Number(opening[id] || 0) + Number(reloads[id] || 0) - Number(closing[id] || 0);
+    qty[id] = Number(opening[id] || 0) + Number(reloads[id] || 0) - Number(returns[id] || 0) - Number(closing[id] || 0);
   });
   const reloadTotal = r2(Object.values(reloads).reduce((a, n) => a + Number(n), 0));
-  return { qty, reloadTotal };
+  const returnTotal = r2(Object.values(returns).reduce((a, n) => a + Number(n), 0));
+  return { qty, reloadTotal, returnTotal };
+}
+
+// Open-cycle Boxes Moved uses the same Current count figure as #/current, including
+// deliveries, trades, and returns entered since the last nightly snapshot.
+async function currentFigureLive(data, latestCount) {
+  const current = currentFigure(data.estimates, data.counted, latestCount);
+  if (current.fromEstimate) {
+    const snap = data.estimates.filter(r => r.est_date === current.estDate);
+    await applyPending(current.qty, snap, latestCount);
+  } else if (latestCount) {
+    await applyPending(current.qty, [], latestCount);
+  }
+  return current;
 }
 
 // Retail / wholesale split for one cycle (Dec 9 2026).
@@ -1379,7 +1404,7 @@ async function viewMoved(start) {
     return;
   }
   const latestCount = cycles[0].start;
-  const current = currentFigure(data.estimates, data.counted, latestCount);
+  const current = await currentFigureLive(data, latestCount);
   const sumQty = qty => r2(Object.keys(qty).reduce((a, id) => {
     const p = S.allProducts.find(x => String(x.id) === String(id));
     if (p && !p.active && !r2(qty[id])) return a;
@@ -1396,7 +1421,7 @@ async function viewMoved(start) {
       return `<button class="big alt" data-h="#/moved/${c.start}">${esc(c.label || cycleLabel(c))}${small}</button>`;
     }).join('');
     $app.innerHTML = `<h2>Boxes moved</h2>
-      <p class="muted">Opening complete count + deliveries \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
+      <p class="muted">Opening complete count + deliveries \u2212 returns \u2212 closing complete count. The current cycle uses the Current count figure, so far. Tap a cycle.</p>
       ${buttons}
       <button class="big alt" data-h="#/moved/start">Since the start<small>${f2(await sinceStartTotal())} boxes moved &middot; incomplete until delivery history is backfilled</small></button>`;
     $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
@@ -1413,8 +1438,8 @@ async function viewMoved(start) {
   }).join('');
   total = r2(Object.values(qty).reduce((a, n) => a + Number(n || 0), 0));   // every product id with data, listed or not
   const how = cycle.open
-    ? 'So far: opening complete count + deliveries \u2212 the Current count figure.'
-    : 'Opening complete count + deliveries \u2212 closing complete count.';
+    ? 'So far: opening complete count + deliveries \u2212 returns \u2212 the Current count figure.'
+    : 'Opening complete count + deliveries \u2212 returns \u2212 closing complete count.';
   $app.innerHTML = `
     <div class="card">
       <div class="muted">${esc(cycle.label || cycleLabel(cycle))}</div>
@@ -1427,7 +1452,7 @@ async function viewMoved(start) {
     </tbody></table>
     ${await retailWholesaleHtml(cycle, qty)}
     ${await wholesalePostedHtml(cycle)}
-    <p class="muted">Boxes moved uses saved counts and deliveries. Retail boxes out comes from the saved Retail Night Ends. Read-only.</p>
+    <p class="muted">Boxes moved uses saved counts, deliveries, and returns to Main. Retail boxes out comes from the saved Retail Night Ends. Read-only.</p>
     <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
@@ -1873,16 +1898,18 @@ function viewPassword() {
 //   - deliveries/app trades deleted after the snapshot was written, if the snapshot held them
 //   +/- in-place edits after the snapshot was written (new value minus the value the snapshot held)
 // Once the nightly run rewrites the snapshot, everything is inside it and the difference is 0, so nothing is ever counted twice.
-const PENDING_TYPES = ['restock_in', 'trade_in', 'trade_out'];
+const PENDING_TYPES = ['restock_in', 'trade_in', 'trade_out', 'adjustment'];
 const tsOf = s => Date.parse(s || '') || 0;
 function pendingKind(row) {
-  if (!row || !PENDING_TYPES.includes(row.move_type)) return null;
+  if (!row) return null;
+  if (window.DepotReturns && DepotReturns.isReturnRow(row)) return 'return';
+  if (!PENDING_TYPES.includes(row.move_type)) return null;
   if (row.move_type === 'restock_in') return 'delivery';
   return row.source === 'app' ? 'trade' : null;
 }
 // diff = { total, delivery, trade } per product id, plus { deliveryLines, tradeLines, deletedLines }
 async function loadPendingChanges(snapRows, latestCount) {
-  const out = { byProduct: {}, deliveryLines: 0, tradeLines: 0, deliveryBoxes: 0 };
+  const out = { byProduct: {}, deliveryLines: 0, tradeLines: 0, returnLines: 0, deliveryBoxes: 0, returnBoxes: 0 };
   const snapDate = snapRows.length ? snapRows[0].est_date : '';
   const basis = latestCount || (snapRows[0] || {}).basis_count_date || snapDate;
   if (!basis) return out;
@@ -1895,10 +1922,11 @@ async function loadPendingChanges(snapRows, latestCount) {
   const add = (row, delta, kind, deleted) => {
     if (!delta) return;
     const pid = row.product_id;
-    out.byProduct[pid] = out.byProduct[pid] || { total: 0, delivery: 0, trade: 0 };
+    out.byProduct[pid] = out.byProduct[pid] || { total: 0, delivery: 0, trade: 0, return: 0 };
     out.byProduct[pid].total = r2(out.byProduct[pid].total + delta);
     out.byProduct[pid][kind] = r2(out.byProduct[pid][kind] + delta);
     if (kind === 'delivery') { out.deliveryLines++; out.deliveryBoxes = r2(out.deliveryBoxes + delta); }
+    else if (kind === 'return') { out.returnLines++; out.returnBoxes = r2(out.returnBoxes + delta); }
     else out.tradeLines++;
   };
   // Was this row (as it was at time T) part of the snapshot?
@@ -1931,11 +1959,12 @@ async function applyPending(qty, snapRows, latestCount) {
     const p = await loadPendingChanges(snapRows, latestCount);
     Object.keys(p.byProduct).forEach(pid => { qty[pid] = r2((qty[pid] || 0) + p.byProduct[pid].total); });
     return p;
-  } catch (e) { console.warn('pending deliveries/trades', e); return { byProduct: {}, deliveryLines: 0, tradeLines: 0, deliveryBoxes: 0 }; }
+  } catch (e) { console.warn('pending deliveries/trades/returns', e); return { byProduct: {}, deliveryLines: 0, tradeLines: 0, returnLines: 0, deliveryBoxes: 0, returnBoxes: 0 }; }
 }
 function pendingNote(p) {
   const parts = [];
   if (p.deliveryLines) parts.push(`deliveries (${sgn(p.deliveryBoxes)} boxes)`);
+  if (p.returnLines) parts.push(`returns (${sgn(p.returnBoxes)} boxes)`);
   if (p.tradeLines) parts.push('trades');
   return parts.length ? `Includes ${parts.join(' and ')} entered since the last nightly update.` : '';
 }
@@ -2429,24 +2458,219 @@ async function saveDelivery(head, lines, existing) {
   return inserted.length;
 }
 
+// ---------- Return to Main ----------
+// Stored as movements rows: move_type adjustment (already allowed on the live table),
+// source "return", positive quantity_boxes, negative stock_delta. Optional cost and
+// amount_paid stay empty so credits can be added later without a new shape.
+const returnSelect = () => 'id, move_date, product_id, quantity_boxes, whole_boxes, loose_cartons, location_id, source, note, move_type, stock_delta' + (deliveryCols ? ', delivery_group, source_note, cost, amount_paid' : '');
+function groupReturnsSafe(rows) {
+  if (window.DepotReturns) return DepotReturns.groupReturns(rows);
+  return [];
+}
+async function loadReturnMoveRows() {
+  await detectDeliveryStorage();
+  const rows = await q(sb.from('movements').select(returnSelect()).eq('source', 'return').order('move_date', { ascending: false }).order('id'));
+  return rows.filter(r => !window.DepotReturns || DepotReturns.isReturnRow(r)).map(r => ({
+    move_date: r.move_date, product_id: r.product_id, quantity_boxes: Number(r.quantity_boxes),
+  }));
+}
+async function loadReturnRows() {
+  await detectDeliveryStorage();
+  let rows;
+  try {
+    rows = await q(sb.from('movements').select(returnSelect()).eq('source', 'return').order('move_date', { ascending: false }).order('id'));
+  } catch (e) {
+    rows = await q(sb.from('movements').select(returnSelect()).eq('move_type', 'adjustment').order('move_date', { ascending: false }).order('id'));
+  }
+  return rows.filter(r => window.DepotReturns ? DepotReturns.isReturnRow(r) : r.source === 'return').map(r => {
+    const parsed = window.DepotReturns ? DepotReturns.parseReturnMeta(r.note) : { note: r.note, meta: {} };
+    const group = (deliveryCols && r.delivery_group) ? String(r.delivery_group) : String(parsed.meta.g || '');
+    return {
+      id: r.id, date: r.move_date, product_id: r.product_id, boxes: Number(r.quantity_boxes),
+      whole_boxes: r.whole_boxes, loose_cartons: r.loose_cartons, location_id: r.location_id,
+      source: r.source, rawNote: r.note, note: parsed.note, group,
+      cost: deliveryCols ? r.cost : '', paid: deliveryCols ? r.amount_paid : '',
+    };
+  });
+}
+async function saveReturn(head, lines, existing) {
+  await detectDeliveryStorage();
+  const group = (existing.find(r => r.group) || {}).group || (window.DepotReturns ? DepotReturns.newReturnGroup() : ('r' + Date.now().toString(36)));
+  const rows = window.DepotReturns
+    ? DepotReturns.buildReturnRows(head, lines.map(l => {
+        const o = existing.find(x => x.product_id === l.product_id);
+        if (o) {
+          if (o.cost !== '' && o.cost != null) l.keepCost = Number(o.cost);
+          if (o.paid !== '' && o.paid != null) l.keepPaid = Number(o.paid);
+        }
+        return l;
+      }), { group, deliveryCols })
+    : [];
+  if (!rows.length) throw new Error('Nothing to save.');
+  const inserted = await q(sb.from('movements').insert(rows).select('id'));
+  if (existing.length) {
+    try { await q(sb.from('movements').delete().in('id', existing.map(r => r.id))); }
+    catch (e) {
+      try { await q(sb.from('movements').delete().in('id', inserted.map(r => r.id))); } catch (e2) { /* ignore */ }
+      throw e;
+    }
+  }
+  return inserted.length;
+}
+
+async function viewReturnRead(key) {
+  const backHash = '#/deliveries';
+  setHead('Deliveries & Returns');
+  const rows = await loadReturnRows();
+  const d = groupReturnsSafe(rows).find(x => x.key === key);
+  if (!d) { toast('That return was not found.'); return go(backHash); }
+  const qty = {};
+  d.lines.forEach(l => { qty[l.product_id] = (qty[l.product_id] || 0) + l.boxes; });
+  const items = S.products.filter(p => r2(qty[p.id] || 0) > 0);
+  const known = new Set(items.map(p => p.id));
+  let total = 0;
+  const body = famGroups(items).map(g => {
+    const sum = r2(g.items.reduce((a, p) => a + (qty[p.id] || 0), 0));
+    total += sum;
+    return `<tr class="fam"><td>${esc(g.fam)}</td><td class="num">${f2(sum)}</td></tr>` +
+      g.items.map(p => `<tr><td class="name">${esc(p.display_name)}</td><td class="num">${f2(qty[p.id] || 0)}</td></tr>`).join('');
+  }).join('');
+  Object.keys(qty).forEach(id => { if (![...known].some(k => String(k) === String(id))) total += Number(qty[id]); });
+  total = r2(total);
+  $app.innerHTML = `
+    <div class="card return-card">
+      <div class="muted"><span class="ret-badge">Return</span> Return to Main</div>
+      <div style="font-size:24px;font-weight:700">${esc(nice(d.date))}</div>
+      <div style="font-size:30px;font-weight:700" class="neg">-${f2(total)} boxes</div>
+      ${d.note ? `<div class="muted">${esc(d.note)}</div>` : ''}
+    </div>
+    <table class="grid plain"><thead><tr><th>Product</th><th>Boxes</th></tr></thead><tbody>
+    ${body}
+    <tr class="total"><td>Total</td><td class="num neg">-${f2(total)}</td></tr>
+    </tbody></table>
+    <p class="muted">Read-only. Tap Edit to change this return.</p>
+    <p><button class="big" data-h="#/deliveries/return/edit/${deliveryKeyParam(d.key)}">Edit</button></p>
+    <p><button class="big alt" data-h="${backHash}">Back to Deliveries &amp; Returns</button></p>`;
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+}
+
+async function viewReturnEdit(key) {
+  const backHash = '#/deliveries';
+  setHead(key ? 'Edit return' : 'Return to Main');
+  const rows = await loadReturnRows();
+  const d = key ? groupReturnsSafe(rows).find(x => x.key === key) : null;
+  if (key && !d) { toast('That return was not found.'); return go(backHash); }
+  const vals = {};
+  if (d) d.lines.forEach(l => {
+    const cur = vals[l.product_id] || { b: 0, c: 0 };
+    if (l.whole_boxes != null || l.loose_cartons) {
+      cur.b = r2(cur.b + Number(l.whole_boxes || 0));
+      cur.c = (cur.c || 0) + Number(l.loose_cartons || 0);
+    } else {
+      cur.b = r2(cur.b + Number(l.boxes || 0));
+    }
+    vals[l.product_id] = cur;
+  });
+  const date = d ? d.date : today();
+  const title = d ? 'Edit return' : 'Return to Main';
+  const hiddenRetired = Object.keys(vals).filter(pid => !S.products.some(p => String(p.id) === String(pid)) && r2((vals[pid].b || 0) + (vals[pid].c || 0)) > 0);
+  const editBackHash = d ? `#/deliveries/return/view/${deliveryKeyParam(d.key)}` : backHash;
+  const editBackLabel = d ? 'Back to return' : 'Back to Deliveries & Returns';
+  $app.innerHTML = `<h2>${title}</h2>
+    <p class="muted">Date the boxes went back (today or any past date)</p>
+    <input type="date" id="rt-date" value="${esc(date)}" max="${today()}">
+    <p class="muted">Notes (optional)</p>
+    <p><textarea id="note" rows="3" placeholder="Optional">${esc(d ? d.note : '')}</textarea></p>
+    <p class="muted">Boxes and loose cartons going back. Partial boxes are fine.</p>
+    ${gridHtml(vals)}
+    ${hiddenRetired.map(pid => `<input type="hidden" data-p="${pid}" data-k="b" value="${esc(r2(vals[pid].b || 0))}"><input type="hidden" data-p="${pid}" data-k="c" value="${esc(vals[pid].c || 0)}">`).join('')}
+    ${d ? `<p style="margin-top:24px"><button class="big danger" id="rt-del">Delete this return</button></p>` : ''}
+    <p><button class="big alt" data-h="${editBackHash}">${editBackLabel}</button></p>
+    <div style="height:90px"></div>
+    <div class="savebar"><div class="tot" id="rt-tot"></div><button id="rt-save">Save return</button></div>`;
+  const readLines = () => {
+    const { lines, bad } = readGrid();
+    const byId = {};
+    lines.forEach(l => { byId[l.product_id] = { product_id: l.product_id, boxes: l.boxes, loose_cartons: l.loose_cartons }; });
+    $app.querySelectorAll('input[type=hidden][data-p]').forEach(el => {
+      const id = +el.dataset.p;
+      byId[id] = byId[id] || { product_id: id, boxes: 0, loose_cartons: 0 };
+      const n = numVal(el); if (isNaN(n)) return;
+      if (el.dataset.k === 'b') byId[id].boxes = n; else byId[id].loose_cartons = n;
+    });
+    const out = [];
+    Object.values(byId).forEach(l => {
+      const p = productById(l.product_id);
+      const boxes = window.DepotReturns ? DepotReturns.lineBoxes(l.boxes, l.loose_cartons, p) : r2(l.boxes + l.loose_cartons / ((p && p.cartons_per_box) || 50));
+      if (boxes > 0) out.push({ product_id: l.product_id, boxes, whole_boxes: l.boxes, loose_cartons: l.loose_cartons });
+    });
+    return { lines: out, bad };
+  };
+  const upd = () => { const { lines } = readLines(); document.getElementById('rt-tot').innerHTML = `<b class="neg">-${f2(lines.reduce((a, l) => a + l.boxes, 0))}</b> boxes`; };
+  wireGrid(upd); upd();
+  watchUnsaved('return');
+  $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
+  document.getElementById('rt-save').onclick = async () => {
+    const { lines, bad } = readLines();
+    if (bad) { bad.focus(); return toast('Check that number (no minus).'); }
+    const dt = document.getElementById('rt-date').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return toast('Pick a date.');
+    if (dt > today()) return toast('A return cannot be dated in the future.');
+    if (!lines.length) return toast('Type boxes or loose cartons for at least one product.');
+    if (d && !confirm(`Replace this return (${nice(d.date)}, ${f2(d.total)} boxes) with the new values?`)) return;
+    const head = { date: dt, note: document.getElementById('note').value };
+    try {
+      document.getElementById('rt-save').disabled = true;
+      await saveReturn(head, lines, d ? d.lines : []);
+      toast(d ? 'Return updated' : 'Return saved'); leaveGuard = null; go(backHash);
+    } catch (e) { fail(e); document.getElementById('rt-save').disabled = false; }
+  };
+  const del = document.getElementById('rt-del');
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete this return (${nice(d.date)}, ${f2(d.total)} boxes)? This cannot be undone.`)) return;
+    try { await q(sb.from('movements').delete().in('id', d.lines.map(l => l.id)).eq('source', 'return')); toast('Return deleted'); leaveGuard = null; go(backHash); } catch (e) { fail(e); }
+  };
+}
+
 async function viewDeliveries(sub, key, from) {
   if (sub === 'new') return viewDeliveryEdit(null);
   if (sub === 'view') return viewDeliveryRead(decodeURIComponent(key || ''), from);
   if (sub === 'edit') return viewDeliveryEdit(decodeURIComponent(key || ''), from);
   if (sub === 'import') return viewDeliveryImport();
-  setHead('Delivery History');
+  if (sub === 'return') {
+    if (key === 'view') return viewReturnRead(decodeURIComponent(from || ''));
+    if (key === 'edit') return viewReturnEdit(decodeURIComponent(from || ''));
+    return viewReturnEdit(null);
+  }
+  setHead('Deliveries & Returns');
   const rows = await loadDeliveryRows();
   const list = groupDeliveries(rows);
-  const total = r2(list.reduce((a, d) => a + d.total, 0));
-  $app.innerHTML = `<h2>Delivery History</h2>
-    <div class="card"><div class="row"><span>All deliveries</span><b>${f2(total)} boxes</b></div><div class="row"><span>Deliveries</span><b>${list.length}</b></div></div>
-    <button class="big" data-h="#/deliveries/new">Add a Missed Delivery</button>
-    ${list.map(d => `<button class="big alt" data-h="#/deliveries/view/${deliveryKeyParam(d.key)}">${esc(nice(d.date))} &middot; ${f2(d.total)} boxes${shortSourceLabel(d) ? ' &middot; ' + esc(shortSourceLabel(d)) : ''}</button>`).join('')
-      || '<p class="muted">No deliveries yet.</p>'}
+  const retRows = await loadReturnRows();
+  const retList = groupReturnsSafe(retRows);
+  const items = (window.DepotReturns ? DepotReturns.historyItems(list, retList) : list.map(d => ({ kind: 'delivery', date: d.date, total: d.total, key: d.key, sourceNote: d.sourceNote, note: d.note })));
+  const delTotal = r2(list.reduce((a, d) => a + d.total, 0));
+  const retTotal = r2(retList.reduce((a, d) => a + d.total, 0));
+  $app.innerHTML = `<h2>Deliveries &amp; Returns</h2>
+    <button class="big" data-h="#/deliveries/new">New Delivery</button>
+    <button class="big alt" data-h="#/deliveries/return">Return to Main</button>
+    <h3>Delivery History</h3>
+    <div class="card">
+      <div class="row"><span>Deliveries</span><b>+${f2(delTotal)} boxes</b></div>
+      <div class="row"><span>Returns to Main</span><b class="neg">-${f2(retTotal)} boxes</b></div>
+    </div>
+    ${items.map(item => historyRowHtml(item)).join('')
+      || '<p class="muted">No deliveries or returns yet.</p>'}
     <button class="big alt" data-h="#/deliveries/import">Paste / CSV import</button>
     <button class="big alt" id="export">Download CSV (for Google Sheets)</button>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('export').onclick = () => exportDeliveriesCsv(rows);
+}
+function historyRowHtml(item) {
+  if (item.kind === 'return') {
+    return `<button class="big alt return-row" data-h="#/deliveries/return/view/${deliveryKeyParam(item.key)}"><span class="ret-badge">Return</span>${esc(nice(item.date))}<small class="neg">-${f2(item.total)} boxes${item.note ? ' · ' + esc(shortNote(item.note)) : ''}</small></button>`;
+  }
+  const src = item.sourceNote || (/^found product (reload|delivery)/i.test(String(item.note || '').trim()) ? 'Found product' : '');
+  return `<button class="big alt delivery-row" data-h="#/deliveries/view/${deliveryKeyParam(item.key)}">${esc(nice(item.date))} &middot; +${f2(item.total)} boxes${src ? ' &middot; ' + esc(src) : ''}</button>`;
 }
 // Short source label for the Delivery History list (Lee, Dec 7 2026, t1964u): the source note if set,
 // otherwise "Found product" when the stored note starts with "Found product reload". Never the long note.
@@ -2475,8 +2699,8 @@ async function viewDeliveryRead(key, from) {
   // Past Entries no longer lists deliveries (Dec 7 2026, t1973u): old .../past links behave like Delivery History.
   const suffix = '';
   const backHash = '#/deliveries';
-  const backLabel = 'Back to Delivery History';
-  setHead('Delivery History');
+  const backLabel = 'Back to Deliveries & Returns';
+  setHead('Deliveries & Returns');
   const rows = await loadDeliveryRows();
   const d = groupDeliveries(rows).find(x => x.key === key);
   if (!d) { toast('That delivery was not found.'); return go(backHash); }
@@ -2499,7 +2723,7 @@ async function viewDeliveryRead(key, from) {
     <div class="card">
       <div class="muted">Delivery</div>
       <div style="font-size:24px;font-weight:700">${esc(nice(d.date))}</div>
-      <div style="font-size:30px;font-weight:700">${f2(total)} boxes</div>
+      <div style="font-size:30px;font-weight:700">+${f2(total)} boxes</div>
       ${src ? `<div class="muted">${esc(src)}</div>` : ''}
     </div>
     <table class="grid plain"><thead><tr><th>Product</th><th>Boxes</th></tr></thead><tbody>
@@ -2518,8 +2742,8 @@ async function viewDeliveryEdit(key, from, newDate, mode) {
   // Past Entries no longer lists deliveries (Dec 7 2026, t1973u): old .../past links behave like Delivery History.
   const suffix = '';
   const backHash = '#/deliveries';
-  const backLabel = 'Back to Delivery History';
-  setHead('Delivery History');
+  const backLabel = 'Back to Deliveries & Returns';
+  setHead('Deliveries & Returns');
   const rows = await loadDeliveryRows();
   const d = key ? groupDeliveries(rows).find(x => x.key === key) : null;
   // Editing an existing delivery: the Back button returns to its read-only view (t1967u). After save / delete: back to the list. New delivery: back to the list.
@@ -2698,14 +2922,14 @@ function validateImport(text) {
   return { rows: out, errors };
 }
 async function viewDeliveryImport() {
-  setHead('Delivery History');
+  setHead('Deliveries & Returns');
   $app.innerHTML = `<h2>Paste / CSV import</h2>
     <p class="muted">Paste rows from a sheet or CSV. Columns: date, product, boxes, note (a header row is optional; add a "source" column for where it came from, such as Edmonton, or leave it out; an old "location" column is ignored). Dates like 2026-11-27 or Nov 27. Nothing is saved until you confirm.</p>
     <textarea id="imp-text" rows="8" style="width:100%" placeholder="date,product,boxes,note&#10;2026-11-15,CO,20,"></textarea>
     <p><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></p>
     <button class="big alt" id="imp-preview">Preview</button>
     <div id="imp-out"></div>
-    <p><button class="big alt" data-h="#/deliveries">Back to Delivery History</button></p>`;
+    <p><button class="big alt" data-h="#/deliveries">Back to Deliveries &amp; Returns</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
   document.getElementById('imp-file').onchange = async e => { const f = e.target.files[0]; if (f) document.getElementById('imp-text').value = await f.text(); };
   const existingDates = {};
@@ -2748,11 +2972,13 @@ async function viewSinceStart() {
   const data = await loadMovedData();
   const cycles = data.cycles;
   const latestCount = cycles.length ? cycles[0].start : null;
-  const current = currentFigure(data.estimates, data.counted, latestCount);
+  const current = await currentFigureLive(data, latestCount);
   const rows = await loadDeliveryRows();
+  const retRows = await loadReturnRows();
   // Always from the very beginning, opening stock 0 (Lee, Dec 7 2026, t1972u: start-date setting removed).
   const del = {};
   rows.forEach(r => addQty(del, r.product_id, r.boxes));
+  retRows.forEach(r => addQty(del, r.product_id, -r.boxes));
   const ids = new Set([...Object.keys(del), ...Object.keys(current.qty)]);
   const qty = {}, dl = {}, oh = {};
   ids.forEach(id => { dl[id] = Number(del[id] || 0); oh[id] = Number(current.qty[id] || 0); qty[id] = dl[id] - oh[id]; });
@@ -2771,7 +2997,7 @@ async function viewSinceStart() {
     <div class="card">
       <div class="muted">Since the start &middot; opening stock 0</div>
       <div style="font-size:30px;font-weight:700">${f2(tD - tO)} boxes</div>
-      <div class="muted">All deliveries ${f2(tD)} &minus; on hand now ${f2(tO)} (the Current count figure)</div>
+      <div class="muted">All deliveries minus returns ${f2(tD)} &minus; on hand now ${f2(tO)} (the Current count figure)</div>
       <p class="err" style="margin-bottom:0"><b>Incomplete until delivery history is backfilled.</b></p>
     </div>
     <div style="overflow-x:auto"><table class="grid plain"><thead><tr><th>Product</th><th>Deliveries</th><th>On hand now</th><th>Boxes moved</th></tr></thead><tbody>
@@ -2779,16 +3005,17 @@ async function viewSinceStart() {
     <tr class="total"><td>Total</td><td class="num">${f2(tD)}</td><td class="num">${f2(tO)}</td><td class="num">${f2(tD - tO)}</td></tr>
     </tbody></table></div>
     <p class="muted">Counts are checkpoints. Read-only.</p>
-    <p><button class="big alt" data-h="#/deliveries">Delivery History</button></p>
+    <p><button class="big alt" data-h="#/deliveries">Deliveries &amp; Returns</button></p>
     <p><button class="big alt" data-h="#/moved">Back to All Cycles</button></p>`;
   $app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go(b.dataset.h));
 }
 async function sinceStartTotal() {
   const data = await loadMovedData();
   const cycles = data.cycles;
-  const current = currentFigure(data.estimates, data.counted, cycles.length ? cycles[0].start : null);
+  const current = await currentFigureLive(data, cycles.length ? cycles[0].start : null);
   const rows = await loadDeliveryRows();
-  const d = rows.reduce((a, r) => a + r.boxes, 0);
+  const retRows = await loadReturnRows();
+  const d = rows.reduce((a, r) => a + r.boxes, 0) - retRows.reduce((a, r) => a + r.boxes, 0);
   const o = Object.values(current.qty).reduce((a, n) => a + Number(n || 0), 0);
   return r2(d - o);
 }
@@ -2861,6 +3088,7 @@ async function route() {
     else if (page === 'past' || page === 'pastcount') { location.replace(location.pathname + location.search + '#/summary' + (page === 'pastcount' && a ? '/' + a : '')); return; }   // Past Entries merged into Count Summary (Dec 7 2026)
     else if (page === 'days') await viewDays(a);
     else if (page === 'deliveries') await viewDeliveries(a, b, parts[4]);
+    else if (page === 'returns') { location.replace(location.pathname + location.search + (a === 'new' || !a ? '#/deliveries/return' : '#/deliveries')); return; }
     else if (page === 'trades') await viewTrades(a);
     else if (page === 'mainpay') await viewMainPay(a, b);
     else if (page === 'accounts') await viewAccounts(a, b, parts[4]);

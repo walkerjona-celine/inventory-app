@@ -17,7 +17,7 @@ async function btLoadAllMovements(fromDate) {
   const all = [];
   while (true) {
     let query = sb.from('movements')
-      .select('id, move_date, move_type, quantity_boxes, stock_delta, customer_id, delivery_group, note, source_note')
+      .select('id, move_date, move_type, quantity_boxes, stock_delta, customer_id, delivery_group, note, source_note, source')
       .order('move_date', { ascending: true })
       .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
@@ -92,6 +92,12 @@ function btAdjHtml(stockIn, tradeNet) {
 function btIsFoundOnCount(m, compSet) {
   if (m.move_type !== 'restock_in' || !compSet.has(m.move_date)) return false;
   return BT_FOUND_RELOAD.test((m.note || '').trim()) || /^found product/i.test((m.source_note || '').trim());
+}
+
+function btIsReturn(m) {
+  if (!m) return false;
+  if (m.source === 'return') return true;
+  return m.move_type === 'adjustment' && /\[\[return(?: |\])/i.test(String(m.note || ''));
 }
 
 function computeBoxTiers(compDates, countTotalsRows, movements, nightEndRows, acctEntryRows, currentExp) {
@@ -210,6 +216,10 @@ function computeBoxTiers(compDates, countTotalsRows, movements, nightEndRows, ac
       ms.filter(m => m.move_type === 'restock_in' && !btIsFoundOnCount(m, compSet))
         .reduce((a, m) => a + Number(m.quantity_boxes || 0), 0)
     );
+    const stockReturn = r2(
+      ms.filter(m => btIsReturn(m))
+        .reduce((a, m) => a + Number(m.quantity_boxes || 0), 0)
+    );
     const tradeNet = r2(
       ms.filter(m => m.move_type === 'trade_in' || m.move_type === 'trade_out')
         .reduce((a, m) => a + Number(m.stock_delta || 0), 0)
@@ -221,7 +231,7 @@ function computeBoxTiers(compDates, countTotalsRows, movements, nightEndRows, ac
         .reduce((a, m) => a + Number(m.stock_delta || 0), 0);
       bal = r2(bal + delta);
     } else {
-      bal = r2(bal + stockIn + tradeNet - totalOut);
+      bal = r2(bal + stockIn + tradeNet - totalOut - stockReturn);
     }
 
     daily.push({
