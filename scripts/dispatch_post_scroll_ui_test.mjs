@@ -111,6 +111,18 @@ page.on('dialog', dialog => dialog.accept());
 const errors = [];
 page.on('pageerror', err => errors.push(String(err)));
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await page.evaluateOnNewDocument(() => {
+  const frozen = Date.parse('2026-12-24T23:30:00.000Z');
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(frozen);
+      else super(...args);
+    }
+    static now() { return frozen; }
+  }
+  window.Date = FakeDate;
+});
 await openDispatch(page);
 await seedActive(page, 10);
 

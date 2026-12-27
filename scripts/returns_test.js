@@ -90,10 +90,10 @@ ok('boxes moved subtracts returns', /opening complete count \+ deliveries \\u221
 const night = read('scripts/nightly_import.py');
 ok('nightly import never writes a return type', !/return_out/.test(night) && /restock_in/.test(night));
 
-eq('app cache-buster', app.match(/const APP_VERSION = '([^']+)'/)[1], 'v20261227b');
-eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261227b');
-ok('index.html loads returns.js with the new cache-buster', /returns\.js\?v=v20261227b/.test(read('index.html')));
-ok('index.html cache-buster is v20261227b', /style\.css\?v=v20261227b/.test(read('index.html')) && /app\.js\?v=v20261227b/.test(read('index.html')));
+eq('app cache-buster', app.match(/const APP_VERSION = '([^']+)'/)[1], 'v20261227c');
+eq('version.json cache-buster', JSON.parse(read('version.json')).v, 'v20261227c');
+ok('index.html loads returns.js with the new cache-buster', /returns\.js\?v=v20261227c/.test(read('index.html')));
+ok('index.html cache-buster is v20261227c', /style\.css\?v=v20261227c/.test(read('index.html')) && /app\.js\?v=v20261227c/.test(read('index.html')));
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
