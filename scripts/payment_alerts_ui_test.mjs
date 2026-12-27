@@ -123,6 +123,7 @@ await page.evaluate(async () => {
       date: '2026-12-25',
       lines: [],
       payment: 25,
+      at: new Date().toISOString(),
     }),
   });
   await PaymentAlerts.tick();
@@ -163,6 +164,67 @@ await page.evaluate(async () => { await PaymentAlerts.tick(); });
 const reloadPlays = await page.evaluate(() => window.__chaPlays);
 if (reloadPlays === 0) ok('reinitializing the watcher does not replay Cha-Ching for payments already on file');
 else fail('reinitializing the watcher does not replay Cha-Ching for payments already on file', String(reloadPlays));
+
+await page.evaluate(async () => {
+  window.__chaPlays = 0;
+  window.__store.settings.push({
+    key: 'dsp:stale-paid',
+    value: JSON.stringify({
+      id: 'stale-paid',
+      text: 'Alex Park\n$40',
+      status: 'done',
+      outcome: 'Paid',
+      created_at: new Date(Date.now() - 60000).toISOString(),
+      updated_at: new Date(Date.now() - 60000).toISOString(),
+      completed_at: new Date(Date.now() - 60000).toISOString(),
+    }),
+  });
+  await PaymentAlerts.tick();
+});
+const stalePlays = await page.evaluate(() => window.__chaPlays);
+if (stalePlays === 0) ok('stale remote Paid older than 15s does not sound Cha-Ching');
+else fail('stale remote Paid older than 15s does not sound Cha-Ching', String(stalePlays));
+
+await page.evaluate(async () => {
+  window.__chaPlays = 0;
+  PaymentAlerts.requestCatchUp();
+  window.__store.settings.push({
+    key: 'dsp:catchup-paid',
+    value: JSON.stringify({
+      id: 'catchup-paid',
+      text: 'Sam Rivera\n$25',
+      status: 'done',
+      outcome: 'Paid',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+    }),
+  });
+  await PaymentAlerts.tick();
+});
+const catchUpPlays = await page.evaluate(() => window.__chaPlays);
+if (catchUpPlays === 0) ok('background-resume catch-up sync does not sound Cha-Ching');
+else fail('background-resume catch-up sync does not sound Cha-Ching', String(catchUpPlays));
+
+await page.evaluate(async () => {
+  window.__chaPlays = 0;
+  window.__store.settings.push({
+    key: 'dsp:fresh-paid',
+    value: JSON.stringify({
+      id: 'fresh-paid',
+      text: 'Jordan Lee\n$18',
+      status: 'done',
+      outcome: 'Paid',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+    }),
+  });
+  await PaymentAlerts.tick();
+});
+const freshLivePlays = await page.evaluate(() => window.__chaPlays);
+if (freshLivePlays === 1) ok('fresh remote Paid while the app is visible sounds Cha-Ching');
+else fail('fresh remote Paid while the app is visible sounds Cha-Ching', String(freshLivePlays));
 
 if (errors.length) fail('page errors', errors.join(' | '));
 else ok('no page errors');
